@@ -434,6 +434,24 @@ describe("lectura", () => {
     expect((await v.get(`/api/merchant/bookings?from=${WED}&to=${WED}&status=volando`)).statusCode).toBe(400);
   });
 
+  it("sin filtro de estado no salen los apartados vencidos; cada reserva dice a nombre de quién es", async () => {
+    const c: ConversationContext = { ...ctx(), channel: "whatsapp", verifiedPhone: "+13055550009", conversationId: "c0000000-0000-4000-8000-000000000009" };
+    const rafael = await bookings.holdSlot(c, { serviceId: AURORA.services.corteMujer, date: WED, time: "11:00", partySize: 1, customerName: "Rafael" });
+    const yxzandra = await bookings.holdSlot(c, { serviceId: AURORA.services.corteMujer, date: WED, time: "12:00", partySize: 1, customerName: "Yxzandra" });
+    if (!rafael.ok || !yxzandra.ok) throw new Error("no se pudo apartar");
+    await bookings.confirmBooking(c, yxzandra.booking.id);
+    // el apartado de las 11:00 nunca se confirmó y vence
+    now = new Date(now.getTime() + 10 * 60_000);
+    await bookings.checkAvailability(ctx(), { serviceId: AURORA.services.corteMujer, date: WED, partySize: 1 });
+    await admin.query("SELECT expire_stale_holds($1)", [now]);
+
+    const v = await valeria();
+    const all = BookingList.parse((await v.get(`/api/merchant/bookings?from=${WED}&to=${WED}`)).json()).items;
+    expect(all.map((b) => [b.time, b.status, b.customer?.name, b.guestName])).toEqual([["12:00", "confirmed", "Rafael", "Yxzandra"]]);
+    const expired = BookingList.parse((await v.get(`/api/merchant/bookings?from=${WED}&to=${WED}&status=expired`)).json()).items;
+    expect(expired.map((b) => [b.time, b.guestName])).toEqual([["11:00", null]]);
+  });
+
   it("conversaciones: lista paginada, filtro de paso a humano y detalle con traza y reservas", async () => {
     const chat = chatClient(server.app, AURORA.slug);
     const first = await chat.newSession();

@@ -5,7 +5,7 @@ import { Field, Input, Select, Sheet } from "@hablahora/ui";
 import { useEffect, useState } from "react";
 import { addDays, todayIn } from "../agenda.js";
 import { PageHeader } from "../components/AppShell.js";
-import { BookingDetails, formatDay, StatusBadge } from "../components/BookingPanel.js";
+import { BookingDetails, bookingName, formatDay, StatusBadge } from "../components/BookingPanel.js";
 import { Loaded } from "../components/common.js";
 import { useI18n } from "../i18n.js";
 import { bookingsQuery, businessQuery, locationsQuery, staffQuery, type BookingFilters } from "../queries.js";
@@ -125,7 +125,7 @@ export function BookingsPage({ search }: { search: BookingsSearch }) {
                           <span className="block font-semibold">{b.time}</span>
                         </span>
                         <span className="min-w-0">
-                          <span className="block truncate font-semibold">{b.customer?.name ?? "—"}</span>
+                          <span className="block truncate font-semibold">{bookingName(b) ?? "—"}</span>
                           <span className="block truncate text-sm text-muted">
                             {b.service.name}
                             <span className="sm:hidden"> · {b.staff?.name}</span>

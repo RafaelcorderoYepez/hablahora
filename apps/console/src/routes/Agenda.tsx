@@ -23,7 +23,7 @@ import {
   type MinuteRange,
 } from "../agenda.js";
 import { PageHeader, useSite } from "../components/AppShell.js";
-import { BookingDetails, formatDay, NewBookingForm, STATUS_TONE, useBookingAction } from "../components/BookingPanel.js";
+import { BookingDetails, bookingName, formatDay, NewBookingForm, STATUS_TONE, useBookingAction } from "../components/BookingPanel.js";
 import { Loaded } from "../components/common.js";
 import { useI18n } from "../i18n.js";
 import { agendaQuery, businessQuery, write } from "../queries.js";
@@ -241,7 +241,7 @@ function DayGrid({
         title={pending && pendingStaff && target ? a.dragTitle(pendingStaff.name, target.time) : ""}
         description={
           pending && pendingStaff
-            ? [a.dragBody(pending.booking.customer?.name ?? "—", pending.booking.service.name), pending.outside ? a.dragOutside(pendingStaff.name) : "", a.notifies]
+            ? [a.dragBody(bookingName(pending.booking) ?? "—", pending.booking.service.name), pending.outside ? a.dragOutside(pendingStaff.name) : "", a.notifies]
                 .filter(Boolean)
                 .join(" ")
             : ""
@@ -434,7 +434,7 @@ function StaffColumn({
             }}
           >
             {minuteToTime(drag.start)}–{minuteToTime(drag.start + drag.booking.endMin - drag.booking.startMin)}
-            <span className="truncate font-normal">{drag.blocked ? a.dragBlocked : drag.booking.customer?.name}</span>
+            <span className="truncate font-normal">{drag.blocked ? a.dragBlocked : bookingName(drag.booking)}</span>
           </div>
         ) : null}
         {placeBlocks(bookings, range).map(({ item: b, top, height: h, lane, lanes }) => (
@@ -464,7 +464,7 @@ function StaffColumn({
             <span className="font-semibold tabular-nums">
               {b.time}–{b.endTime}
             </span>
-            <span className="truncate font-semibold text-ink">{b.customer?.name ?? "—"}</span>
+            <span className="truncate font-semibold text-ink">{bookingName(b) ?? "—"}</span>
             <span className="truncate">
               {b.service.name}
               {b.status !== "confirmed" ? ` · ${a.status[b.status] ?? b.status}` : ""}

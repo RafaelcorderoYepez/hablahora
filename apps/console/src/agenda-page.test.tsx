@@ -128,6 +128,19 @@ describe("agenda", () => {
     await waitFor(() => expect(sent("GET", "/api/merchant/agenda")).toHaveLength(2));
   });
 
+  it("una reserva para otra persona muestra su nombre, y en el detalle quién reservó", async () => {
+    api({
+      "GET /api/merchant/agenda": () => ({
+        ...AGENDA,
+        bookings: [booking({ guestName: "Yxzandra", customer: { id: "c1", name: "Rafael", phone: "+56930865559", email: null } })],
+      }),
+    });
+    renderAt(`/agenda?date=${DATE}`);
+    const dialog = await openBooking("Yxzandra");
+    expect(within(dialog).getByText("Yxzandra")).toBeTruthy();
+    expect(within(dialog).getByText("Reservó Rafael (contacto)")).toBeTruthy();
+  });
+
   it("confirmar una pendiente: el panel muestra el estado nuevo", async () => {
     api({ "POST /api/merchant/bookings/b2/confirm": () => booking({ id: "b2", status: "confirmed", customer: { id: "c2", name: "Marta Gómez", phone: null, email: null } }) });
     renderAt(`/agenda?date=${DATE}`);

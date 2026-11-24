@@ -109,11 +109,54 @@ describe("hold", () => {
     expect((await hold(ctxA("+1002"), "20:00", 3)).ok).toBe(true);
   });
 
-  it("cambiar de idea en la misma conversación suelta el hold anterior", async () => {
-    await hold(ctxA("+1001", CONV1), "20:00", 3);
+  it("una conversación aparta varias horas a la vez (una para cada persona) y confirma todas", async () => {
+    const a = await hold(ctxA("+1001", CONV1), "20:00", 2);
+    const b = await hold(ctxA("+1001", CONV1), "20:00", 2); // la otra mesa, a la misma hora
+    expect(a.ok && b.ok).toBe(true);
+    if (!a.ok || !b.ok) return;
+    // el segundo apartado no soltó el primero
+    expect((await svc.confirmBooking(ctxA("+1001", CONV1), a.booking.id)).ok).toBe(true);
+    expect((await svc.confirmBooking(ctxA("+1001", CONV1), b.booking.id)).ok).toBe(true);
+  });
+
+  it("si el cliente cambia de idea, el apartado anterior se suelta cancelándolo", async () => {
+    const a = await hold(ctxA("+1001", CONV1), "20:00", 3);
     await hold(ctxA("+1001", CONV1), "18:00", 3); // termina justo a las 20:00
-    const other = await hold(ctxA("+1002"), "20:00", 3);
-    expect(other.ok).toBe(true);
+    expect((await hold(ctxA("+1002"), "20:00", 3)).ok).toBe(false); // la mesa grande sigue apartada
+    if (!a.ok) return;
+    expect((await svc.cancelBooking(ctxA("+1001", CONV1), a.booking.id)).ok).toBe(true);
+    expect((await hold(ctxA("+1002"), "20:00", 3)).ok).toBe(true);
+  });
+
+  it("una conversación no puede apartar más de 4 horas a la vez", async () => {
+    // dos mesas para 2 personas; cada reserva ocupa 90 min (75 + 15 de limpieza)
+    for (const time of ["18:00", "18:00", "19:30", "19:30"]) expect((await hold(ctxA("+1001", CONV1), time, 2)).ok).toBe(true);
+    const fifth = await hold(ctxA("+1001", CONV1), "21:00", 2);
+    expect(fifth).toMatchObject({ ok: false, reason: "too_many_holds" });
+    // otra conversación sí puede
+    expect((await hold(ctxA("+1002", CONV2), "21:00", 2)).ok).toBe(true);
+    // los vencidos no cuentan
+    now = new Date(now.getTime() + 6 * 60_000);
+    expect((await hold(ctxA("+1001", CONV1), "21:00", 2)).ok).toBe(true);
+  });
+
+  it("el nombre de otra persona queda en su reserva y no cambia el del cliente", async () => {
+    const ctx = ctxA("+1001", CONV1);
+    const own = await svc.holdSlot(ctx, { serviceId: IDS.cena, date: TUE, time: "18:00", partySize: 2, customerName: "Rafael" });
+    const other = await svc.holdSlot(ctx, { serviceId: IDS.cena, date: TUE, time: "19:30", partySize: 2, customerName: "Yxzandra" });
+    const same = await svc.holdSlot(ctx, { serviceId: IDS.cena, date: TUE, time: "21:00", partySize: 2, customerName: " rafael " });
+    expect(own.ok && own.booking.guestName).toBeNull();
+    expect(other.ok && other.booking.guestName).toBe("Yxzandra");
+    expect(same.ok && same.booking.guestName).toBeNull();
+    const { rows } = await admin.query("SELECT c.name, b.guest_name FROM bookings b JOIN customers c ON c.id = b.customer_id ORDER BY b.starts_at");
+    expect(rows).toEqual([
+      { name: "Rafael", guest_name: null },
+      { name: "Rafael", guest_name: "Yxzandra" },
+      { name: "Rafael", guest_name: null },
+    ]);
+    // el agente lo ve en el resumen
+    const mine: any = await handleBookingTool(svc, ctx, "list_my_bookings", {});
+    expect(mine.bookings.map((b: any) => b.for ?? null)).toEqual([null, "Yxzandra", null]);
   });
 
   it("rechaza un horario fuera de la grilla o del horario de atención", async () => {
