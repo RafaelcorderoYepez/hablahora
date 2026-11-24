@@ -243,7 +243,8 @@ export async function upsertVerifiedCustomer(
     `INSERT INTO customers (tenant_id, phone_e164, name, verified_via)
      VALUES ($1, $2, $3, $4)
      ON CONFLICT (tenant_id, phone_e164) WHERE verified_via IS NOT NULL
-       DO UPDATE SET name = coalesce(EXCLUDED.name, customers.name)
+       -- el nombre solo completa un cliente sin nombre: uno distinto es de otra persona (la reserva lo guarda)
+       DO UPDATE SET name = coalesce(customers.name, EXCLUDED.name)
      RETURNING id`,
     [tenantId, phone, name ?? null, verifiedVia],
   );

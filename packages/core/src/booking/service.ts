@@ -98,13 +98,15 @@ export interface BookingView {
   partySize: number;
   resourceNames: string[];
   holdExpiresAt?: string;
+  /** a nombre de quién es, si no es el cliente que la pidió */
+  guestName?: string | null;
 }
 
 export type HoldResult =
   | { ok: true; booking: BookingView }
   | {
       ok: false;
-      reason: NoSlotsReason | "slot_unavailable" | "slot_taken" | "customer_contact_required";
+      reason: NoSlotsReason | "slot_unavailable" | "slot_taken" | "customer_contact_required" | "too_many_holds";
       alternatives: OfferedSlot[];
       /** con customer_contact_required: qué datos faltan */
       missing?: ContactField[];
@@ -243,10 +245,14 @@ export class BookingService {
         if (missing.length) return { ok: false, reason: "customer_contact_required", alternatives: [], missing };
       }
 
-      // si el cliente cambia de idea en la misma conversación, suelta el hold anterior
-      if (ctx.conversationId) {
-        await releaseConversationHolds(tx, customerId, ctx.conversationId, now);
+      // Una conversación puede apartar varias horas a la vez (p. ej. una para cada persona): los
+      // apartados anteriores no se sueltan (vencen solos o el agente los cancela si el cliente
+      // cambia de idea). Con un tope, para que nadie bloquee la agenda apartando todo.
+      if (ctx.conversationId && (await liveConversationHolds(tx, ctx.conversationId, now)) >= MAX_HOLDS_PER_CONVERSATION) {
+        return { ok: false, reason: "too_many_holds", alternatives: [] };
       }
+      // el nombre pedido, si es de otra persona, queda en la reserva (no renombra al cliente)
+      const guestName = await guestNameFor(tx, customerId, input.customerName);
 
       const loaded = await this.load(tx, ctx.locationId, input.serviceId, input.date, now);
       const tz = loaded.query.timezone;
@@ -280,6 +286,7 @@ export class BookingService {
               bufferMin: loaded.service.bufferAfterMin,
               partySize: input.partySize,
               notes: input.notes,
+              guestName,
               expiresAt,
             }),
           );
@@ -294,6 +301,7 @@ export class BookingService {
               partySize: input.partySize,
               resourceNames: [loaded.resourceNames.get(resourceId)!],
               holdExpiresAt: expiresAt.toISOString(),
+              guestName,
             },
           };
         } catch (err) {
@@ -428,6 +436,7 @@ export class BookingService {
               bufferMin: loaded.service.bufferAfterMin,
               partySize,
               notes: old.notes ?? undefined,
+              guestName: old.guest_name,
               expiresAt: now,
             });
             await tx.query(
@@ -662,6 +671,7 @@ export class BookingService {
               bufferMin: loaded.service.bufferAfterMin,
               partySize: old.party_size,
               notes: old.notes ?? undefined,
+              guestName: old.guest_name,
               expiresAt: now,
             });
             await tx.query(
@@ -798,7 +808,7 @@ tx: Tx, locationId: string, serviceId: string, date: string, now: Date) {
 
   private async view(tx: Tx, bookingId: string): Promise<BookingView> {
     const { rows } = await tx.query(
-      `SELECT b.id, b.status, b.starts_at, b.party_size, b.hold_expires_at, s.name AS service_name,
+      `SELECT b.id, b.status, b.starts_at, b.party_size, b.hold_expires_at, b.guest_name, s.name AS service_name,
               l.timezone,
               coalesce(array_agg(r.name ORDER BY r.name) FILTER (WHERE r.name IS NOT NULL), '{}') AS resource_names
          FROM bookings b
@@ -821,6 +831,7 @@ tx: Tx, locationId: string, serviceId: string, date: string, now: Date) {
       partySize: r.party_size,
       resourceNames: r.resource_names,
       holdExpiresAt: r.hold_expires_at?.toISOString(),
+      guestName: r.guest_name,
     };
   }
 }
@@ -873,13 +884,15 @@ async function insertHold(
     bufferMin: number;
     partySize: number;
     notes?: string;
+    /** a nombre de quién es, si no es el cliente */
+    guestName?: string | null;
     expiresAt: Date;
   },
 ): Promise<string> {
   const { rows } = await tx.query(
     `INSERT INTO bookings (tenant_id, location_id, service_id, customer_id, starts_at, ends_at,
-                           party_size, status, hold_expires_at, source, conversation_id, notes)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, 'hold', $8, $9, $10, $11)
+                           party_size, status, hold_expires_at, source, conversation_id, notes, guest_name)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, 'hold', $8, $9, $10, $11, $12)
      RETURNING id`,
     [
       a.ctx.tenantId,
@@ -893,6 +906,7 @@ async function insertHold(
       a.ctx.channel,
       a.ctx.conversationId ?? null,
       a.notes ?? null,
+      a.guestName ?? null,
     ],
   );
   const bookingId: string = rows[0].id;
@@ -906,18 +920,28 @@ async function insertHold(
   return bookingId;
 }
 
-async function releaseConversationHolds(tx: Tx, customerId: string, conversationId: string, now: Date) {
+/** Apartados vigentes que puede tener una conversación a la vez (varias horas, una por persona). */
+export const MAX_HOLDS_PER_CONVERSATION = 4;
+
+async function liveConversationHolds(tx: Tx, conversationId: string, now: Date): Promise<number> {
   const { rows } = await tx.query(
-    `UPDATE bookings SET status = 'expired', updated_at = $3
-      WHERE customer_id = $1 AND conversation_id = $2 AND status = 'hold'
-      RETURNING id`,
-    [customerId, conversationId, now],
+    "SELECT count(*)::int AS n FROM bookings WHERE conversation_id = $1 AND status = 'hold' AND hold_expires_at >= $2",
+    [conversationId, now],
   );
-  if (rows.length) {
-    await tx.query("UPDATE booking_resources SET is_active = false WHERE booking_id = ANY($1)", [
-      rows.map((r) => r.id),
-    ]);
-  }
+  return rows[0].n;
+}
+
+/**
+ * El nombre pedido para una reserva, si es de otra persona (distinto del nombre del cliente,
+ * sin contar mayúsculas ni espacios); si es el mismo o no se dio, null.
+ */
+async function guestNameFor(tx: Tx, customerId: string, name: string | undefined): Promise<string | null> {
+  const wanted = name?.trim();
+  if (!wanted) return null;
+  const { rows } = await tx.query("SELECT name FROM customers WHERE id = $1", [customerId]);
+  const own: string | null = rows[0]?.name ?? null;
+  const same = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "accent" }) === 0;
+  return own && !same(own.trim().replace(/\s+/g, " "), wanted.replace(/\s+/g, " ")) ? wanted.slice(0, 120) : null;
 }
 
 /**
@@ -932,7 +956,9 @@ async function resolveCustomer(
   opts: { create: boolean; name?: string },
 ): Promise<string | null> {
   if (ctx.customerId) {
-    if (opts.name) await tx.query("UPDATE customers SET name = $2 WHERE id = $1", [ctx.customerId, opts.name]);
+    // el nombre solo completa un cliente sin nombre: si ya tiene, uno distinto es de otra persona
+    // (queda en la reserva como guest_name) y se corrige con save_customer_contact
+    if (opts.name) await tx.query("UPDATE customers SET name = coalesce(name, $2) WHERE id = $1", [ctx.customerId, opts.name]);
     return ctx.customerId;
   }
   if (!ctx.verifiedPhone) return null;

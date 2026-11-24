@@ -26,6 +26,11 @@ export const STATUS_TONE: Record<string, Tone> = {
   expired: "neutral",
 };
 
+/** A nombre de quién es: la persona para la que se reservó o, si no se indicó, el cliente. */
+export function bookingName(b: Pick<MerchantBooking, "guestName" | "customer">): string | null {
+  return b.guestName ?? b.customer?.name ?? null;
+}
+
 export function StatusBadge({ status }: { status: string }) {
   const { t } = useI18n();
   return <Badge tone={STATUS_TONE[status] ?? "neutral"}>{t.agenda.status[status] ?? status}</Badge>;
@@ -112,7 +117,8 @@ export function BookingDetails({
           <StatusBadge status={booking.status} />
           <span className="text-sm text-muted">{a.source[booking.source] ?? booking.source}</span>
         </div>
-        <p className="text-2xl font-display font-bold">{c?.name ?? a.noContact}</p>
+        <p className="text-2xl font-display font-bold">{bookingName(booking) ?? a.noContact}</p>
+        {booking.guestName && c?.name ? <p className="text-sm text-muted">{a.bookedBy(c.name)}</p> : null}
       </div>
       <dl className="flex flex-col divide-y divide-line">
         <Row label={a.when}>
@@ -345,7 +351,7 @@ function MoveForm({ booking, onDone, onBack }: { booking: MerchantBooking; onDon
       <div className="flex flex-col gap-1">
         <h3 className="text-lg font-semibold">{a.moveTitle}</h3>
         <p className="text-sm text-muted">
-          {booking.customer?.name} · {booking.service.name} ·{" "}
+          {bookingName(booking)} · {booking.service.name} ·{" "}
           {formatDay(booking.date, locale, { weekday: "short", day: "numeric", month: "short" })} {booking.time}
         </p>
       </div>

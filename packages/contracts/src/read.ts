@@ -7,7 +7,10 @@ import { CustomerContact, Id, LocalDate, LocalTime } from "./common.js";
 export const BookingStatus = z.enum(["hold", "pending", "confirmed", "seated", "completed", "cancelled", "no_show", "expired"]);
 export type BookingStatus = z.infer<typeof BookingStatus>;
 
-/** Querystring: GET /api/merchant/bookings?from=2026-10-01&to=2026-10-31&status=confirmed,pending */
+/**
+ * Querystring: GET /api/merchant/bookings?from=2026-10-01&to=2026-10-31&status=confirmed,pending
+ * Sin `status`, todas menos los apartados vencidos (no son reservas); se ven pidiendo status=expired.
+ */
 export const BookingsQuery = z
   .object({
     from: LocalDate,
@@ -47,6 +50,8 @@ export const MerchantBooking = z.object({
   location: z.object({ id: Id, name: z.string() }),
   staff: z.object({ id: Id, name: z.string() }).nullable(),
   customer: CustomerContact.extend({ id: Id }).nullable(),
+  /** a nombre de quién es, si no es el cliente que la pidió (p. ej. su acompañante) */
+  guestName: z.string().nullable(),
   conversationId: Id.nullable(),
   notes: z.string().nullable(),
   createdAt: z.string(),

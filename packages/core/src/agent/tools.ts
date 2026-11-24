@@ -35,7 +35,7 @@ export const bookingTools = [
   {
     name: "hold_slot",
     description:
-      "Aparta temporalmente un horario elegido por el cliente mientras confirma (expira en pocos minutos). Úsalo apenas el cliente elija una opción, antes de pedir la confirmación final. Si el horario se ocupó, devuelve alternativas para ofrecer.",
+      "Aparta temporalmente un horario elegido por el cliente mientras confirma (expira en pocos minutos). Úsalo apenas el cliente elija una opción, antes de pedir la confirmación final. Si el horario se ocupó, devuelve alternativas para ofrecer. Se pueden apartar varias horas en la misma conversación (p. ej. una para cada persona): los apartados anteriores siguen vigentes; si el cliente cambia de idea, suelta el que ya no quiere con cancel_booking. Hay un tope de apartados a la vez (too_many_holds).",
     input_schema: {
       type: "object",
       properties: {
@@ -43,7 +43,11 @@ export const bookingTools = [
         date: { type: "string", description: "YYYY-MM-DD" },
         time: { type: "string", description: "HH:mm exactamente como lo devolvió check_availability" },
         party_size: { type: "integer", minimum: 1 },
-        customer_name: { type: "string", description: "Nombre para la reserva, si el cliente lo dio" },
+        customer_name: {
+          type: "string",
+          description:
+            "A nombre de quién es la reserva, si el cliente lo dio. Si es otra persona (p. ej. reserva también para un acompañante), pon el nombre de esa persona: queda en esa reserva y no cambia el contacto del cliente.",
+        },
         notes: { type: "string", description: "Pedidos especiales: cumpleaños, silla de bebé, alergias" },
       },
       required: ["service_id", "date", "time", "party_size"],
@@ -280,8 +284,16 @@ export function dateContextLine(timezone: string, now: Date, locale = "es"): str
   return `Hoy es ${d.toFormat("cccc d 'de' LLLL 'de' yyyy")} (${d.toISODate()}), son las ${d.toFormat("HH:mm")} en la zona horaria del negocio (${timezone}).`;
 }
 
-function summary(b: { serviceName: string; date: string; time: string; partySize: number; resourceNames: string[] }) {
-  return { service: b.serviceName, date: b.date, time: b.time, party_size: b.partySize, with: b.resourceNames.join(", ") };
+function summary(b: { serviceName: string; date: string; time: string; partySize: number; resourceNames: string[]; guestName?: string | null }) {
+  return {
+    service: b.serviceName,
+    date: b.date,
+    time: b.time,
+    party_size: b.partySize,
+    with: b.resourceNames.join(", "),
+    // a nombre de otra persona (si no, la reserva es a nombre del cliente)
+    ...(b.guestName ? { for: b.guestName } : {}),
+  };
 }
 
 function str(v: unknown): string {

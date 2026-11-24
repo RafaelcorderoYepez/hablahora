@@ -21,7 +21,7 @@ import { businessTimezone, listLocationRefs, localDate, localTime, MerchantError
 // ---------------------------------------------------------------------
 
 const BOOKING_SELECT = `
-  SELECT b.id, b.starts_at, b.ends_at, b.status, b.source, b.conversation_id, b.notes, b.created_at,
+  SELECT b.id, b.starts_at, b.ends_at, b.status, b.source, b.conversation_id, b.notes, b.guest_name, b.created_at,
          s.id AS service_id, s.name AS service_name,
          l.id AS location_id, l.name AS location_name,
          r.id AS staff_id, r.name AS staff_name,
@@ -42,7 +42,8 @@ export async function listBookings(tx: Tx, q: BookingsQuery): Promise<{ items: M
   const { rows } = await tx.query(
     `${BOOKING_SELECT}
       WHERE ($1::uuid IS NULL OR b.location_id = $1) AND b.starts_at >= $2 AND b.starts_at < $3
-        AND ($4::booking_status[] IS NULL OR b.status = ANY($4))
+        -- sin filtro de estado, los apartados vencidos no salen: nunca fueron reservas
+        AND (CASE WHEN $4::booking_status[] IS NULL THEN b.status <> 'expired' ELSE b.status = ANY($4) END)
         AND ($5::uuid IS NULL OR EXISTS (SELECT 1 FROM booking_resources x WHERE x.booking_id = b.id AND x.resource_id = $5))
         AND ($6::text IS NULL OR b.source = $6)
         AND ($7::text IS NULL OR c.name ILIKE $7 OR c.email ILIKE $7 OR c.phone_e164 ILIKE $7)
@@ -163,6 +164,7 @@ function mapBooking(r: any, zone: string): MerchantBooking {
     location: { id: r.location_id, name: r.location_name },
     staff: r.staff_id ? { id: r.staff_id, name: r.staff_name } : null,
     customer: r.customer_id ? { id: r.customer_id, name: r.customer_name, phone: r.phone_e164, email: r.email } : null,
+    guestName: r.guest_name,
     conversationId: r.conversation_id,
     notes: r.notes,
     createdAt: r.created_at.toISOString(),
