@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { withoutApiKeys } from "./subscription.js";
 
 // Modo suscripción (solo desarrollo): antes de arrancar se comprueba que haya una sesión de
 // Claude Code con una cuenta de claude.ai. Nunca se muestran el email ni la organización.
@@ -7,8 +8,14 @@ import { promisify } from "node:util";
 /** Ejecuta `claude auth status` y devuelve su salida (inyectable en los tests). */
 export type ClaudeStatusExec = () => Promise<string>;
 
+// Sin claves de API en el entorno, igual que el SDK (subscription.ts): si no, Claude Code puede
+// informar la clave del entorno (authMethod "api_key") en vez de la sesión de claude.ai que el SDK
+// va a usar de verdad.
 const defaultExec: ClaudeStatusExec = async () => {
-  const { stdout } = await promisify(execFile)("claude", ["auth", "status"], { timeout: 15_000 });
+  const { stdout } = await promisify(execFile)("claude", ["auth", "status"], {
+    timeout: 15_000,
+    env: withoutApiKeys(process.env) as NodeJS.ProcessEnv,
+  });
   return stdout;
 };
 
