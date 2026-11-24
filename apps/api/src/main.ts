@@ -13,6 +13,7 @@ import {
   PostmarkEmailSender,
   WebChatProcessor,
   type EmailSender,
+  type LlmClient,
 } from "@hablahora/core";
 import { createAuth } from "./auth.js";
 import { ConfigError, loadConfig, type Config } from "./config.js";
@@ -65,14 +66,13 @@ const { auth, pool: authDb } = createAuth({
 const serverModel = config.anthropic.model;
 const notifyHandoff = handoffNotifier({ db, authDb, email, consoleURL, log });
 const bookings = new BookingService(db, undefined, bookingNotifier({ db, authDb, email, consoleURL, log }));
-const anthropic = new Anthropic({ apiKey: config.anthropic.apiKey });
+for (const warning of config.warnings) console.warn(`[config] ${warning}`);
 
-const runner = new AgentRunner({
-  db,
-  bookings,
-  emailCodes: new EmailCodeService({ db, email }),
+/** El modelo vía la API de Anthropic con ANTHROPIC_API_KEY (producción, staging y desarrollo por defecto). */
+function apiKeyLlm(): LlmClient {
+  const anthropic = new Anthropic({ apiKey: config.anthropic.apiKey });
   // en streaming: el chat web muestra el texto a medida que llega
-  llm: async (params, opts) => {
+  return async (params, opts) => {
     const stream = anthropic.beta.messages.stream({
       ...(params as Anthropic.Beta.Messages.MessageCreateParamsNonStreaming),
       // Red de seguridad: si algo antes de un bloque de pensamiento cambió (la API lo liga a
@@ -91,7 +91,37 @@ const runner = new AgentRunner({
       log.error(new Error(`La API descartó ${dropped.length} bloque(s) de pensamiento: ${JSON.stringify(dropped)}`));
     }
     return message as unknown as Anthropic.Message;
-  },
+  };
+}
+
+/**
+ * SOLO DESARROLLO LOCAL: el modelo vía la suscripción de Claude del desarrollador (su sesión de
+ * Claude Code) con el Agent SDK. config.ts lo impide en producción y fuera de localhost; el SDK
+ * se carga solo aquí (devDependency, import() dinámico).
+ */
+async function subscriptionLlm(): Promise<LlmClient> {
+  const { assertClaudeLogin, ClaudeLoginError } = await import("./llm/claude-login.js");
+  try {
+    await assertClaudeLogin();
+  } catch (err) {
+    if (err instanceof ClaudeLoginError) {
+      console.error(`[config] ${err.message}`);
+      process.exit(1);
+    }
+    throw err;
+  }
+  const { loadAgentSdk, subscriptionLlm: create } = await import("./llm/subscription.js");
+  console.info("[llm] Agente con tu suscripción de Claude (solo desarrollo): las llamadas no se facturan ni suman costo");
+  return create({ sdk: await loadAgentSdk(), log });
+}
+
+const llm = config.anthropic.provider === "suscripcion" ? await subscriptionLlm() : apiKeyLlm();
+
+const runner = new AgentRunner({
+  db,
+  bookings,
+  emailCodes: new EmailCodeService({ db, email }),
+  llm,
   // el de la plataforma o el del negocio, si los fijaron desde la consola del owner, tienen prioridad
   model: serverModel,
   effort: config.anthropic.effort,

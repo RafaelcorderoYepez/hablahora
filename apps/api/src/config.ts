@@ -4,6 +4,8 @@ import { z } from "zod";
 // si algo falta o no sirve, la API no arranca y dice qué corregir (todo junto).
 
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+const LLM_PROVIDERS = ["api_key", "suscripcion"] as const;
+export type LlmProvider = (typeof LLM_PROVIDERS)[number];
 
 const bool = z
   .enum(["true", "false", "1", "0"])
@@ -30,7 +32,11 @@ const Env = z.object({
   CHAT_PUBLIC_URL: url("CHAT_PUBLIC_URL").default("http://localhost:5173"),
   TRUSTED_ORIGINS: z.string().optional(),
 
-  ANTHROPIC_API_KEY: required("Falta ANTHROPIC_API_KEY"),
+  // quién responde como agente: la API de Anthropic con clave (siempre en producción) o, solo
+  // en desarrollo local, la suscripción de Claude del desarrollador (su sesión de Claude Code)
+  LLM_PROVEEDOR: z.enum(LLM_PROVIDERS, { message: `LLM_PROVEEDOR debe ser ${LLM_PROVIDERS.join(" o ")}` }).default("api_key"),
+  // obligatoria con LLM_PROVEEDOR=api_key (se valida en loadConfig, junto con lo demás)
+  ANTHROPIC_API_KEY: z.string().optional(),
   CLAUDE_MODEL: z.string().min(1).default("claude-sonnet-5-5"),
   CLAUDE_EFFORT: z
     .string()
@@ -70,7 +76,10 @@ export interface Config {
   auth: { secret: string; baseURL: string; trustedOrigins: string[] };
   consoleURL: string;
   chatPublicURL: string;
-  anthropic: { apiKey: string; model: string; effort?: (typeof EFFORTS)[number] };
+  /** `suscripcion`: solo en desarrollo local, sin clave (el agente usa la sesión de Claude Code) */
+  anthropic: { provider: LlmProvider; apiKey?: string; model: string; effort?: (typeof EFFORTS)[number] };
+  /** avisos para mostrar al arrancar (no impiden arrancar) */
+  warnings: string[];
   chat: { maxMessagesPerSession: number; sessionsPerIpPerHour: number };
   email: { provider: "log" } | { provider: "postmark"; token: string; from: string };
   sentry: { dsn: string; environment: string } | null;
@@ -86,6 +95,8 @@ export class ConfigError extends Error {
 }
 
 const originOf = (u: string) => new URL(u).origin;
+/** localhost, 127.0.0.1 o ::1 (cualquier puerto) */
+const isLocalUrl = (u: string) => ["localhost", "127.0.0.1", "[::1]"].includes(new URL(u).hostname);
 const hostOf = (u: string) => new URL(u).host;
 
 /** Lee y valida la configuración; lanza ConfigError con todos los problemas juntos. */
@@ -93,10 +104,32 @@ export function loadConfig(source: Record<string, string | undefined> = process.
   // las variables vacías cuentan como no definidas (así un .env con `CLAVE=` no rompe los valores por defecto)
   const cleaned = Object.fromEntries(Object.entries(source).filter(([, v]) => v !== undefined && v !== ""));
   const parsed = Env.safeParse(cleaned);
-  if (!parsed.success) throw new ConfigError(parsed.error.issues.map((i) => i.message));
+  // la clave solo hace falta con la API (el valor por defecto): se avisa junto con lo demás
+  const missingKey = cleaned.LLM_PROVEEDOR !== "suscripcion" && !cleaned.ANTHROPIC_API_KEY ? ["Falta ANTHROPIC_API_KEY"] : [];
+  if (!parsed.success) throw new ConfigError([...parsed.error.issues.map((i) => i.message), ...missingKey]);
   const e = parsed.data;
   const production = e.NODE_ENV === "production";
-  const problems: string[] = [];
+  const problems: string[] = [...missingKey];
+  const warnings: string[] = [];
+
+  if (e.LLM_PROVEEDOR === "suscripcion") {
+    // Regla de Anthropic: el login de claude.ai no se puede ofrecer en productos para terceros.
+    // La suscripción del desarrollador es solo para sus pruebas locales.
+    if (production) {
+      problems.push(
+        "LLM_PROVEEDOR=suscripcion no se permite en producción: Anthropic no permite usar el login de claude.ai en productos para terceros. Usa LLM_PROVEEDOR=api_key con ANTHROPIC_API_KEY",
+      );
+    }
+    for (const [name, value] of [
+      ["CONSOLE_URL", e.CONSOLE_URL],
+      ["CHAT_PUBLIC_URL", e.CHAT_PUBLIC_URL],
+    ] as const) {
+      if (!isLocalUrl(value)) problems.push(`LLM_PROVEEDOR=suscripcion es solo para desarrollo local: ${name} debe apuntar a localhost`);
+    }
+    if (e.ANTHROPIC_API_KEY) {
+      warnings.push("ANTHROPIC_API_KEY está definida pero no se usa: el agente usa tu sesión de Claude Code (LLM_PROVEEDOR=suscripcion)");
+    }
+  }
 
   const serveStatic = e.SERVE_STATIC ?? production;
   // en producción la API vive en el mismo dominio que la consola (cookies del mismo origen)
@@ -142,7 +175,14 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     auth: { secret: e.BETTER_AUTH_SECRET, baseURL, trustedOrigins },
     consoleURL: e.CONSOLE_URL.replace(/\/+$/, ""),
     chatPublicURL: e.CHAT_PUBLIC_URL.replace(/\/+$/, ""),
-    anthropic: { apiKey: e.ANTHROPIC_API_KEY, model: e.CLAUDE_MODEL, effort: e.CLAUDE_EFFORT },
+    anthropic: {
+      provider: e.LLM_PROVEEDOR,
+      // con la suscripción la clave no viaja a ninguna parte
+      apiKey: e.LLM_PROVEEDOR === "api_key" ? e.ANTHROPIC_API_KEY : undefined,
+      model: e.CLAUDE_MODEL,
+      effort: e.CLAUDE_EFFORT,
+    },
+    warnings,
     chat: { maxMessagesPerSession: e.CHAT_MAX_MESSAGES_PER_SESSION, sessionsPerIpPerHour: e.CHAT_SESSIONS_PER_IP_PER_HOUR },
     email:
       e.EMAIL_PROVIDER === "postmark" ? { provider: "postmark", token: e.POSTMARK_SERVER_TOKEN!, from: e.EMAIL_FROM! } : { provider: "log" },

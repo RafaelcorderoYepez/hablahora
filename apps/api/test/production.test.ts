@@ -34,6 +34,48 @@ const problems = (env: Record<string, string>) => {
   return [];
 };
 
+describe("agente con la suscripción de Claude (solo desarrollo)", () => {
+  const SUB = { ...BASE, ANTHROPIC_API_KEY: "", LLM_PROVEEDOR: "suscripcion" };
+
+  it("por defecto el agente usa la API con su clave", () => {
+    expect(loadConfig(BASE).anthropic).toMatchObject({ provider: "api_key", apiKey: "sk-ant-prueba" });
+    expect(problems({ ...BASE, ANTHROPIC_API_KEY: "" })).toEqual(["Falta ANTHROPIC_API_KEY"]);
+    expect(problems({ ...BASE, ANTHROPIC_API_KEY: "", LLM_PROVEEDOR: "api_key" })).toEqual(["Falta ANTHROPIC_API_KEY"]);
+  });
+
+  it("en desarrollo local no pide la clave", () => {
+    const c = loadConfig(SUB);
+    expect(c.anthropic).toMatchObject({ provider: "suscripcion", apiKey: undefined, model: "claude-sonnet-5-5" });
+    expect(c.warnings).toEqual([]);
+  });
+
+  it("si la clave está definida, avisa y no la usa", () => {
+    const c = loadConfig({ ...SUB, ANTHROPIC_API_KEY: "sk-ant-prueba" });
+    expect(c.anthropic.apiKey).toBeUndefined();
+    expect(c.warnings).toEqual([
+      "ANTHROPIC_API_KEY está definida pero no se usa: el agente usa tu sesión de Claude Code (LLM_PROVEEDOR=suscripcion)",
+    ]);
+  });
+
+  it("no se permite en producción", () => {
+    expect(problems({ ...PROD, LLM_PROVEEDOR: "suscripcion" })).toEqual(
+      expect.arrayContaining([expect.stringMatching(/^LLM_PROVEEDOR=suscripcion no se permite en producción/)]),
+    );
+  });
+
+  it("solo con la consola y el chat en localhost", () => {
+    expect(loadConfig({ ...SUB, CONSOLE_URL: "http://127.0.0.1:5174" }).anthropic.provider).toBe("suscripcion");
+    expect(problems({ ...SUB, CONSOLE_URL: "https://app.staging.hablahora.test", CHAT_PUBLIC_URL: "http://chat.ejemplo.com" })).toEqual([
+      "LLM_PROVEEDOR=suscripcion es solo para desarrollo local: CONSOLE_URL debe apuntar a localhost",
+      "LLM_PROVEEDOR=suscripcion es solo para desarrollo local: CHAT_PUBLIC_URL debe apuntar a localhost",
+    ]);
+  });
+
+  it("un proveedor desconocido no arranca", () => {
+    expect(problems({ ...BASE, LLM_PROVEEDOR: "gratis" })).toEqual(["LLM_PROVEEDOR debe ser api_key o suscripcion"]);
+  });
+});
+
 describe("configuración", () => {
   it("desarrollo: valores por defecto, correo al log, sin apps servidas ni proxy", () => {
     const c = loadConfig({ ...BASE, CLAUDE_EFFORT: "" });

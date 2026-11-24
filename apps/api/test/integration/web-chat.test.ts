@@ -149,6 +149,20 @@ describe("respuesta por SSE", () => {
     expect(rows).toEqual([{ error: "Error: API caída", input_tokens: 0, cost_usd: null }]);
   });
 
+  it("las llamadas con la suscripción de Claude (solo desarrollo) quedan sin costo", async () => {
+    const sessionId = await newSession();
+    const hola = say("¡Hola! ¿En qué te ayudo?");
+    // la marca la pone el cliente de desarrollo con la suscripción (apps/api/src/llm/subscription.ts)
+    llm.script = [(p) => ({ ...hola(p), billing: "suscripcion" }) as Anthropic.Message];
+    await send(sessionId, "Hola");
+    llm.script = [say("Perfecto.")];
+    await send(sessionId, "Gracias");
+    const { rows } = await admin.query("SELECT input_tokens, cost_usd FROM llm_usage ORDER BY id");
+    // los tokens se guardan igual; el costo, solo en la API facturada
+    expect(rows[0]).toEqual({ input_tokens: 1000, cost_usd: null });
+    expect(Number(rows[1].cost_usd)).toBeGreaterThan(0);
+  });
+
   it("al pasar a una persona avisa con handoff y después el agente calla", async () => {
     const sessionId = await newSession();
     llm.script = [call("request_human", { reason: "Quiere hablar con alguien" }), say("Te comunico con el equipo.")];

@@ -17,7 +17,8 @@ npm run dev          # API :3000, chat http://localhost:5173/salon-aurora, conso
 
 ## Probar a mano
 
-Con `ANTHROPIC_API_KEY` en `.env` (opcional: `CLAUDE_EFFORT=low|medium|high`), `npm run dev` y abrir
+Con `ANTHROPIC_API_KEY` en `.env` (opcional: `CLAUDE_EFFORT=low|medium|high`), o con tu suscripción de
+Claude (ver [Modelo en desarrollo](#modelo-en-desarrollo)), `npm run dev` y abrir
 **http://localhost:5173/salon-aurora** en el navegador. El chat detecta el idioma del navegador
 (selector ES/EN arriba), recuerda la conversación al recargar y el ícono del lápiz abre una nueva.
 Los correos (códigos para gestionar reservas de otra sesión) aparecen en la consola del servidor.
@@ -33,6 +34,42 @@ curl -N -X POST localhost:3000/api/chat/salon-aurora/sessions/$SESSION/messages 
 La respuesta llega por SSE. El uso y la traza quedan en `llm_usage` y `tool_calls` (`npm run db:psql`).
 El Salón Aurora abre de martes a sábado de 9:00 a 19:00 (America/New_York), con Valeria, Camila
 y Diego; servicios: corte de mujer y de hombre, color, peinado y manicure.
+
+## Modelo en desarrollo
+
+El agente usa uno de dos proveedores, según `LLM_PROVEEDOR`:
+
+| Modo | Para qué | Cómo arrancar |
+|---|---|---|
+| `api_key` (por defecto) | producción, staging y desarrollo | `ANTHROPIC_API_KEY` en `.env` y `npm run dev`. Para bajar el costo en desarrollo: `CLAUDE_MODEL=claude-haiku-5-5` |
+| `suscripcion` | **solo desarrollo local**: probar el chat con tu suscripción de Claude, sin clave | sesión de Claude Code con tu cuenta de claude.ai (`claude auth status` → `"authMethod": "claude.ai"`); `LLM_PROVEEDOR=suscripcion` en `.env` y `npm run dev` en una terminal nueva |
+
+**Regla de Anthropic:** el login de claude.ai no se puede ofrecer en productos para terceros
+("Unless previously approved, Anthropic does not allow third party developers to offer claude.ai login
+or rate limits for their products, including agents built on the Claude Agent SDK"). La suscripción es
+solo para tus pruebas locales y gasta los límites de tu plan, los mismos que usas en Claude Code. Por
+eso la API **no arranca** con `suscripcion` si `NODE_ENV=production` ni si `CONSOLE_URL` o
+`CHAT_PUBLIC_URL` no apuntan a localhost.
+
+Cómo funciona (`apps/api/src/llm/subscription.ts`): un `LlmClient` alternativo con el
+[Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk) (devDependency, cargado con `import()`
+solo en este modo). `AgentRunner` y las herramientas no cambian: de cada llamada se pide al SDK un solo
+turno del modelo; las herramientas se declaran pero las niega (`permissionMode: "dontAsk"`,
+`canUseTool`), y con `maxTurns: 1` la corrida termina en el turno que las pide (`error_max_turns`, que
+aquí es el fin normal); las ejecuta el runner, como con la API. El SDK corre aislado: sin las
+herramientas de Claude Code (`tools: []`), sin configuración del disco ni conectores de claude.ai
+(`settingSources: []`, `strictMcpConfig`, `disableClaudeAiConnectors`), sin sesiones guardadas, en un
+directorio vacío y sin claves de API en su entorno. Si el SDK no reporta `apiKeySource: "none"` (la
+sesión de claude.ai), la llamada falla en vez de usar una clave.
+
+Lo que cambia frente a la API (sirve para probar el chat, no para afinar el prompt ni medir costos):
+- El historial va como un arreglo JSON de eventos en un mensaje (el SDK no recibe turnos del
+  asistente), con el texto de los clientes siempre como valor de cadena. Sin bloques de pensamiento.
+- Sin `block_binding` ni `cache_control` propio (el SDK cachea solo); un subproceso por llamada (más
+  lento).
+- En `llm_usage` estas llamadas quedan con sus tokens y **sin costo** (`cost_usd` NULL): no son
+  facturación y no suman en "Uso y costo". El log muestra el estimado del SDK, rotulado como no facturado.
+- No mezcles modos en una misma conversación: abre una nueva (ícono del lápiz en el chat) al cambiar.
 
 ## Flujo de un mensaje de WhatsApp
 
