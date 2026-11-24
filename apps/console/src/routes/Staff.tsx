@@ -11,9 +11,11 @@ import { useI18n } from "../i18n.js";
 import { hoursQuery, servicesQuery, staffQuery, write } from "../queries.js";
 import { fromDays, summarize, toDays, type DayHours } from "../schedule.js";
 import { useSave } from "./save.js";
+import { useStaffLabel } from "../staff-label.js";
 
 export function StaffPage() {
   const { t } = useI18n();
+  const staffLabel = useStaffLabel();
   const c = t.cfg.staff;
   const canEdit = useCanEdit();
   const staff = useQuery(staffQuery);
@@ -25,7 +27,7 @@ export function StaffPage() {
   return (
     <>
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <PageHeader title={t.nav.staff} subtitle={c.subtitle} />
+        <PageHeader title={staffLabel.custom ? staffLabel.other : t.nav.staff} subtitle={c.subtitle} />
         {canEdit ? (
           <Button variant="brand" onClick={() => setEditing("new")}>
             <Plus className="h-4 w-4" aria-hidden="true" />

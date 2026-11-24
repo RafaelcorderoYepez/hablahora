@@ -7,7 +7,9 @@ import { toast } from "sonner";
 import { hasStarted } from "../agenda.js";
 import { ApiError, errorText } from "../api.js";
 import { useI18n, type Locale } from "../i18n.js";
-import { availabilityQuery, customersQuery, locationsQuery, servicesAtQuery, staffQuery, write } from "../queries.js";
+import { useBookingModel, useResources } from "../booking-model.js";
+import { availabilityQuery, customersQuery, locationsQuery, servicesAtQuery, write } from "../queries.js";
+import { useStaffLabel } from "../staff-label.js";
 
 // ---------------------------------------------------------------------
 // Apoyo
@@ -86,6 +88,7 @@ export function BookingDetails({
 }) {
   const { t, locale } = useI18n();
   const a = t.agenda;
+  const staffLabel = useStaffLabel();
   const [mode, setMode] = useState<"view" | "move" | "cancel">("view");
   const [reason, setReason] = useState("");
   const multiSite = (useQuery(locationsQuery).data?.items.length ?? 0) > 1;
@@ -129,7 +132,8 @@ export function BookingDetails({
         </Row>
         <Row label={a.service}>{booking.service.name}</Row>
         {multiSite ? <Row label={t.sites.where}>{booking.location.name}</Row> : null}
-        <Row label={a.staff}>{booking.staff?.name ?? "—"}</Row>
+        {booking.partySize > 1 ? <Row label={a.people}>{booking.partySize}</Row> : null}
+        <Row label={staffLabel.one}>{booking.staff?.name ?? "—"}</Row>
         <Row label={a.contact}>
           {c?.phone || c?.email ? (
             <span className="flex flex-col">
@@ -216,6 +220,13 @@ interface Slot {
   staffId: string;
   time: string;
   outsideHours: boolean;
+  /** personas, tal como se escribe (solo se pide en mesas) */
+  party: string;
+}
+
+/** Personas válidas (1–50) o undefined mientras el campo está vacío o mal escrito. */
+function partyNumber(party: string): number | undefined {
+  return /^\d+$/.test(party.trim()) && Number(party) >= 1 && Number(party) <= 50 ? Number(party) : undefined;
 }
 
 function SlotPicker({
@@ -240,11 +251,21 @@ function SlotPicker({
 }) {
   const { t } = useI18n();
   const a = t.agenda;
-  const staff = useQuery(staffQuery).data ?? [];
-  const doers = staff.filter((s) => s.active && service?.staffIds.includes(s.id));
+  const staffLabel = useStaffLabel();
+  const table = useBookingModel() === "table";
+  const doers = useResources().filter((s) => s.active && service?.staffIds.includes(s.id));
+  const party = partyNumber(value.party);
   const free = useQuery({
-    ...availabilityQuery({ serviceId: service?.id ?? "", date: value.date, staffId: value.staffId || undefined, bookingId, locationId }),
-    enabled: !!service && !!value.date && !value.outsideHours,
+    ...availabilityQuery({
+      serviceId: service?.id ?? "",
+      date: value.date,
+      staffId: value.staffId || undefined,
+      bookingId,
+      locationId,
+      // solo las mesas dependen del grupo; así las URLs de profesionales no cambian
+      partySize: table ? party : undefined,
+    }),
+    enabled: !!service && !!value.date && !value.outsideHours && (!table || party !== undefined),
   });
   const set = (patch: Partial<Slot>) => onChange({ ...value, ...patch });
 
@@ -254,7 +275,7 @@ function SlotPicker({
         <Field id={`${idPrefix}-date`} label={a.date}>
           <Input id={`${idPrefix}-date`} type="date" value={value.date} onChange={(e) => set({ date: e.target.value, time: "" })} />
         </Field>
-        <Field id={`${idPrefix}-staff`} label={a.staff}>
+        <Field id={`${idPrefix}-staff`} label={staffLabel.one}>
           <Select id={`${idPrefix}-staff`} value={value.staffId} onChange={(e) => set({ staffId: e.target.value, time: "" })}>
             {allowAnyStaff ? <option value="">{a.anyStaff}</option> : null}
             {doers.map((s) => (
@@ -264,6 +285,18 @@ function SlotPicker({
             ))}
           </Select>
         </Field>
+        {table ? (
+          <Field id={`${idPrefix}-party`} label={a.people}>
+            <Input
+              id={`${idPrefix}-party`}
+              type="number"
+              min={1}
+              max={50}
+              value={value.party}
+              onChange={(e) => set({ party: e.target.value, time: "" })}
+            />
+          </Field>
+        ) : null}
       </div>
       <label className="flex items-start gap-2.5 text-sm">
         <input
@@ -324,7 +357,8 @@ function MoveForm({ booking, onDone, onBack }: { booking: MerchantBooking; onDon
   const a = t.agenda;
   // se mueve dentro de su sitio: sus servicios (y quién los hace) son los de ese sitio
   const service = useQuery(servicesAtQuery(booking.location.id)).data?.find((s) => s.id === booking.service.id);
-  const [slot, setSlot] = useState<Slot>({ date: booking.date, staffId: booking.staff?.id ?? "", time: "", outsideHours: false });
+  const [slot, setSlot] = useState<Slot>({ date: booking.date, staffId: booking.staff?.id ?? "", time: "", outsideHours: false, party: String(booking.partySize) });
+  const table = useBookingModel() === "table";
   const [error, setError] = useState<string>();
   const move = useBookingAction(
     () =>
@@ -333,6 +367,7 @@ function MoveForm({ booking, onDone, onBack }: { booking: MerchantBooking; onDon
         time: slot.time,
         staffId: slot.staffId || null,
         outsideHours: slot.outsideHours,
+        ...(table ? { partySize: partyNumber(slot.party) } : {}),
       }),
     a.moved,
     onDone,
@@ -343,7 +378,7 @@ function MoveForm({ booking, onDone, onBack }: { booking: MerchantBooking; onDon
       className="flex flex-col gap-5"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!slot.time) return setError(a.pickTime);
+        if (!slot.time || (table && partyNumber(slot.party) === undefined)) return setError(a.pickTime);
         setError(undefined);
         move.mutate(undefined);
       }}
@@ -391,7 +426,15 @@ export function NewBookingForm({
   const services = (useQuery(servicesAtQuery(locationId)).data ?? []).filter((s) => s.active && s.staffIds.length > 0);
   const [serviceId, setServiceId] = useState("");
   const service = services.find((s) => s.id === (serviceId || pickService(services, initial.staffId)));
-  const [slot, setSlot] = useState<Slot>({ date: initial.date, staffId: initial.staffId ?? "", time: initial.time ?? "", outsideHours: false });
+  const table = useBookingModel() === "table";
+  const [slot, setSlot] = useState<Slot>({
+    date: initial.date,
+    staffId: initial.staffId ?? "",
+    time: initial.time ?? "",
+    outsideHours: false,
+    // una mesa se reserva para un grupo: de a dos por defecto
+    party: table ? "2" : "1",
+  });
   const [customerMode, setCustomerMode] = useState<"search" | "new">("search");
   const [query, setQuery] = useState("");
   const [picked, setPicked] = useState<CustomerChoice | null>(null);
@@ -409,6 +452,7 @@ export function NewBookingForm({
         time: slot.time,
         staffId: slot.staffId || null,
         outsideHours: slot.outsideHours,
+        ...(table ? { partySize: partyNumber(slot.party) } : {}),
         notes: notes.trim() || null,
         customer:
           customerMode === "search" && picked
@@ -422,7 +466,7 @@ export function NewBookingForm({
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     const next: Record<string, string> = {};
-    if (!slot.time) next.time = a.pickTime;
+    if (!slot.time || (table && partyNumber(slot.party) === undefined)) next.time = a.pickTime;
     if (customerMode === "search" && !picked) next.customer = a.pickCustomer;
     if (customerMode === "new") {
       if (!contact.name.trim()) next.name = a.nameRequired;

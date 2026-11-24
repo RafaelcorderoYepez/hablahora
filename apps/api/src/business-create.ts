@@ -1,4 +1,4 @@
-import { COUNTRIES, type BusinessTemplate, type CountryCode } from "@hablahora/contracts";
+import { COUNTRIES, type CountryCode } from "@hablahora/contracts";
 import { createBusinessRecords, platform, slugify } from "@hablahora/core";
 import type pg from "pg";
 import type { Auth } from "./auth.js";
@@ -14,8 +14,8 @@ export interface CreateBusinessInput {
   slug?: string;
   /** sin plan, el por defecto de la plataforma */
   planId?: string;
-  /** servicios de ejemplo, horario típico y el dueño como profesional */
-  template?: BusinessTemplate;
+  /** rubro: horario, servicios, políticas y mesas o el dueño como profesional (sin él, negocio vacío) */
+  businessTypeId?: string;
 }
 
 export interface CreatedBusiness {
@@ -40,6 +40,9 @@ export async function createBusiness(
   const locale = input.locale ?? COUNTRIES[country].locale;
   const email = input.owner.email.trim().toLowerCase();
 
+  // si el rubro no existe o está dañado, falla antes de crear nada en Better Auth
+  if (input.businessTypeId) await platform.loadApplicableType(deps.db, input.businessTypeId);
+
   const existing = await deps.authDb.query(`SELECT id FROM "user" WHERE email = $1`, [email]);
   const ownerUserId: string =
     existing.rows[0]?.id ??
@@ -52,20 +55,47 @@ export async function createBusiness(
   });
   if (!org) throw new Error("No se pudo crear la organización");
 
-  const records = await createBusinessRecords(deps.db, {
-    name: input.name,
-    country,
-    timezone: input.timezone ?? COUNTRIES[country].timezone,
-    locale,
-    slug,
-    organizationId: org.id,
-    planId: input.planId,
-  });
-  if (input.template) await platform.applyTemplate(deps.db, records.tenantId, input.template, input.owner.name);
+  // Better Auth vive en otro esquema y otro pool: no entra en la transacción del negocio. Si esta
+  // falla, se deshace a mano lo creado en esta llamada (la organización y, si era nueva, la cuenta).
+  let records;
+  try {
+    records = await createBusinessRecords(deps.db, {
+      name: input.name,
+      country,
+      timezone: input.timezone ?? COUNTRIES[country].timezone,
+      locale,
+      slug,
+      organizationId: org.id,
+      planId: input.planId,
+      businessTypeId: input.businessTypeId,
+      ownerName: input.owner.name,
+    });
+  } catch (err) {
+    await compensate(deps, org.id, existing.rows[0] ? null : ownerUserId);
+    throw err;
+  }
 
   if (!existing.rows[0]) {
     // correo de bienvenida con el enlace para crear la contraseña
     await deps.auth.api.requestPasswordReset({ body: { email, redirectTo: `${deps.consoleURL}/restablecer` } });
   }
   return { tenantId: records.tenantId, organizationId: org.id, slug: records.slug, ownerUserId, existingOwner: !!existing.rows[0] };
+}
+
+/**
+ * Deshace el alta en Better Auth. La API pública de la organización y del usuario exige una sesión
+ * (y para borrar la cuenta, contraseña), que aquí no hay: se usa el adaptador interno para el
+ * usuario (borra también sus sesiones y cuentas) y SQL sobre el esquema auth para la organización
+ * (miembros, invitaciones y la organización). Si la limpieza falla, se registra: la causa original
+ * es la que se relanza, y queda a lo sumo una organización huérfana sin negocio.
+ */
+async function compensate(deps: { auth: Auth; authDb: pg.Pool }, organizationId: string, newUserId: string | null): Promise<void> {
+  try {
+    await deps.authDb.query(`DELETE FROM invitation WHERE "organizationId" = $1`, [organizationId]);
+    await deps.authDb.query(`DELETE FROM member WHERE "organizationId" = $1`, [organizationId]);
+    await deps.authDb.query(`DELETE FROM organization WHERE id = $1`, [organizationId]);
+    if (newUserId) await (await deps.auth.$context).internalAdapter.deleteUser(newUserId);
+  } catch (cleanupErr) {
+    console.error("[business-create] no se pudo deshacer el alta en Better Auth:", (cleanupErr as Error).message);
+  }
 }

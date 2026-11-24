@@ -14,6 +14,7 @@ import { getExceptions, getResources, getRules, serviceDayRange } from "../db/re
 import type { Tx } from "../db/tenant.js";
 import { normalize, type Interval } from "../intervals.js";
 import { dayWindows } from "../slots.js";
+import { businessResourceKind } from "./config.js";
 import { businessTimezone, listLocationRefs, localDate, localTime, MerchantError, nextLocalDay, startOfLocalDay } from "./common.js";
 
 // ---------------------------------------------------------------------
@@ -21,7 +22,7 @@ import { businessTimezone, listLocationRefs, localDate, localTime, MerchantError
 // ---------------------------------------------------------------------
 
 const BOOKING_SELECT = `
-  SELECT b.id, b.starts_at, b.ends_at, b.status, b.source, b.conversation_id, b.notes, b.guest_name, b.created_at,
+  SELECT b.id, b.starts_at, b.ends_at, b.status, b.source, b.conversation_id, b.notes, b.guest_name, b.party_size, b.created_at,
          s.id AS service_id, s.name AS service_name,
          l.id AS location_id, l.name AS location_name,
          r.id AS staff_id, r.name AS staff_name,
@@ -64,7 +65,7 @@ export async function listBookings(tx: Tx, q: BookingsQuery): Promise<{ items: M
 
 /**
  * La agenda de un día, de toda la empresa o de un sitio: horario de los sitios
- * y de cada profesional (ya con cierres y aperturas especiales) y las reservas
+ * y de cada columna (profesional o mesa, ya con cierres y aperturas especiales) y las reservas
  * vigentes, en minutos desde la medianoche local. Un turno que cruza la
  * medianoche pasa de 1440. Una persona que atiende en varios sitios es una
  * sola columna: su horario es el de todos sus sitios juntos.
@@ -74,11 +75,13 @@ export async function dayAgenda(tx: Tx, date: string, now: Date, locationId: str
   const locations = await listLocationRefs(tx);
   if (locationId && !locations.some((l) => l.id === locationId)) throw new MerchantError("not_found", "Sitio no encontrado", "location_not_found");
   const sites = locationId ? locations.filter((l) => l.id === locationId) : locations;
+  // las columnas son los recursos del rubro: profesionales o mesas
+  const kind = await businessResourceKind(tx);
 
   let open: Interval[] = [];
   const staff = new Map<string, { id: string; name: string; sortOrder: number; locationIds: string[]; windows: Interval[] }>();
   for (const site of sites) {
-    const resources = (await getResources(tx, site.id)).filter((r) => r.kind === "staff" && r.isActive);
+    const resources = (await getResources(tx, site.id)).filter((r) => r.kind === kind && r.isActive);
     const rules = await getRules(tx, site.id);
     const exceptions = await getExceptions(tx, site.id, serviceDayRange(date, timezone));
     const windows = dayWindows({ timezone, date, rules, exceptions }, resources);
@@ -165,6 +168,7 @@ function mapBooking(r: any, zone: string): MerchantBooking {
     staff: r.staff_id ? { id: r.staff_id, name: r.staff_name } : null,
     customer: r.customer_id ? { id: r.customer_id, name: r.customer_name, phone: r.phone_e164, email: r.email } : null,
     guestName: r.guest_name,
+    partySize: r.party_size,
     conversationId: r.conversation_id,
     notes: r.notes,
     createdAt: r.created_at.toISOString(),

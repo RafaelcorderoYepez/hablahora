@@ -1,4 +1,12 @@
-export { TEMPLATES, applyTemplate } from "./templates.js";
+export {
+  listBusinessTypes,
+  getBusinessType,
+  getBusinessTypeByKey,
+  saveBusinessType,
+  deleteBusinessType,
+  applyBusinessType,
+  loadApplicableType,
+} from "./business-types.js";
 export { listPlans, savePlan, deletePlan } from "./plans.js";
 export { listBusinesses, getBusiness, updateBusiness, type PlatformBusinessRow } from "./businesses.js";
 export { getDefaultModel, setDefaultModel, getPrivacy, setPrivacy, type PrivacyNotice } from "./settings.js";

@@ -185,7 +185,7 @@ describe("motivos de error para la consola", () => {
   it("cada error de negocio trae su motivo", async () => {
     const v = await valeria();
     await admin.query(
-      `INSERT INTO tenants (id, name, vertical) VALUES ('c0c0c0c0-0000-4000-8000-000000000001', 'Otro', 'salon') ON CONFLICT DO NOTHING`,
+      `INSERT INTO tenants (id, name, business_type_id) VALUES ('c0c0c0c0-0000-4000-8000-000000000001', 'Otro', (SELECT id FROM business_types WHERE key = 'salon')) ON CONFLICT DO NOTHING`,
     );
     await admin.query(
       `INSERT INTO locations (tenant_id, name, timezone, web_chat_slug) VALUES ('c0c0c0c0-0000-4000-8000-000000000001', 'X', 'UTC', 'ocupado')

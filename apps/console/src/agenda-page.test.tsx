@@ -22,6 +22,13 @@ const BUSINESS = {
   webChatSlug: "salon-aurora",
   chatEnabled: true,
   chatSettings: { palette: "rosa", accent: null, appearance: "auto", tint: false, texture: "none", welcome: { es: null, en: null } },
+  businessType: {
+    key: "salon",
+    name: "Salón de belleza",
+    nameEn: "Hair salon",
+    bookingModel: "staff",
+    staffLabel: { es: { one: "Estilista", other: "Estilistas" }, en: { one: "Stylist", other: "Stylists" } },
+  },
 };
 const VALERIA = "00000000-0000-4000-8000-000000000101";
 const CAMILA = "00000000-0000-4000-8000-000000000102";
@@ -39,6 +46,7 @@ const SERVICES = [
     descriptionEn: null,
     durationMin: 60,
     bufferAfterMin: 0,
+    durationRules: [],
     price: 5500,
     active: true,
     staffIds: [VALERIA, CAMILA],
@@ -61,6 +69,7 @@ function booking(over: Partial<Record<string, unknown>> = {}) {
     customer: { id: "c1", name: "Rosa Díaz", phone: "+13055550001", email: "rosa@example.com" },
     conversationId: null,
     notes: null,
+    partySize: 1,
     createdAt: "2026-10-12T16:00:00.000Z",
     ...over,
   };
@@ -224,7 +233,7 @@ describe("agenda", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Nueva reserva" }));
     const dialog = await screen.findByRole("dialog");
     await within(dialog).findByRole("option", { name: "Valeria" });
-    fireEvent.change(within(dialog).getByLabelText("Profesional"), { target: { value: VALERIA } });
+    fireEvent.change(within(dialog).getByLabelText("Estilista"), { target: { value: VALERIA } });
     fireEvent.click(within(dialog).getByRole("checkbox", { name: /Fuera de horario/ }));
     fireEvent.change(within(dialog).getByLabelText("Hora"), { target: { value: "19:30" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Cliente nuevo" }));
@@ -243,6 +252,16 @@ describe("agenda", () => {
       outsideHours: true,
       customer: { name: "Lucía", phone: "305 555 0199", email: null },
     });
+  });
+
+  it("el rubro del negocio nombra a quien atiende (Estilista / Stylist)", async () => {
+    api();
+    renderAt("/reservas");
+    expect(await screen.findByLabelText("Estilista")).toBeTruthy();
+    cleanup();
+    api({}, { ...ME_ADMIN, user: { ...ME_ADMIN.user, locale: "en" } });
+    renderAt("/reservas");
+    expect(await screen.findByLabelText("Stylist")).toBeTruthy();
   });
 
   it("en inglés", async () => {

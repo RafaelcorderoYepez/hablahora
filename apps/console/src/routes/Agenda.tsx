@@ -28,6 +28,8 @@ import { Loaded } from "../components/common.js";
 import { useI18n } from "../i18n.js";
 import { agendaQuery, businessQuery, write } from "../queries.js";
 import { siteColor } from "../site.js";
+import { useBookingModel } from "../booking-model.js";
+import { useStaffLabel } from "../staff-label.js";
 
 /** Alto de una hora en la grilla. */
 const HOUR_PX = 72;
@@ -159,6 +161,8 @@ function DayGrid({
 }) {
   const { t } = useI18n();
   const a = t.agenda;
+  const staffLabel = useStaffLabel();
+  const table = useBookingModel() === "table";
   const range = visibleRange(day);
   const height = ((range.end - range.start) / 60) * HOUR_PX;
   const [mobileStaff, setMobileStaff] = useState(day.staff[0]?.id ?? "");
@@ -177,7 +181,7 @@ function DayGrid({
     a.moved,
   );
 
-  if (day.staff.length === 0) return <p className="rounded-2xl border border-dashed border-line p-8 text-muted">{a.noStaff}</p>;
+  if (day.staff.length === 0) return <p className="rounded-2xl border border-dashed border-line p-8 text-muted">{table ? a.noTables : a.noStaff}</p>;
 
   return (
     <div className="flex flex-col gap-4">
@@ -185,7 +189,7 @@ function DayGrid({
       {/* en el teléfono, un profesional a la vez */}
       <div className="md:hidden">
         <label htmlFor="agenda-staff" className="mb-1.5 block text-sm font-semibold">
-          {a.showStaff}
+          {staffLabel.one}
         </label>
         <Select id="agenda-staff" value={mobileStaff} onChange={(e) => setMobileStaff(e.target.value)}>
           {day.staff.map((s) => (
@@ -467,6 +471,7 @@ function StaffColumn({
             <span className="truncate font-semibold text-ink">{bookingName(b) ?? "—"}</span>
             <span className="truncate">
               {b.service.name}
+              {b.partySize > 1 ? ` · ${a.partyShort(b.partySize)}` : ""}
               {b.status !== "confirmed" ? ` · ${a.status[b.status] ?? b.status}` : ""}
             </span>
             {showSite ? <span className="truncate">{b.location.name}</span> : null}

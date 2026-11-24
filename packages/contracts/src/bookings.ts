@@ -3,6 +3,9 @@ import { Id, LocalDate, LocalTime } from "./common.js";
 
 // ---------- Reservas hechas o cambiadas por el equipo (consola) ----------
 
+/** Personas de la reserva (mesas); 1 en el modelo de profesionales. */
+const PartySize = z.number().int().min(1).max(50);
+
 const Notes = z.string().trim().max(500);
 
 /** Cliente existente (por id) o nuevo: nombre y al menos teléfono o email. */
@@ -33,13 +36,21 @@ export const ManualBookingCreate = z
     notes: Notes.nullish(),
     /** a propósito fuera del horario (nunca encima de otra reserva) */
     outsideHours: z.boolean().default(false),
+    partySize: PartySize.default(1),
   })
   .strict();
 export type ManualBookingCreate = z.infer<typeof ManualBookingCreate>;
 
 /** POST /api/merchant/bookings/:id/reschedule */
 export const StaffReschedule = z
-  .object({ date: LocalDate, time: LocalTime, staffId: Id.nullish(), outsideHours: z.boolean().default(false) })
+  .object({
+    date: LocalDate,
+    time: LocalTime,
+    staffId: Id.nullish(),
+    outsideHours: z.boolean().default(false),
+    /** sin indicar: las personas que ya tenía la reserva */
+    partySize: PartySize.optional(),
+  })
   .strict();
 export type StaffReschedule = z.infer<typeof StaffReschedule>;
 
@@ -61,6 +72,8 @@ export const StaffAvailabilityQuery = z
     locationId: Id.optional(),
     /** al mover una reserva: su horario actual cuenta como libre */
     bookingId: Id.optional(),
+    /** querystring: llega como texto */
+    partySize: z.coerce.number().int().min(1).max(50).default(1),
   })
   .strict();
 export type StaffAvailabilityQuery = z.infer<typeof StaffAvailabilityQuery>;

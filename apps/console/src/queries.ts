@@ -7,6 +7,7 @@ import type {
   DayAgenda,
   HandoffCount,
   Metrics,
+  BusinessType,
   Plan,
   PlatformBusiness,
   PlatformHealth,
@@ -24,6 +25,7 @@ import type {
   Readiness,
   Service,
   Staff,
+  Table,
   WebChatInfo,
 } from "@hablahora/contracts";
 import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
@@ -99,6 +101,8 @@ export const servicesAtQuery = (locationId: string | null) =>
     queryFn: () => api<Service[]>("/api/merchant/services", { headers: siteHeader(locationId) }),
   });
 export const staffQuery = queryOptions({ queryKey: ["staff"], queryFn: () => api<Staff[]>("/api/merchant/staff") });
+/** Mesas (solo negocios del modelo de mesas: en los demás la API responde 409). */
+export const tablesQuery = queryOptions({ queryKey: ["tables"], queryFn: () => api<Table[]>("/api/merchant/tables") });
 export const hoursQuery = queryOptions({ queryKey: ["hours"], queryFn: () => api<Hours>("/api/merchant/hours") });
 export const closuresQuery = queryOptions({ queryKey: ["closures"], queryFn: () => api<Closure[]>("/api/merchant/closures") });
 export const policiesQuery = queryOptions({ queryKey: ["policies"], queryFn: () => api<Policies>("/api/merchant/policies") });
@@ -129,10 +133,10 @@ export const bookingsQuery = (f: BookingFilters) =>
   });
 
 /** Horas libres para el equipo (al mover, `bookingId` cuenta su propio horario como libre). */
-export const availabilityQuery = (q: { serviceId: string; date: string; staffId?: string; bookingId?: string; locationId?: string }) =>
+export const availabilityQuery = (q: { serviceId: string; date: string; staffId?: string; bookingId?: string; locationId?: string; partySize?: number }) =>
   queryOptions({
     queryKey: ["availability", q],
-    queryFn: () => api<StaffAvailability>(`/api/merchant/availability?${params(q)}`),
+    queryFn: () => api<StaffAvailability>(`/api/merchant/availability?${params({ ...q, partySize: q.partySize ? String(q.partySize) : undefined })}`),
     staleTime: 0,
   });
 
@@ -177,6 +181,10 @@ export const metricsQuery = (from: string, to: string) =>
 export const platformBusinessesQuery = queryOptions({
   queryKey: ["platform", "businesses"],
   queryFn: () => api<PlatformBusiness[]>("/api/platform/businesses"),
+});
+export const platformBusinessTypesQuery = queryOptions({
+  queryKey: ["platform", "business-types"],
+  queryFn: () => api<BusinessType[]>("/api/platform/business-types"),
 });
 export const platformPlansQuery = queryOptions({ queryKey: ["platform", "plans"], queryFn: () => api<Plan[]>("/api/platform/plans") });
 export const platformSettingsQuery = queryOptions({

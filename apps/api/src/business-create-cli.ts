@@ -1,7 +1,7 @@
 // Alta de un negocio nuevo desde la terminal (lo mismo que hace la consola de la plataforma).
 //   npm run business:create -w @hablahora/api -- "Barbería Norte" duena@barberia.com "Marta" [--pais CL|US] [--en] [--tz America/Santiago] [--slug barberia-norte] [--plantilla barberia]
-import { BusinessTemplate, Country } from "@hablahora/contracts";
-import { LogEmailSender, organizationLocale } from "@hablahora/core";
+import { Country } from "@hablahora/contracts";
+import { LogEmailSender, organizationLocale, platform } from "@hablahora/core";
 import pg from "pg";
 import { createAuth } from "./auth.js";
 import { createBusiness } from "./business-create.js";
@@ -27,16 +27,19 @@ const slug = flag("--slug");
 const templateArg = flag("--plantilla");
 const countryArg = flag("--pais");
 const country = countryArg ? Country.safeParse(countryArg.toUpperCase()) : undefined;
-const template = templateArg ? BusinessTemplate.safeParse(templateArg) : undefined;
 const [name, email, ownerName] = args;
-if (!name || !email || !ownerName || (template && !template.success) || (country && !country.success)) {
+const db = new pg.Pool({ connectionString: env("DATABASE_URL") });
+// solo rubros activos; si falta o no existe, el uso lista los que hay
+const activeTypes = await platform.listBusinessTypes(db, { activeOnly: true });
+const businessType = templateArg ? activeTypes.find((t) => t.key === templateArg) : undefined;
+if (!name || !email || !ownerName || (templateArg && !businessType) || (country && !country.success)) {
   console.error(
-    'Uso: npm run business:create -w @hablahora/api -- "<negocio>" <email del dueño> "<nombre del dueño>" [--pais CL|US] [--en] [--tz <zona>] [--slug <enlace>] [--plantilla salon|barberia|clinica|estetica]',
+    `Uso: npm run business:create -w @hablahora/api -- "<negocio>" <email del dueño> "<nombre del dueño>" [--pais CL|US] [--en] [--tz <zona>] [--slug <enlace>] [--plantilla ${activeTypes.map((t) => t.key).join("|")}]`,
   );
+  await db.end();
   process.exit(1);
 }
 
-const db = new pg.Pool({ connectionString: env("DATABASE_URL") });
 const consoleURL = env("CONSOLE_URL", "http://localhost:5174");
 const { auth, pool: authDb } = createAuth({
   databaseUrl: env("AUTH_DATABASE_URL"),
@@ -50,7 +53,7 @@ const { auth, pool: authDb } = createAuth({
 try {
   const created = await createBusiness(
     { auth, authDb, db, consoleURL },
-    { name, owner: { email, name: ownerName }, country: country?.data, locale: en ? "en" : undefined, timezone, slug, template: template?.data },
+    { name, owner: { email, name: ownerName }, country: country?.data, locale: en ? "en" : undefined, timezone, slug, businessTypeId: businessType?.id },
   );
   console.info(`Negocio creado: ${name}`);
   console.info(`  chat: /api/chat/${created.slug} (se activa al configurarlo)`);

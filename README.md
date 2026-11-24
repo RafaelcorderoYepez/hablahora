@@ -158,7 +158,7 @@ WhatsApp queda apagado salvo que estén sus variables de entorno.
 ## Consola del negocio
 
 **http://localhost:5174** (con `npm run dev`). Ingresa con un usuario de desarrollo (abajo). Un negocio
-se configura entero desde aquí: negocio, servicios (con versión en inglés), equipo y su horario,
+se configura entero desde aquí: negocio, servicios (con versión en inglés), equipo (o mesas) y su horario,
 horario del local y cierres, políticas, agente (tono, lo que debe saber, cuándo pasar con una
 persona), chat web (activarlo, enlace, estilo con vista previa y código para incrustar) y usuarios.
 El inicio muestra lo que falta para que el chat atienda y las reservas por confirmar. Idioma por
@@ -177,6 +177,14 @@ ofrece dentro del horario de ese sitio. Sin tiempo de traslado entre sitios por 
 comparten la zona horaria del negocio. La **agenda, las reservas y las conversaciones son de toda la
 empresa**, con filtro por sitio; las métricas, del sitio elegido. Con un solo sitio, la consola no
 muestra nada de esto.
+
+**Restaurantes (rubros con mesas).** Un negocio cuyo rubro reserva por mesas ve **Mesas** donde otro ve
+Equipo: cada mesa tiene capacidad mínima y máxima, los sitios donde está y los servicios que atiende,
+y no tiene horario propio (vale el del local). Cada servicio puede tener **duración según el grupo**
+(p. ej. hasta 2 personas: 90 min; hasta 6: 135 min). En Políticas hay dos topes propios de este modelo:
+**máximo de personas por reserva** y **ritmo** (máximo de comensales que pueden empezar en cada
+intervalo). La agenda muestra una columna por mesa, y reservar, mover y ver una reserva incluyen
+**Personas** (el cliente recibe la cantidad en el correo).
 
 **Agenda** (`/agenda`): el día en columnas por profesional (de todos los sitios, o filtrada por uno; cada
 reserva con el color de su sitio), con su horario (lo de fuera, sombreado)
@@ -225,10 +233,19 @@ Con `admin@hablahora.test`, la consola abre en **/plataforma**:
   (mínimo 5 caracteres) no se entra, y cada acceso queda en el registro (quién, cuándo, qué negocio, qué
   conversación y por qué). El registro solo lo ve la plataforma.
 - **Negocios**: estado, plan y uso del mes (conversaciones y profesionales contra el plan). Alta con
-  plantilla por rubro (salón, barbería, clínica, estética: servicios de ejemplo, horario típico y el
-  dueño como profesional; el dueño recibe el correo para crear su contraseña). Modelo del agente por
-  negocio. **Suspender** (chat cerrado, consola del negocio en solo lectura), **reactivar** y **dar de
+  rubro (ver **Rubros**; todo en una sola transacción; el dueño recibe el correo para crear su contraseña).
+  Modelo del agente por negocio. **Suspender** (chat cerrado, consola del negocio en solo lectura), **reactivar** y **dar de
   baja** (sin acceso a la consola; los datos se conservan).
+- **Rubros** (`/plataforma/rubros`): los tipos de negocio son datos (tabla `business_types`), no código.
+  Un rubro define el **modelo de reserva** (`staff`: profesionales y citas; `table`: mesas), cómo se
+  llama a quien atiende (singular y plural, en español e inglés: Estilista, Barbero, Mesa…), las
+  instrucciones base del agente, el horario, las políticas, la paleta del chat, los servicios de
+  ejemplo (con precio en pesos y dólares, y duración según el grupo si es de mesas) y, si es de mesas,
+  las mesas. Vienen sembrados salón, barbería, clínica, estética, tecnología y restaurante (mesas).
+  Al dar de alta un negocio con un rubro, se **copian** esos valores como punto de partida (el dueño
+  queda como primer profesional, o se crean las mesas); después el negocio los edita y cambiar el
+  rubro no toca a los negocios existentes. **Desactivar** un rubro lo saca de las altas nuevas y no
+  afecta a sus negocios; **eliminar** solo se puede si ningún negocio lo usa.
 - **Planes**: conversaciones del agente por mes y profesionales activos (vacío = sin límite) y sitios.
   Todo se cuenta por empresa (todos sus sitios). Se aplican en el motor: no deja activar más
   profesionales ni crear más sitios que el plan; al 80 %
@@ -275,15 +292,16 @@ las reservas también `merchant_staff`; toda escritura, solo desde un origen de 
 | `GET`/`PATCH /api/merchant/business` | nombre, sitio, `publicName` (nombre que ven sus clientes), dirección, zona horaria (de todos los sitios), idioma, instrucciones del agente, slug del chat |
 | `GET`/`POST /api/merchant/services`, `PATCH /…/:id` | servicios (se desactivan, no se borran); un servicio activo necesita un profesional activo |
 | `GET`/`POST /api/merchant/staff`, `PATCH /…/:id`, `PUT /…/:id/schedule` | equipo de la empresa: `locationIds` (dónde atiende), servicios que hace en el sitio elegido y horario propio, el mismo en todos sus sitios (`null` = el de cada sitio) |
+| `GET`/`POST /api/merchant/tables`, `PATCH /…/:id` | mesas (rubros con mesas; solo `merchant_admin` escribe): capacidad mínima y máxima, `locationIds` y servicios que atiende; en un rubro de profesionales, `wrong_booking_model` (y al revés con `staff`) |
 | `GET`/`PUT /api/merchant/hours` | horario semanal del local (se reemplaza entero) |
 | `GET`/`POST /api/merchant/closures`, `DELETE /…/:id` | cierres por días completos, del sitio o de un profesional (en todos sus sitios) |
-| `GET`/`PUT /api/merchant/policies` | grilla, anticipación, días hacia adelante, plazo para cancelar, confirmación automática |
+| `GET`/`PUT /api/merchant/policies` | grilla, anticipación, días hacia adelante, plazo para cancelar, confirmación automática; con mesas, `maxPartySize` y `pacingMaxCovers` |
 | `GET /api/merchant/web-chat` | slug y enlace público del chat (`CHAT_PUBLIC_URL`) |
 | `GET /api/merchant/bookings?from&to&status&staffId&locationId&source&q` | reservas por fechas locales (hasta 62 días), con su sitio; `q` busca por nombre, teléfono o email |
 | `GET /api/merchant/agenda?date&locationId` | el día de toda la empresa (o de un sitio): horario de los sitios y de cada profesional y reservas vigentes, en minutos desde la medianoche |
 | `GET /api/merchant/availability?serviceId&date&staffId&bookingId&locationId` | horas libres para el equipo (sin anticipación mínima; `bookingId` cuenta su horario como libre y usa su sitio) |
 | `GET /api/merchant/customers?q` | clientes por nombre, teléfono o email (hasta 10) |
-| `POST /api/merchant/bookings` | reserva del equipo, confirmada, en `locationId` (o el sitio elegido); cliente `{ id }` o `{ name, phone?, email? }`; `outsideHours` para fuera de horario |
+| `POST /api/merchant/bookings` | reserva del equipo, confirmada, en `locationId` (o el sitio elegido); `partySize` con mesas; cliente `{ id }` o `{ name, phone?, email? }`; `outsideHours` para fuera de horario |
 | `POST /api/merchant/bookings/:id/confirm` · `/reschedule` · `/cancel` · `/status` | confirmar, mover (atómico), cancelar sin plazo, atendida / no vino (desde la hora de inicio) |
 | `GET /api/merchant/handoff/count` | conversaciones de toda la empresa que esperan al equipo |
 | `GET /api/merchant/metrics?from&to` | métricas del período (hasta 92 días) |
@@ -292,7 +310,8 @@ Plataforma (`/api/platform/*`, solo `platform_admin`; escrituras desde un origen
 
 | Endpoint | |
 |---|---|
-| `GET`/`POST /api/platform/businesses`, `GET`/`PATCH /…/:id` | negocios con uso del mes; alta con plantilla; plan, modelo y estado (`active`, `suspended`, `closed`) |
+| `GET`/`POST /api/platform/businesses`, `GET`/`PATCH /…/:id` | negocios con uso del mes; alta con `businessTypeId`; plan, modelo y estado (`active`, `suspended`, `closed`) |
+| `GET`/`POST /api/platform/business-types`, `PUT`/`DELETE /…/:id` | rubros (no se borra uno con negocios: se desactiva) |
 | `GET`/`POST /api/platform/plans`, `PUT`/`DELETE /…/:id` | planes y límites (no se borra uno en uso ni el por defecto) |
 | `GET`/`PUT /api/platform/settings` | modelo por defecto del agente |
 | `GET /api/platform/overview?days` · `/usage?month` · `/health` | panel (7, 30 o 90 días), uso y costo del mes y salud |
@@ -356,5 +375,12 @@ de humo: `E2E_CONSOLE_URL=… E2E_CHAT_URL=… E2E_EMAIL=… E2E_PASSWORD=… np
   respuesta del equipo con `GraphWhatsAppSender`.
 - Tokens por negocio con Embedded Signup (hoy `WA_ACCESS_TOKEN` es uno solo).
 - Notificaciones fuera de la ventana de 24 h (recordatorios) con plantillas aprobadas.
-- Combinaciones de mesas, recursos con cupo compartido, última hora de ingreso.
+- Recursos con cupo compartido, última hora de ingreso.
+
+## Fuera de alcance
+
+- **Juntar mesas** para grupos más grandes que la mesa mayor (`resource_combinations` existe en el
+  esquema, sin usar): hoy el agente responde `party_too_large` y pasa la conversación al equipo.
+- El estado **"sentado"** (`seated`) en la consola: la agenda lo muestra como "En curso" si existe,
+  pero la consola solo marca atendida / no vino.
 - La tabla `tenants` no tiene RLS: no exponerla al rol de la app si guarda datos sensibles.

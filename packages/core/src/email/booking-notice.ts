@@ -11,13 +11,16 @@ export type BookingNoticeKind = "confirmed" | "rescheduled" | "cancelled";
 export function bookingNoticeEmail(
   kind: BookingNoticeKind,
   notice: CustomerNotice,
-  b: { serviceName: string; date: string; time: string; staffName?: string | null },
+  b: { serviceName: string; date: string; time: string; staffName?: string | null; partySize?: number },
 ): EmailMessage | null {
   if (!notice.email) return null;
   const en = notice.locale === "en";
   const when = whenText(b, en);
   const hello = notice.name ? (en ? `Hi ${notice.name},` : `Hola, ${notice.name}:`) : en ? "Hi," : "Hola:";
-  const what = b.staffName ? `${b.serviceName} ${en ? "with" : "con"} ${b.staffName}` : b.serviceName;
+  const withWho = b.staffName ? `${b.serviceName} ${en ? "with" : "con"} ${b.staffName}` : b.serviceName;
+  // las mesas dicen para cuántas personas es; una sola persona no se menciona
+  const party = b.partySize && b.partySize > 1 ? (en ? ` for ${b.partySize} people` : ` para ${b.partySize} personas`) : "";
+  const what = withWho + party;
 
   const text = en
     ? {

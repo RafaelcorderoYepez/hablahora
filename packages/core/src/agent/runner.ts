@@ -337,7 +337,7 @@ Límites:
 - Temas ajenos al negocio: decláralo con amabilidad y vuelve a lo que puedes ayudar.
 - Si el cliente pide una persona, está molesto o necesita algo que no puedes resolver, usa request_human.${handoffRules(s)}
 
-Información del negocio (${s.vertical}):
+Información del negocio (${s.businessType}):
 ${s.instructions?.trim() || "Sin información adicional. Si te preguntan algo que no sabes, ofrece pasar con una persona."}${
       s.instructionsEn?.trim()
         ? `

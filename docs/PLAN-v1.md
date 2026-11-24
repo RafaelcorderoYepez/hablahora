@@ -9,7 +9,8 @@ cada hito se trabaja en una sesión (o en pocas) y se marca al terminar.
 
 **Entra:**
 - Reserva de **horas individuales**: un cliente, un servicio, un profesional
-  (salones, barberías, clínicas, estética, consultas).
+  (salones, barberías, clínicas, estética, consultas) y, desde los rubros como datos, **mesas de
+  restaurante** (grupo, mesa por capacidad; no se juntan mesas).
 - **Canal de chat web**: una página pública por negocio donde el cliente escribe
   y el agente le agenda, mueve o cancela horas.
 - **Consola del dueño del SaaS** (owner): configuración y operación de la plataforma.
@@ -17,7 +18,7 @@ cada hito se trabaja en una sesión (o en pocas) y se marca al terminar.
 
 **Queda para después** (el diseño no debe impedirlo, pero no se construye):
 - Canales: WhatsApp (ya hay código, se deja apagado), voz, app móvil, otros.
-- Servicios: mesas de restaurante, servicios compartidos (clases, cupos), pedidos.
+- Servicios: servicios compartidos (clases, cupos), juntar mesas, pedidos.
 - Pagos y abonos, recordatorios automáticos, integraciones (POS, Google Calendar).
 
 El orden y el alcance de lo que viene después están en `docs/ROADMAP.md`.
@@ -71,8 +72,9 @@ Por qué así:
 6. **Migraciones versionadas** en lugar de un único `schema.sql`.
 7. **Regla en las instrucciones del agente**: no afirmar ninguna acción que no
    aparezca en el resultado de una herramienta (aprendido en la demo).
-8. **v1 solo con horas individuales**: `resource_kind = 'staff'`, `party_size = 1`.
-   Las columnas de mesas se quedan en el esquema pero la API y la UI no las exponen.
+8. **Horas individuales y mesas**: el rubro del negocio (`business_types.booking_model`) decide si
+   se reserva con profesionales (`resource_kind = 'staff'`, `party_size = 1`) o con mesas
+   (`'table'`, con grupo). Antes solo había horas individuales y las mesas no se exponían.
 
 ## Consolas: qué pantallas lleva cada una
 
@@ -96,7 +98,7 @@ Por qué así:
   horas más pedidas.
 
 ### Owner: configuración
-- Alta, suspensión y baja de negocios; plantillas por rubro (salón, clínica...).
+- Alta, suspensión y baja de negocios; rubros como datos de la plataforma (salón, clínica, restaurante...), editables.
 - Planes y límites (mensajes por mes, profesionales, sucursales).
 - Configuración global del agente: modelo por defecto, instrucciones base, límites.
 - Usuarios de la plataforma.
@@ -152,7 +154,7 @@ Cada hito termina con tests en verde y algo que se puede probar a mano.
     - [x] 2b: métricas (Recharts: reservas por día y estado, chat, origen, servicios, ocupación del
       equipo) y mover arrastrando en la agenda (con confirmación).
 - [x] **H6. Consola del owner.** Alta de negocios, planes, uso y costo, salud.
-  - [x] Parte 1: negocios (alta con plantilla por rubro, suspender, reactivar, dar de baja), planes y
+  - [x] Parte 1: negocios (alta con rubro (datos de la plataforma), suspender, reactivar, dar de baja), planes y
     límites aplicados en el motor (profesionales activos; conversaciones del mes con aviso al 80 % y
     cierre de nuevas al 100 %), modelo del agente por negocio y por defecto, usuarios de la plataforma.
   - [x] Parte 2: panel general, uso y costo por negocio, salud (latencia, errores, paso a humano sin

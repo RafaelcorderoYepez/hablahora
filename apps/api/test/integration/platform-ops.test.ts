@@ -227,7 +227,7 @@ describe("salud", () => {
 
 describe("soporte", () => {
   async function otherBusinessConversation() {
-    await admin.query(`INSERT INTO tenants (id, name, vertical) VALUES ($1, 'Otro Negocio', 'salon')`, [OTHER.tenant]);
+    await admin.query(`INSERT INTO tenants (id, name, business_type_id) VALUES ($1, 'Otro Negocio', (SELECT id FROM business_types WHERE key = 'salon'))`, [OTHER.tenant]);
     await admin.query(`INSERT INTO locations (id, tenant_id, name, timezone) VALUES ($1, $2, 'X', 'UTC')`, [OTHER.location, OTHER.tenant]);
     await admin.query(`INSERT INTO conversations (id, tenant_id, location_id, channel, external_id) VALUES ($1, $2, $3, 'web', 'otra')`, [OTHER.conv, OTHER.tenant, OTHER.location]);
     await admin.query(

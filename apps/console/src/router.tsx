@@ -27,6 +27,7 @@ import { PlatformBusinessesPage } from "./routes/platform/Businesses.js";
 import { PlatformHealthPage } from "./routes/platform/Health.js";
 import { PlatformSupportPage } from "./routes/platform/Support.js";
 import { PlatformUsagePage } from "./routes/platform/Usage.js";
+import { PlatformBusinessTypesPage } from "./routes/platform/BusinessTypes.js";
 import { PlatformPlansPage } from "./routes/platform/Plans.js";
 import { PlatformSettingsPage } from "./routes/platform/Settings.js";
 import { PlatformUsersPage } from "./routes/platform/Users.js";
@@ -40,6 +41,7 @@ import { HoursPage } from "./routes/Hours.js";
 import { PoliciesPage } from "./routes/Policies.js";
 import { ServicesPage } from "./routes/Services.js";
 import { StaffPage } from "./routes/Staff.js";
+import { TablesPage } from "./routes/Tables.js";
 import { UsersPage } from "./routes/Users.js";
 import { WebChatPage } from "./routes/WebChat.js";
 
@@ -172,6 +174,7 @@ const platformRoutes = [
   createRoute({ getParentRoute: platformParent, path: "/plataforma/salud", component: PlatformHealthPage }),
   platformSupportRoute,
   createRoute({ getParentRoute: platformParent, path: "/plataforma/planes", component: PlatformPlansPage }),
+  createRoute({ getParentRoute: platformParent, path: "/plataforma/rubros", component: PlatformBusinessTypesPage }),
   createRoute({ getParentRoute: platformParent, path: "/plataforma/configuracion", component: PlatformSettingsPage }),
   createRoute({ getParentRoute: platformParent, path: "/plataforma/usuarios", component: PlatformUsersPage }),
 ] as const;
@@ -259,6 +262,7 @@ const appRoutes = [
   createRoute({ getParentRoute: parent, path: "/negocio", component: BusinessPage }),
   createRoute({ getParentRoute: parent, path: "/servicios", component: ServicesPage }),
   createRoute({ getParentRoute: parent, path: "/equipo", component: StaffPage }),
+  createRoute({ getParentRoute: parent, path: "/mesas", component: TablesPage }),
   createRoute({ getParentRoute: parent, path: "/horario", component: HoursPage }),
   createRoute({ getParentRoute: parent, path: "/politicas", component: PoliciesPage }),
   createRoute({ getParentRoute: parent, path: "/agente", component: AgentPage }),

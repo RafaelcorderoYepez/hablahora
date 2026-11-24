@@ -1,18 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
-import { BUSINESS_TEMPLATES, COUNTRIES, COUNTRY_CODES, type CountryCode, type PlatformBusiness, type PlatformBusinessCreate } from "@hablahora/contracts";
+import { COUNTRIES, COUNTRY_CODES, type CountryCode, type PlatformBusiness, type PlatformBusinessCreate } from "@hablahora/contracts";
 import { Badge, Button, ConfirmDialog, Field, Input, Select, Sheet } from "@hablahora/ui";
 import { Plus } from "lucide-react";
 import { useState } from "react";
 import { PageHeader } from "../../components/AppShell.js";
 import { Loaded } from "../../components/common.js";
 import { formatDate, useI18n } from "../../i18n.js";
-import { platformBusinessesQuery, platformPlansQuery, platformSettingsQuery, write } from "../../queries.js";
+import { platformBusinessesQuery, platformBusinessTypesQuery, platformPlansQuery, platformSettingsQuery, write } from "../../queries.js";
 import { usePlatformSave } from "./common.js";
 
 const TIME_ZONES: string[] = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
 const STATUS_TONE = { active: "success", suspended: "warning", closed: "neutral" } as const;
-/** tenants.vertical → plantilla (para mostrar el rubro) */
-const VERTICAL_TEMPLATE: Record<string, string> = { salon: "salon", barbershop: "barberia", clinic: "clinica", aesthetics: "estetica" };
 
 /** Negocios de la plataforma: estado, plan, uso del mes; alta y detalle. */
 export function PlatformBusinessesPage() {
@@ -81,10 +79,12 @@ function CreateBusinessForm({ onDone }: { onDone: () => void }) {
   const { t, locale } = useI18n();
   const p = t.platform;
   const plans = useQuery(platformPlansQuery).data ?? [];
+  // solo los rubros activos se ofrecen para altas nuevas
+  const types = (useQuery(platformBusinessTypesQuery).data ?? []).filter((x) => x.isActive);
   const [form, setForm] = useState({
     name: "",
     country: "CL" as CountryCode,
-    template: "salon" as PlatformBusinessCreate["template"],
+    businessTypeId: "",
     ownerName: "",
     ownerEmail: "",
     timezone: COUNTRIES.CL.timezone as string,
@@ -98,10 +98,14 @@ function CreateBusinessForm({ onDone }: { onDone: () => void }) {
     (b) => p.created(b.owner?.email ?? form.ownerEmail),
   );
 
+  // mientras no elige, el primero de la lista
+  const businessTypeId = form.businessTypeId || types[0]?.id || "";
+
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     const next: Record<string, string> = {};
     if (!form.name.trim()) next.name = t.cfg.common.required;
+    if (!businessTypeId) next.businessTypeId = t.cfg.common.required;
     if (!form.ownerName.trim()) next.ownerName = t.cfg.common.required;
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.ownerEmail.trim())) next.ownerEmail = t.login.emailInvalid;
     if (TIME_ZONES.length && !TIME_ZONES.includes(form.timezone)) next.timezone = t.cfg.business.timezoneInvalid;
@@ -111,7 +115,7 @@ function CreateBusinessForm({ onDone }: { onDone: () => void }) {
       {
         name: form.name.trim(),
         country: form.country,
-        template: form.template,
+        businessTypeId,
         owner: { name: form.ownerName.trim(), email: form.ownerEmail.trim() },
         timezone: form.timezone,
         locale: form.locale,
@@ -143,11 +147,11 @@ function CreateBusinessForm({ onDone }: { onDone: () => void }) {
           ))}
         </Select>
       </Field>
-      <Field id="pb-template" label={p.template} hint={p.templateHint}>
-        <Select id="pb-template" value={form.template} onChange={(e) => set({ template: e.target.value as typeof form.template })}>
-          {BUSINESS_TEMPLATES.map((k) => (
-            <option key={k} value={k}>
-              {p.templates[k]}
+      <Field id="pb-template" label={p.template} hint={p.templateHint} error={errors.businessTypeId}>
+        <Select id="pb-template" value={businessTypeId} onChange={(e) => set({ businessTypeId: e.target.value })}>
+          {types.map((x) => (
+            <option key={x.id} value={x.id}>
+              {locale === "en" ? x.nameEn : x.nameEs}
             </option>
           ))}
         </Select>
@@ -218,7 +222,7 @@ function BusinessDetail({ business: b }: { business: PlatformBusiness }) {
         <p className="text-2xl font-display font-bold">{b.name}</p>
         <div className="flex flex-wrap items-center gap-2">
           <Badge tone={STATUS_TONE[b.status]}>{p.status[b.status]}</Badge>
-          <span className="text-sm text-muted">{p.templates[VERTICAL_TEMPLATE[b.vertical] ?? ""] ?? b.vertical}</span>
+          <span className="text-sm text-muted">{locale === "en" ? b.businessType.nameEn : b.businessType.name}</span>
         </div>
       </div>
       <dl className="flex flex-col divide-y divide-line">

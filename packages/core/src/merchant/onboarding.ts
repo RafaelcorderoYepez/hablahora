@@ -1,10 +1,11 @@
 import { COUNTRIES, RESERVED_SLUGS, type CountryCode, type Readiness } from "@hablahora/contracts";
 import { withTenant, type Db, type Tx } from "../db/tenant.js";
+import { applyBusinessType, getBusinessTypeByKey, loadApplicableType } from "../platform/business-types.js";
 import { currentLocation } from "./common.js";
 
 /**
  * Qué falta para que el chat atienda. Obligatorio: un servicio activo con un
- * profesional activo, horario del local y enlace del chat. Recomendado: que
+ * recurso activo (profesional o mesa), horario del local y enlace del chat. Recomendado: que
  * el agente tenga información del negocio.
  */
 export async function getReadiness(tx: Tx): Promise<Readiness> {
@@ -42,32 +43,57 @@ export interface NewBusiness {
   organizationId: string;
   /** sin plan, el por defecto */
   planId?: string;
+  /** rubro cuyos horario, servicios y políticas se cargan; sin él, el negocio queda vacío */
+  businessTypeId?: string;
+  /** nombre del dueño: el primer profesional del rubro con modelo "staff" */
+  ownerName?: string;
 }
 
+/** Rubro de los negocios que se dan de alta sin elegir uno. */
+export const DEFAULT_BUSINESS_TYPE_KEY = "salon";
+
 /**
- * Crea un negocio vacío (negocio + sucursal + políticas por defecto), listo
- * para configurarse desde la consola. El resto (servicios, equipo, horario)
- * lo carga el negocio.
+ * Crea un negocio (negocio + sucursal + políticas por defecto) en UNA transacción, junto
+ * con el rubro si se indica: o queda todo o no queda nada. Sin rubro, el negocio queda
+ * vacío (rubro "salon") y el resto (servicios, equipo, horario) lo carga el negocio desde la consola.
  */
 export async function createBusinessRecords(db: Db, b: NewBusiness): Promise<{ tenantId: string; locationId: string; slug: string }> {
-  // tenants no tiene RLS: es el índice de negocios
-  const { rows } = await db.query(
-    // sin plan, el trigger pone el plan por defecto
-    `INSERT INTO tenants (name, vertical, auth_organization_id, plan_id, country, currency)
-     VALUES ($1, 'salon', $2, $3, $4, $5) RETURNING id`,
-    [b.name, b.organizationId, b.planId ?? null, b.country, COUNTRIES[b.country].currency],
-  );
-  const tenantId: string = rows[0].id;
-  return withTenant(db, tenantId, async (tx) => {
-    const slug = await freeSlug(tx, b.slug);
-    const loc = await tx.query(
+  const currency = COUNTRIES[b.country].currency;
+  const client = await db.connect();
+  try {
+    await client.query("BEGIN");
+    const type = b.businessTypeId
+      ? await loadApplicableType(client, b.businessTypeId)
+      : await getBusinessTypeByKey(client, DEFAULT_BUSINESS_TYPE_KEY);
+    // tenants no tiene RLS: es el índice de negocios
+    const { rows } = await client.query(
+      // sin plan, el trigger pone el plan por defecto
+      `INSERT INTO tenants (name, business_type_id, auth_organization_id, plan_id, country, currency)
+       VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+      [b.name, type.id, b.organizationId, b.planId ?? null, b.country, currency],
+    );
+    const tenantId: string = rows[0].id;
+    // el resto sí tiene RLS: el tenant vale hasta el final de la transacción
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+    const slug = await freeSlug(client, b.slug);
+    const loc = await client.query(
       `INSERT INTO locations (tenant_id, name, timezone, default_locale, web_chat_slug)
        VALUES ($1, $2, $3, $4, $5) RETURNING id`,
       [tenantId, b.name, b.timezone, b.locale, slug],
     );
-    await tx.query("INSERT INTO booking_policies (tenant_id, location_id) VALUES ($1, $2)", [tenantId, loc.rows[0].id]);
-    return { tenantId, locationId: loc.rows[0].id, slug };
-  });
+    const locationId: string = loc.rows[0].id;
+    await client.query("INSERT INTO booking_policies (tenant_id, location_id) VALUES ($1, $2)", [tenantId, locationId]);
+    if (b.businessTypeId) {
+      await applyBusinessType(client, { tenantId, locationId, type, ownerName: b.ownerName ?? b.name, currency });
+    }
+    await client.query("COMMIT");
+    return { tenantId, locationId, slug };
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 /** El slug pedido, o el mismo con -2, -3… si ya lo usa otro negocio. */

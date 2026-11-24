@@ -112,6 +112,7 @@ const as = async (who: keyof typeof AURORA_USERS) => {
 const platformAdmin = () => as("platformAdmin");
 
 const planId = async (name: string) => (await admin.query("SELECT id FROM plans WHERE name = $1", [name])).rows[0].id as string;
+const typeId = async (key: string) => (await admin.query("SELECT id FROM business_types WHERE key = $1", [key])).rows[0].id as string;
 const aurora = async (p: Awaited<ReturnType<typeof platformAdmin>>) =>
   PlatformBusiness.parse((await p.get(`/api/platform/businesses/${AURORA.tenant}`)).json());
 
@@ -164,7 +165,7 @@ describe("negocios", () => {
     const p = await platformAdmin();
     const res = await p.write("POST", "/api/platform/businesses", {
       name: NORTE.name,
-      template: "barberia",
+      businessTypeId: await typeId("barberia"),
       owner: NORTE.owner,
       timezone: "America/Chicago",
       locale: "es",
@@ -174,7 +175,7 @@ describe("negocios", () => {
     const b = PlatformBusiness.parse(res.json());
     expect(b).toMatchObject({
       name: NORTE.name,
-      vertical: "barbershop",
+      businessType: { key: "barberia", name: "Barbería", nameEn: "Barbershop" },
       status: "active",
       plan: { name: "Inicial" },
       chatEnabled: false,
@@ -197,13 +198,13 @@ describe("negocios", () => {
     );
     expect(links.rows[0].n).toBe(3);
 
-    expect((await p.write("POST", "/api/platform/businesses", { name: "X", template: "spa", owner: NORTE.owner })).statusCode).toBe(400);
+    expect((await p.write("POST", "/api/platform/businesses", { name: "X", businessTypeId: "no-es-un-id", owner: NORTE.owner })).statusCode).toBe(400);
   });
 
   it("país: Chile por defecto (pesos, Santiago, español); EE.UU. con dólares y Nueva York; la plantilla en su moneda", async () => {
     const p = await platformAdmin();
     const create = async (body: Record<string, unknown>) => {
-      const res = await p.write("POST", "/api/platform/businesses", { template: "salon", ...body });
+      const res = await p.write("POST", "/api/platform/businesses", { businessTypeId: await typeId("salon"), ...body });
       expect(res.statusCode).toBe(201);
       const b = PlatformBusiness.parse(res.json());
       const loc = await admin.query("SELECT timezone, default_locale FROM locations WHERE tenant_id = $1", [b.id]);
@@ -222,7 +223,7 @@ describe("negocios", () => {
     expect(us.prices).toMatchObject({ "Corte de mujer": 5500, Color: 12000 }); // centavos
 
     // un país que no está soportado no entra
-    const bad = await p.write("POST", "/api/platform/businesses", { name: "X", template: "salon", country: "AR", owner: NORTE.owner });
+    const bad = await p.write("POST", "/api/platform/businesses", { name: "X", businessTypeId: await typeId("salon"), country: "AR", owner: NORTE.owner });
     expect(bad.statusCode).toBe(400);
   });
 

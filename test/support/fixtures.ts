@@ -26,9 +26,9 @@ export async function seed(admin: pg.Pool) {
   const I = IDS;
 
   // negocios de EE.UU. (dólares, teléfonos +1); el Salón Aurora del seed es de Chile
-  await q(`INSERT INTO tenants (id, name, vertical, modules, country, currency) VALUES
-            ($1, 'Trattoria Demo', 'restaurant', '{booking}', 'US', 'USD'),
-            ($2, 'Salón Demo', 'salon', '{booking}', 'US', 'USD')`, [I.tenantA, I.tenantB]);
+  await q(`INSERT INTO tenants (id, name, business_type_id, modules, country, currency) VALUES
+            ($1, 'Trattoria Demo', (SELECT id FROM business_types WHERE key = 'restaurante'), '{booking}', 'US', 'USD'),
+            ($2, 'Salón Demo', (SELECT id FROM business_types WHERE key = 'salon'), '{booking}', 'US', 'USD')`, [I.tenantA, I.tenantB]);
   await q(`INSERT INTO locations (id, tenant_id, name, timezone, wa_phone_number_id, web_chat_slug, agent_instructions, chat_enabled) VALUES
             ($1, $2, 'Centro', 'America/New_York', 'wa-111', 'trattoria-demo', 'Cocina italiana. Estacionamiento en la calle.', true),
             ($3, $4, 'Brickell', 'America/New_York', 'wa-222', 'salon-demo', NULL, true)`, [I.locA, I.tenantA, I.locB, I.tenantB]);

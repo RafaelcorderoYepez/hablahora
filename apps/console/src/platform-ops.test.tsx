@@ -16,7 +16,7 @@ const PRO = { id: "00000000-0000-4000-8000-0000000000a2", name: "Profesional" };
 const BUSINESS = {
   id: AURORA,
   name: "Salón Aurora",
-  vertical: "salon",
+  businessType: { id: "00000000-0000-4000-8000-0000000000d1", key: "salon", name: "Salón de belleza", nameEn: "Hair salon" },
   country: "CL",
   currency: "CLP",
   status: "active",

@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { fromNodeHeaders } from "better-auth/node";
 import {
+  BusinessTypeInput,
   OverviewQuery,
   PlanInput,
   PlatformBusinessCreate,
@@ -94,6 +95,10 @@ export function platformRoutes(app: FastifyInstance, opts: PlatformRoutesOptions
   app.post("/api/platform/businesses", async (req, reply) => {
     const input = parse(PlatformBusinessCreate, req.body, reply);
     if (!input) return;
+    // un rubro desactivado ya no se ofrece para altas nuevas
+    if (!(await platform.getBusinessType(opts.db, input.businessTypeId)).isActive) {
+      throw new MerchantError("unprocessable", "Ese rubro está desactivado", "type_inactive");
+    }
     const created = await createBusiness(
       { auth: opts.auth, authDb: opts.authDb, db: opts.db, consoleURL: opts.consoleURL ?? "" },
       { ...input, owner: input.owner },
@@ -133,6 +138,30 @@ export function platformRoutes(app: FastifyInstance, opts: PlatformRoutesOptions
     const params = IdParam.safeParse(req.params);
     if (!params.success) return notFound(reply, "Plan no encontrado");
     await platform.deletePlan(opts.db, params.data.id);
+    return reply.code(204).send();
+  });
+
+  // ---------- rubros ----------
+  app.get("/api/platform/business-types", () => platform.listBusinessTypes(opts.db));
+
+  app.post("/api/platform/business-types", async (req, reply) => {
+    const input = parse(BusinessTypeInput, req.body, reply);
+    if (!input) return;
+    return reply.code(201).send(await platform.saveBusinessType(opts.db, null, input));
+  });
+
+  app.put("/api/platform/business-types/:id", async (req, reply) => {
+    const params = IdParam.safeParse(req.params);
+    if (!params.success) return notFound(reply, "Rubro no encontrado");
+    const input = parse(BusinessTypeInput, req.body, reply);
+    if (!input) return;
+    return platform.saveBusinessType(opts.db, params.data.id, input);
+  });
+
+  app.delete("/api/platform/business-types/:id", async (req, reply) => {
+    const params = IdParam.safeParse(req.params);
+    if (!params.success) return notFound(reply, "Rubro no encontrado");
+    await platform.deleteBusinessType(opts.db, params.data.id);
     return reply.code(204).send();
   });
 

@@ -8,7 +8,9 @@ import { PageHeader } from "../components/AppShell.js";
 import { BookingDetails, bookingName, formatDay, StatusBadge } from "../components/BookingPanel.js";
 import { Loaded } from "../components/common.js";
 import { useI18n } from "../i18n.js";
-import { bookingsQuery, businessQuery, locationsQuery, staffQuery, type BookingFilters } from "../queries.js";
+import { useResources } from "../booking-model.js";
+import { bookingsQuery, businessQuery, locationsQuery, type BookingFilters } from "../queries.js";
+import { useStaffLabel } from "../staff-label.js";
 
 const STATUSES = ["pending", "confirmed", "completed", "no_show", "cancelled", "hold", "expired"];
 const MAX_DAYS = 62;
@@ -26,9 +28,10 @@ export interface BookingsSearch {
 export function BookingsPage({ search }: { search: BookingsSearch }) {
   const { t, locale } = useI18n();
   const a = t.agenda;
+  const staffLabel = useStaffLabel();
   const navigate = useNavigate();
   const timezone = useQuery(businessQuery).data?.timezone;
-  const staff = useQuery(staffQuery).data ?? [];
+  const staff = useResources();
   const sites = useQuery(locationsQuery).data?.items ?? [];
   const multiSite = sites.length > 1;
   const today = timezone ? todayIn(timezone) : undefined;
@@ -75,7 +78,7 @@ export function BookingsPage({ search }: { search: BookingsSearch }) {
             ))}
           </Select>
         </Field>
-        <Field id="list-staff" label={a.staff}>
+        <Field id="list-staff" label={staffLabel.one}>
           <Select id="list-staff" value={search.staffId ?? ""} onChange={(e) => set({ staffId: e.target.value || undefined })}>
             <option value="">{a.allStaff}</option>
             {staff.map((s) => (
@@ -128,6 +131,7 @@ export function BookingsPage({ search }: { search: BookingsSearch }) {
                           <span className="block truncate font-semibold">{bookingName(b) ?? "—"}</span>
                           <span className="block truncate text-sm text-muted">
                             {b.service.name}
+                            {b.partySize > 1 ? ` · ${a.partyShort(b.partySize)}` : ""}
                             <span className="sm:hidden"> · {b.staff?.name}</span>
                             {multiSite ? <span className="sm:hidden"> · {b.location.name}</span> : null}
                           </span>

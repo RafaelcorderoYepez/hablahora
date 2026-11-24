@@ -54,6 +54,8 @@ export const MerchantBooking = z.object({
   guestName: z.string().nullable(),
   conversationId: Id.nullable(),
   notes: z.string().nullable(),
+  /** personas de la reserva (mesas); 1 en el modelo de profesionales */
+  partySize: z.number().int(),
   createdAt: z.string(),
 });
 export type MerchantBooking = z.infer<typeof MerchantBooking>;
@@ -83,7 +85,7 @@ export const DayAgenda = z.object({
   locationId: Id.nullable(),
   /** horario de ese día (del sitio filtrado o de todos juntos), con cierres y aperturas especiales */
   open: z.array(MinuteRange),
-  /** profesionales activos (del sitio filtrado o de toda la empresa), con su horario de ese día en esos sitios */
+  /** columnas de la agenda: profesionales o mesas activos (según el modelo del negocio; se llama `staff` por compatibilidad), del sitio filtrado o de toda la empresa, con su horario de ese día */
   staff: z.array(z.object({ id: Id, name: z.string(), locationIds: z.array(Id), windows: z.array(MinuteRange) })),
   /** reservas vigentes (sin canceladas ni apartados vencidos); con un sitio filtrado, también las de su equipo en otros sitios */
   bookings: z.array(AgendaBooking),
@@ -230,7 +232,7 @@ export const Metrics = z.object({
     /** mediana de lo que tardó el equipo en responder tras el paso a humano */
     medianTeamReplyMin: z.number().int().nullable(),
   }),
-  /** minutos reservados sobre minutos de horario de cada profesional activo */
+  /** minutos reservados sobre minutos de horario de cada profesional o mesa activo (`staffId` es el id del recurso) */
   occupancy: z.array(
     z.object({ staffId: Id, name: z.string(), bookedMin: z.number().int(), availableMin: z.number().int(), ratio: z.number().nullable() }),
   ),

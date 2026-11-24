@@ -23,6 +23,7 @@ export {
   forModel,
   supportsSystemMessages,
   releaseHandoff,
+  getAgentSettings,
   type Channel,
   type ConversationRow,
   type HistoryMessage,

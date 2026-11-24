@@ -7,8 +7,9 @@ import { activeStaffCount, conversationsThisMonth } from "./limits.js";
 export type PlatformBusinessRow = Omit<PlatformBusiness, "owner"> & { organizationId: string | null };
 
 const TENANT_SQL = `
-  SELECT t.*, p.name AS plan_name, p.max_conversations_per_month, p.max_active_staff, p.max_locations
-    FROM tenants t JOIN plans p ON p.id = t.plan_id`;
+  SELECT t.*, p.name AS plan_name, p.max_conversations_per_month, p.max_active_staff, p.max_locations,
+         bt.key AS type_key, bt.name_es AS type_name_es, bt.name_en AS type_name_en
+    FROM tenants t JOIN plans p ON p.id = t.plan_id JOIN business_types bt ON bt.id = t.business_type_id`;
 
 /**
  * Negocios con su uso del mes. Cada negocio se lee con su propio withTenant():
@@ -45,7 +46,7 @@ async function withUsage(db: Db, t: any, now: Date): Promise<PlatformBusinessRow
     id: t.id,
     organizationId: t.auth_organization_id,
     name: t.name,
-    vertical: t.vertical,
+    businessType: { id: t.business_type_id, key: t.type_key, name: t.type_name_es, nameEn: t.type_name_en },
     country: t.country,
     currency: t.currency,
     status: t.status,

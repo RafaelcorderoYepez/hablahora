@@ -176,7 +176,7 @@ async function insert(tx: pg.PoolClient) {
   const A = AURORA;
   const q = (sql: string, params: unknown[]) => tx.query(sql, params);
 
-  await q(`INSERT INTO tenants (id, name, vertical, modules, country, currency) VALUES ($1, 'Salón Aurora', 'salon', '{booking}', 'CL', 'CLP')`, [A.tenant]);
+  await q(`INSERT INTO tenants (id, name, business_type_id, modules, country, currency) VALUES ($1, 'Salón Aurora', (SELECT id FROM business_types WHERE key = 'salon'), '{booking}', 'CL', 'CLP')`, [A.tenant]);
   // plan con espacio para su equipo de 3 (el Inicial permite justo 3); si no existe, queda el por defecto
   await q(`UPDATE tenants SET plan_id = coalesce((SELECT id FROM plans WHERE name = 'Profesional'), plan_id) WHERE id = $1`, [A.tenant]);
   await q(

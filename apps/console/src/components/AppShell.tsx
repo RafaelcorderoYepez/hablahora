@@ -13,6 +13,7 @@ import {
   Coins,
   House,
   Layers,
+  Tags,
   LayoutDashboard,
   LifeBuoy,
   ListChecks,
@@ -26,10 +27,12 @@ import {
   ShieldCheck,
   Store,
   UserRound,
+  Utensils,
   Users,
 } from "lucide-react";
 import { Fragment, useEffect, useState, useSyncExternalStore } from "react";
 import { authClient } from "../auth-client.js";
+import { useBookingModel } from "../booking-model.js";
 import { useI18n, type Locale, type Messages } from "../i18n.js";
 import { handoffCountQuery, locationsQuery, meQuery, organizationsQuery } from "../queries.js";
 import { chooseSite, currentSite, loadSite, siteColor, subscribeSite } from "../site.js";
@@ -43,6 +46,7 @@ const NAV = [
   { to: "/negocio", key: "business", icon: Building2 },
   { to: "/servicios", key: "services", icon: Scissors },
   { to: "/equipo", key: "staff", icon: UserRound },
+  { to: "/mesas", key: "tables", icon: Utensils },
   { to: "/horario", key: "hours", icon: CalendarClock },
   { to: "/politicas", key: "policies", icon: Scale },
   { to: "/agente", key: "agent", icon: Bot },
@@ -57,6 +61,7 @@ const PLATFORM_NAV = [
   { to: "/plataforma/salud", key: "health", icon: Activity },
   { to: "/plataforma/soporte", key: "support", icon: LifeBuoy },
   { to: "/plataforma/planes", key: "plans", icon: Layers },
+  { to: "/plataforma/rubros", key: "types", icon: Tags },
   { to: "/plataforma/configuracion", key: "settings", icon: Settings },
   { to: "/plataforma/usuarios", key: "users", icon: ShieldCheck },
 ] as const satisfies readonly { to: string; key: keyof Messages["platform"]["nav"]; icon: unknown }[];
@@ -66,11 +71,13 @@ export type ShellVariant = "business" | "platform";
 function NavLinks({ variant, onNavigate }: { variant: ShellVariant; onNavigate?: () => void }) {
   const { t } = useI18n();
   // conversaciones que esperan al equipo (se actualiza cada 30 s; la plataforma no tiene negocio)
+  const tables = useBookingModel(variant === "business") === "table";
   const waiting = useQuery({ ...handoffCountQuery, enabled: variant === "business" }).data?.count ?? 0;
   const items =
     variant === "platform"
       ? PLATFORM_NAV.map((n) => ({ ...n, label: t.platform.nav[n.key] }))
-      : NAV.map((n) => ({ ...n, label: t.nav[n.key] }));
+      : // un negocio de mesas ve "Mesas" donde otro ve "Equipo"
+        NAV.filter((n) => (n.to === "/mesas" ? tables : n.to !== "/equipo" || !tables)).map((n) => ({ ...n, label: t.nav[n.key] }));
   return (
     <nav aria-label={t.common.menu} className="flex flex-col gap-0.5 px-3">
       {items.map(({ to, key, label, icon: Icon }) => (

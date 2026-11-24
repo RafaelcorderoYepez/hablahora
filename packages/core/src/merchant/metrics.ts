@@ -3,6 +3,7 @@ import { DateTime } from "luxon";
 import { getExceptions, getResources, getRules } from "../db/repository.js";
 import type { Tx } from "../db/tenant.js";
 import { dayWindows } from "../slots.js";
+import { businessResourceKind } from "./config.js";
 import { nextLocalDay, currentLocation, startOfLocalDay } from "./common.js";
 
 /**
@@ -92,10 +93,11 @@ export async function getMetrics(tx: Tx, q: MetricsQuery): Promise<Metrics> {
   };
 }
 
-/** Minutos reservados sobre minutos de horario de cada profesional activo, en el período. */
+/** Minutos reservados sobre minutos de horario de cada profesional o mesa activo, en el período. */
 async function occupancy(tx: Tx, loc: { id: string; timezone: string }, q: MetricsQuery, from: Date, to: Date): Promise<Metrics["occupancy"]> {
+  const kind = await businessResourceKind(tx);
   const staff = (await getResources(tx, loc.id))
-    .filter((r) => r.kind === "staff" && r.isActive)
+    .filter((r) => r.kind === kind && r.isActive)
     .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.name.localeCompare(b.name));
   const rules = await getRules(tx, loc.id);
   const exceptions = await getExceptions(tx, loc.id, [new Date(from.getTime() - 86_400_000), new Date(to.getTime() + 86_400_000)]);

@@ -109,7 +109,7 @@ async function seedNorte() {
   await authDb.query(`DELETE FROM organization WHERE slug = $1`, [NORTE.slug]);
   await authDb.query(`DELETE FROM "user" WHERE email = $1`, [NORTE.owner.email]);
 
-  await admin.query(`INSERT INTO tenants (id, name, vertical) VALUES ($1, 'Barbería Norte', 'salon')`, [NORTE.tenant]);
+  await admin.query(`INSERT INTO tenants (id, name, business_type_id) VALUES ($1, 'Barbería Norte', (SELECT id FROM business_types WHERE key = 'salon'))`, [NORTE.tenant]);
   await admin.query(
     `INSERT INTO locations (id, tenant_id, name, timezone, web_chat_slug) VALUES ($1, $2, 'Norte', 'America/Chicago', $3)`,
     [NORTE.location, NORTE.tenant, NORTE.slug],
@@ -381,6 +381,8 @@ describe("horario, cierres y políticas", () => {
       maxAdvanceDays: 60,
       cancelCutoffMin: 240,
       autoConfirm: true,
+      maxPartySize: null,
+      pacingMaxCovers: null,
     });
     const put = await send(v, "PUT", "/api/merchant/policies", {
       slotIntervalMin: 30,
@@ -388,6 +390,8 @@ describe("horario, cierres y políticas", () => {
       maxAdvanceDays: 30,
       cancelCutoffMin: 240,
       autoConfirm: false,
+      maxPartySize: null,
+      pacingMaxCovers: null,
     });
     expect(put.json()).toMatchObject({ slotIntervalMin: 30, autoConfirm: false });
 

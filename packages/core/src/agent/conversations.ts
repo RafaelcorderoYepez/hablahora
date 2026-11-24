@@ -28,7 +28,8 @@ export interface AgentSettings {
   publicName?: string | null;
   country: CountryCode;
   currency: CurrencyCode;
-  vertical: string;
+  /** nombre del rubro en español (el prompt va en español) */
+  businessType: string;
   locationName: string;
   timezone: string;
   tone: "warm" | "professional" | "brief";
@@ -138,11 +139,11 @@ function mapConversation(r: any): ConversationRow {
 
 export async function getAgentSettings(tx: Tx, locationId: string): Promise<AgentSettings | null> {
   const { rows } = await tx.query(
-    `SELECT t.name AS tenant_name, l.public_name, t.country, t.currency, t.vertical, l.name AS location_name, l.timezone,
+    `SELECT t.name AS tenant_name, l.public_name, t.country, t.currency, bt.name_es AS business_type, l.name AS location_name, l.timezone,
             l.agent_tone, l.agent_instructions, l.agent_instructions_en, l.agent_handoff, l.agent_handoff_en,
             l.default_locale,
             coalesce(t.agent_model, (SELECT default_model FROM platform_settings)) AS model
-       FROM locations l JOIN tenants t ON t.id = l.tenant_id
+       FROM locations l JOIN tenants t ON t.id = l.tenant_id JOIN business_types bt ON bt.id = t.business_type_id
       WHERE l.id = $1`,
     [locationId],
   );
@@ -153,7 +154,7 @@ export async function getAgentSettings(tx: Tx, locationId: string): Promise<Agen
     publicName: r.public_name,
     country: r.country,
     currency: r.currency,
-    vertical: r.vertical,
+    businessType: r.business_type,
     locationName: r.location_name,
     timezone: r.timezone,
     tone: r.agent_tone ?? "warm",
