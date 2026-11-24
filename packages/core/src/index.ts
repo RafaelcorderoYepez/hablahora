@@ -27,7 +27,7 @@ export {
   type ConversationRow,
   type HistoryMessage,
 } from "./agent/conversations.js";
-export { getConversationTrace, type ConversationTrace, type TraceLlmCall, type TraceToolCall } from "./agent/trace.js";
+export { getConversationTrace, SUBSCRIPTION_BILLING, type ConversationTrace, type TraceLlmCall, type TraceToolCall } from "./agent/trace.js";
 export { estimateCostUsd } from "./agent/pricing.js";
 export { WebChatProcessor, type WebChatSession } from "./web/chat.js";
 export { InboundProcessor } from "./whatsapp/inbound.js";

@@ -14,6 +14,17 @@ export interface LlmCallRecord {
   error?: string;
 }
 
+/**
+ * Marca que pone el cliente de desarrollo con la suscripción de Claude (apps/api/src/llm):
+ * esas llamadas no se facturan, así que no se les asigna costo.
+ */
+export const SUBSCRIPTION_BILLING = "suscripcion";
+
+/** ¿La respuesta vino de la suscripción de Claude (desarrollo) y no de la API facturada? */
+export function isSubscriptionResponse(response: Anthropic.Message | undefined): boolean {
+  return (response as { billing?: string } | undefined)?.billing === SUBSCRIPTION_BILLING;
+}
+
 /** Guarda una llamada al modelo (también las que fallan) y devuelve su id. */
 export async function recordLlmCall(tx: Tx, r: LlmCallRecord): Promise<number> {
   const u = r.response?.usage;
@@ -40,7 +51,8 @@ export async function recordLlmCall(tx: Tx, r: LlmCallRecord): Promise<number> {
       tokens.output_tokens,
       tokens.cache_read_input_tokens,
       tokens.cache_creation_input_tokens,
-      r.response ? estimateCostUsd(r.model, tokens) : null,
+      // con la suscripción (solo desarrollo) no hay facturación: sin costo, para que no sume en "Uso y costo"
+      r.response && !isSubscriptionResponse(r.response) ? estimateCostUsd(r.model, tokens) : null,
       Math.round(r.durationMs),
       r.response?.stop_reason ?? null,
       r.error ?? null,
