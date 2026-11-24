@@ -29,7 +29,7 @@ export function PoliciesPage() {
   const policies = useQuery(policiesQuery);
   return (
     <>
-      <PageHeader title={t.nav.policies} subtitle={t.cfg.policies.subtitle} />
+      <PageHeader title={t.nav.policies} subtitle={t.cfg.policies.subtitle} perSite />
       <ReadOnlyNote />
       <Loaded query={policies}>{(p) => <PoliciesForm initial={p} />}</Loaded>
     </>

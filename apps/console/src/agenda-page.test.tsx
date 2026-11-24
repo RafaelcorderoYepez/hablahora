@@ -25,9 +25,10 @@ const BUSINESS = {
 };
 const VALERIA = "00000000-0000-4000-8000-000000000101";
 const CAMILA = "00000000-0000-4000-8000-000000000102";
+const SITE = "00000000-0000-4000-8000-000000000002";
 const STAFF = [
-  { id: VALERIA, name: "Valeria", active: true, serviceIds: ["svc-corte"], schedule: null },
-  { id: CAMILA, name: "Camila", active: true, serviceIds: ["svc-corte"], schedule: null },
+  { id: VALERIA, name: "Valeria", active: true, serviceIds: ["svc-corte"], locationIds: [SITE], schedule: null },
+  { id: CAMILA, name: "Camila", active: true, serviceIds: ["svc-corte"], locationIds: [SITE], schedule: null },
 ];
 const SERVICES = [
   {
@@ -55,6 +56,7 @@ function booking(over: Partial<Record<string, unknown>> = {}) {
     status: "confirmed",
     source: "web",
     service: { id: "svc-corte", name: "Corte de mujer" },
+    location: { id: SITE, name: "Brickell" },
     staff: { id: VALERIA, name: "Valeria" },
     customer: { id: "c1", name: "Rosa Díaz", phone: "+13055550001", email: "rosa@example.com" },
     conversationId: null,
@@ -69,10 +71,12 @@ const AGENDA = {
   timezone: "America/New_York",
   country: "US",
   currency: "USD",
+  locations: [{ id: SITE, name: "Brickell" }],
+  locationId: null,
   open: [{ start: 540, end: 1140 }],
   staff: [
-    { id: VALERIA, name: "Valeria", windows: [{ start: 540, end: 1140 }] },
-    { id: CAMILA, name: "Camila", windows: [{ start: 540, end: 900 }] },
+    { id: VALERIA, name: "Valeria", locationIds: [SITE], windows: [{ start: 540, end: 1140 }] },
+    { id: CAMILA, name: "Camila", locationIds: [SITE], windows: [{ start: 540, end: 900 }] },
   ],
   bookings: [
     booking(),
@@ -191,6 +195,7 @@ describe("agenda", () => {
     expect(await screen.findByText("Reserva creada.")).toBeTruthy();
     expect(sent("POST", "/api/merchant/bookings")[1].body).toEqual({
       serviceId: "svc-corte",
+      locationId: SITE,
       date: DATE,
       time: "15:15",
       staffId: null,

@@ -1,13 +1,16 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery } from "@tanstack/react-query";
-import { COUNTRIES, type Business } from "@hablahora/contracts";
-import { Button, Field, Input, Select } from "@hablahora/ui";
+import { COUNTRIES, type Business, type Location } from "@hablahora/contracts";
+import { Badge, Button, Field, Input, Select } from "@hablahora/ui";
+import { MapPin, Plus } from "lucide-react";
+import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
-import { PageHeader } from "../components/AppShell.js";
+import { PageHeader, useSite } from "../components/AppShell.js";
 import { Card, Loaded, ReadOnlyNote, useCanEdit } from "../components/common.js";
 import { useI18n } from "../i18n.js";
-import { businessQuery, write } from "../queries.js";
+import { businessQuery, locationsQuery, write } from "../queries.js";
+import { siteColor } from "../site.js";
 import { useSave } from "./save.js";
 
 const TIME_ZONES: string[] = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
@@ -17,10 +20,102 @@ export function BusinessPage() {
   const business = useQuery(businessQuery);
   return (
     <>
-      <PageHeader title={t.nav.business} subtitle={t.cfg.business.subtitle} />
+      <PageHeader title={t.nav.business} subtitle={t.cfg.business.subtitle} perSite />
       <ReadOnlyNote />
       <Loaded query={business}>{(b) => <BusinessForm business={b} />}</Loaded>
+      <Sites />
     </>
+  );
+}
+
+/** Sitios de la empresa: cuál está elegido, su chat y el alta de uno nuevo (con el límite del plan). */
+function Sites() {
+  const { t } = useI18n();
+  const s = t.sites;
+  const canEdit = useCanEdit();
+  const locations = useQuery(locationsQuery);
+  const { current, choose } = useSite();
+  const [adding, setAdding] = useState(false);
+
+  return (
+    <Card title={s.title} hint={s.subtitle} className="mt-8">
+      <Loaded query={locations}>
+        {({ items, maxLocations }) => (
+          <>
+            <ul className="flex flex-col divide-y divide-line rounded-xl border border-line">
+              {items.map((l, i) => (
+                <li key={l.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
+                  <MapPin className="h-4 w-4 flex-none" style={{ color: siteColor(i) }} aria-hidden="true" />
+                  <div className="min-w-0 flex-1 basis-48">
+                    <p className="flex flex-wrap items-center gap-2 font-semibold">
+                      {l.name}
+                      {l.id === current?.id && items.length > 1 ? <Badge tone="info">{s.current}</Badge> : null}
+                    </p>
+                    <p className="text-sm text-muted">
+                      {[l.address, l.chatEnabled ? s.chatOn : s.chatOff].filter(Boolean).join(" · ")}
+                    </p>
+                  </div>
+                  {l.id !== current?.id ? (
+                    <Button variant="outline" size="sm" onClick={() => choose(l.id)}>
+                      {s.configure}
+                    </Button>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+            <p className="text-sm text-muted">{s.planLimit(maxLocations ?? items.length)}</p>
+            {canEdit && !adding && (maxLocations == null || items.length < maxLocations) ? (
+              <div>
+                <Button variant="outline" onClick={() => setAdding(true)}>
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  {s.add}
+                </Button>
+              </div>
+            ) : null}
+            {adding ? <NewSiteForm onDone={() => setAdding(false)} /> : null}
+          </>
+        )}
+      </Loaded>
+    </Card>
+  );
+}
+
+function NewSiteForm({ onDone }: { onDone: () => void }) {
+  const { t } = useI18n();
+  const s = t.sites;
+  const schema = z.object({
+    name: z.string().trim().min(1, t.cfg.common.required).max(120),
+    address: z.string().trim().max(300),
+  });
+  const form = useForm({ resolver: zodResolver(schema), defaultValues: { name: "", address: "" } });
+  const save = useSave({
+    mutation: (v: z.infer<typeof schema>) => write<Location>("POST", "/api/merchant/locations", { name: v.name, address: v.address || null }),
+    invalidates: [locationsQuery.queryKey],
+    form: form as never,
+    successText: (l) => s.created(l.name),
+  });
+  const err = form.formState.errors;
+  return (
+    <form
+      className="flex flex-col gap-4 rounded-xl border border-line p-4"
+      onSubmit={form.handleSubmit((v) => save.mutate(v, { onSuccess: onDone }))}
+      noValidate
+    >
+      <Field id="site-name" label={s.name} hint={s.nameHint} error={err.name?.message}>
+        <Input id="site-name" aria-invalid={!!err.name} {...form.register("name")} />
+      </Field>
+      <Field id="site-address" label={`${s.address} (${t.cfg.common.optional.toLowerCase()})`}>
+        <Input id="site-address" autoComplete="street-address" {...form.register("address")} />
+      </Field>
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" variant="brand" disabled={save.isPending}>
+          {t.cfg.common.add}
+        </Button>
+        <Button variant="outline" onClick={onDone}>
+          {t.common.cancel}
+        </Button>
+      </div>
+    </form>
   );
 }
 
@@ -48,7 +143,7 @@ function BusinessForm({ business }: { business: Business }) {
   const save = useSave({
     mutation: (v: z.infer<typeof schema>) => write<Business>("PATCH", "/api/merchant/business", { ...v, address: v.address || null }),
     updates: businessQuery.queryKey,
-    invalidates: [["me"]],
+    invalidates: [["me"], locationsQuery.queryKey],
     form: form as never,
   });
   const err = form.formState.errors;

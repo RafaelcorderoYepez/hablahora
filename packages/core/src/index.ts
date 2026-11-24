@@ -39,7 +39,7 @@ export { PostmarkEmailSender } from "./email/postmark.js";
 export { EmailCodeService, type RequestCodeResult, type VerifyCodeResult } from "./customers/email-code.js";
 export {
   MerchantError,
-  primaryLocation,
+  currentLocation,
   merchantConfig,
   merchantRead,
   merchantInbox,

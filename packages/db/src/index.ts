@@ -19,4 +19,4 @@ export async function migrate(connectionString: string): Promise<void> {
   }
 }
 
-export { seedSalonAurora, AURORA } from "./seed/salon-aurora.js";
+export { seedSalonAurora, seedAuroraNorte, AURORA, AURORA_NORTE } from "./seed/salon-aurora.js";

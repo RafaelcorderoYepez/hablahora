@@ -119,7 +119,10 @@ export async function getPolicy(tx: Tx, locationId: string, serviceId: string): 
 
 export async function getResources(tx: Tx, locationId: string): Promise<(Resource & { name: string })[]> {
   const { rows } = await tx.query(
-    "SELECT * FROM resources WHERE location_id = $1",
+    // los que atienden en este sitio (un profesional puede atender en varios)
+    `SELECT r.* FROM resources r
+       JOIN resource_locations rl ON rl.resource_id = r.id
+      WHERE rl.location_id = $1`,
     [locationId],
   );
   return rows.map((r) => ({
@@ -137,7 +140,10 @@ export async function getRules(tx: Tx, locationId: string): Promise<Availability
   const { rows } = await tx.query(
     `SELECT resource_id, weekday, to_char(start_time, 'HH24:MI') AS start_time,
             to_char(end_time, 'HH24:MI') AS end_time, valid_from, valid_until
-       FROM availability_rules WHERE location_id = $1`,
+       FROM availability_rules
+      WHERE location_id = $1 AND resource_id IS NULL
+         OR (location_id IS NULL OR location_id = $1)
+            AND resource_id IN (SELECT resource_id FROM resource_locations WHERE location_id = $1)`,
     [locationId],
   );
   return rows.map((r) => ({
@@ -164,13 +170,19 @@ export async function getExceptions(
   const { rows } = await tx.query(
     `SELECT resource_id, lower(period) AS start, upper(period) AS "end", kind
        FROM availability_exceptions
-      WHERE location_id = $1 AND period && tstzrange($2, $3)`,
+      WHERE period && tstzrange($2, $3)
+        AND (location_id = $1 AND resource_id IS NULL
+             OR (location_id IS NULL OR location_id = $1)
+                AND resource_id IN (SELECT resource_id FROM resource_locations WHERE location_id = $1))`,
     [locationId, from, to],
   );
   return rows.map((r) => ({ resourceId: r.resource_id, start: r.start, end: r.end, kind: r.kind }));
 }
 
-/** Ocupación vigente: reservas activas y holds que no vencieron. */
+/**
+ * Ocupación vigente de los recursos del sitio: reservas activas y holds que no
+ * vencieron, en este sitio o en otro (un profesional puede atender en varios).
+ */
 export async function getBusy(
   tx: Tx,
   locationId: string,
@@ -182,7 +194,7 @@ export async function getBusy(
             b.starts_at, b.party_size
        FROM booking_resources br
        JOIN bookings b ON b.id = br.booking_id
-      WHERE b.location_id = $1
+      WHERE br.resource_id IN (SELECT resource_id FROM resource_locations WHERE location_id = $1)
         AND br.is_active
         AND br.period && tstzrange($2, $3)
         AND NOT (b.status = 'hold' AND b.hold_expires_at < $4)`,
@@ -199,18 +211,20 @@ export async function getBusy(
 }
 
 /**
- * Libera holds vencidos de la sucursal dentro de la transacción actual,
- * para que no bloqueen la restricción EXCLUDE mientras el job no corre.
+ * Libera holds vencidos del negocio (RLS: todos sus sitios) dentro de la
+ * transacción actual, para que no bloqueen la restricción EXCLUDE mientras el
+ * job no corre. Es de todo el negocio porque un profesional puede tener un
+ * hold vencido en otro sitio.
  */
-export async function expireStaleHoldsAt(tx: Tx, locationId: string, now: Date): Promise<void> {
+export async function expireStaleHoldsAt(tx: Tx, now: Date): Promise<void> {
   await tx.query(
     `WITH expired AS (
-       UPDATE bookings SET status = 'expired', updated_at = $2
-        WHERE location_id = $1 AND status = 'hold' AND hold_expires_at < $2
+       UPDATE bookings SET status = 'expired', updated_at = $1
+        WHERE status = 'hold' AND hold_expires_at < $1
         RETURNING id)
      UPDATE booking_resources br SET is_active = false
        FROM expired e WHERE br.booking_id = e.id`,
-    [locationId, now],
+    [now],
   );
 }
 

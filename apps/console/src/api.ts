@@ -1,3 +1,5 @@
+import { siteHeader } from "./site.js";
+
 /** Error de nuestra API: { error, message, issues? } con su código HTTP. */
 export class ApiError extends Error {
   constructor(
@@ -13,13 +15,17 @@ export class ApiError extends Error {
   }
 }
 
-/** Llamada a la API con la cookie de sesión (mismo origen). */
+/** Llamada a la API con la cookie de sesión (mismo origen) y el sitio elegido en la consola. */
 export async function api<T>(path: string, init?: RequestInit & { json?: unknown }): Promise<T> {
   const { json, ...rest } = init ?? {};
   const res = await fetch(path, {
     credentials: "same-origin",
     ...rest,
-    headers: { ...(json !== undefined ? { "content-type": "application/json" } : {}), ...rest.headers },
+    headers: {
+      ...(path.startsWith("/api/merchant/") ? siteHeader() : {}),
+      ...(json !== undefined ? { "content-type": "application/json" } : {}),
+      ...rest.headers,
+    },
     ...(json !== undefined ? { body: JSON.stringify(json) } : {}),
   });
   if (res.status === 204) return undefined as T;
@@ -32,7 +38,7 @@ export async function api<T>(path: string, init?: RequestInit & { json?: unknown
 
 /** Sube un archivo tal cual (p. ej. el logo), con su tipo como content-type. */
 export async function upload<T>(path: string, file: Blob, method: "PUT" | "POST" = "PUT"): Promise<T> {
-  const res = await fetch(path, { method, credentials: "same-origin", headers: { "content-type": file.type }, body: file });
+  const res = await fetch(path, { method, credentials: "same-origin", headers: { ...siteHeader(), "content-type": file.type }, body: file });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new ApiError(res.status, body.error ?? `http_${res.status}`, body.message ?? res.statusText, body.reason, body.details, body.issues);

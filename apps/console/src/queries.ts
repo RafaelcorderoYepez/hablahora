@@ -19,6 +19,7 @@ import type {
   Closure,
   Hours,
   InvitationInfo,
+  LocationList,
   Policies,
   Readiness,
   Service,
@@ -28,6 +29,7 @@ import type {
 import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
 import { api } from "./api.js";
 import { authClient } from "./auth-client.js";
+import { siteHeader } from "./site.js";
 
 export interface Me {
   user: { id: string; name: string; email: string; locale: "es" | "en" | null };
@@ -82,8 +84,20 @@ export const organizationsQuery = queryOptions({
 
 // ---------- configuración del negocio ----------
 
+/** Sitios de la empresa (no depende del sitio elegido). */
+export const locationsQuery = queryOptions({
+  queryKey: ["locations"],
+  queryFn: () => api<LocationList>("/api/merchant/locations"),
+});
+
 export const businessQuery = queryOptions({ queryKey: ["business"], queryFn: () => api<Business>("/api/merchant/business") });
 export const servicesQuery = queryOptions({ queryKey: ["services"], queryFn: () => api<Service[]>("/api/merchant/services") });
+/** Servicios de un sitio en particular (p. ej. al reservar o mover en otro sitio que el elegido). */
+export const servicesAtQuery = (locationId: string | null) =>
+  queryOptions({
+    queryKey: ["services", { locationId }],
+    queryFn: () => api<Service[]>("/api/merchant/services", { headers: siteHeader(locationId) }),
+  });
 export const staffQuery = queryOptions({ queryKey: ["staff"], queryFn: () => api<Staff[]>("/api/merchant/staff") });
 export const hoursQuery = queryOptions({ queryKey: ["hours"], queryFn: () => api<Hours>("/api/merchant/hours") });
 export const closuresQuery = queryOptions({ queryKey: ["closures"], queryFn: () => api<Closure[]>("/api/merchant/closures") });
@@ -92,14 +106,19 @@ export const webChatQuery = queryOptions({ queryKey: ["web-chat"], queryFn: () =
 
 // ---------- agenda y reservas ----------
 
-export const agendaQuery = (date: string) =>
-  queryOptions({ queryKey: ["agenda", date], queryFn: () => api<DayAgenda>(`/api/merchant/agenda?date=${date}`) });
+/** La agenda del día de toda la empresa, o de un sitio. */
+export const agendaQuery = (date: string, locationId?: string) =>
+  queryOptions({
+    queryKey: ["agenda", date, locationId ?? null],
+    queryFn: () => api<DayAgenda>(`/api/merchant/agenda?${params({ date, locationId })}`),
+  });
 
 export interface BookingFilters {
   from: string;
   to: string;
   status?: string;
   staffId?: string;
+  locationId?: string;
   q?: string;
 }
 
@@ -110,7 +129,7 @@ export const bookingsQuery = (f: BookingFilters) =>
   });
 
 /** Horas libres para el equipo (al mover, `bookingId` cuenta su propio horario como libre). */
-export const availabilityQuery = (q: { serviceId: string; date: string; staffId?: string; bookingId?: string }) =>
+export const availabilityQuery = (q: { serviceId: string; date: string; staffId?: string; bookingId?: string; locationId?: string }) =>
   queryOptions({
     queryKey: ["availability", q],
     queryFn: () => api<StaffAvailability>(`/api/merchant/availability?${params(q)}`),

@@ -63,7 +63,8 @@ export class WebChatProcessor {
     if (!loc) return null;
     return withTenant(this.opts.db, loc.tenantId, async (tx) => {
       const { rows } = await tx.query(
-        `SELECT t.name, t.status, l.chat_settings, l.chat_enabled FROM locations l JOIN tenants t ON t.id = l.tenant_id WHERE l.id = $1`,
+        // el nombre que ven los clientes: el del sitio si tiene uno, si no el del negocio
+        `SELECT coalesce(l.public_name, t.name) AS name, t.status, l.chat_settings, l.chat_enabled FROM locations l JOIN tenants t ON t.id = l.tenant_id WHERE l.id = $1`,
         [loc.locationId],
       );
       const settings = parseChatSettings(rows[0].chat_settings);
@@ -111,7 +112,7 @@ export class WebChatProcessor {
     const now = this.clock();
     const opened = await withTenant(this.opts.db, loc.tenantId, async (tx) => {
       // al llegar al límite del plan no se abren conversaciones nuevas; las abiertas siguen
-      const used = limit != null ? await conversationsThisMonth(tx, loc.locationId, loc.timezone, now) : 0;
+      const used = limit != null ? await conversationsThisMonth(tx, loc.timezone, now) : 0;
       if (limit != null && used >= limit) return null;
       const conv = await createWebConversation(tx, {
         tenantId: loc.tenantId,

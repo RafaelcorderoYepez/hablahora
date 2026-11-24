@@ -1,5 +1,5 @@
 import type { Tx } from "../db/tenant.js";
-import { MerchantError, primaryLocation } from "./common.js";
+import { MerchantError, currentLocation } from "./common.js";
 
 /** Tamaño máximo del logo (igual que la restricción de la tabla). */
 export const MAX_LOGO_BYTES = 256 * 1024;
@@ -22,7 +22,7 @@ export async function setLogo(tx: Tx, data: Buffer, now: Date): Promise<{ update
   if (data.length > MAX_LOGO_BYTES) throw new MerchantError("unprocessable", "El logo puede pesar hasta 256 KB", "logo_too_large");
   const mime = detectImage(data);
   if (!mime) throw new MerchantError("unprocessable", "El logo debe ser PNG, JPEG o WebP", "logo_invalid");
-  const loc = await primaryLocation(tx);
+  const loc = await currentLocation(tx);
   await tx.query(
     `INSERT INTO location_logos (location_id, tenant_id, mime, data, updated_at)
      VALUES ($1, current_setting('app.tenant_id')::uuid, $2, $3, $4)
@@ -33,7 +33,7 @@ export async function setLogo(tx: Tx, data: Buffer, now: Date): Promise<{ update
 }
 
 export async function deleteLogo(tx: Tx): Promise<void> {
-  const loc = await primaryLocation(tx);
+  const loc = await currentLocation(tx);
   await tx.query("DELETE FROM location_logos WHERE location_id = $1", [loc.id]);
 }
 

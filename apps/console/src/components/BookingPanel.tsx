@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { hasStarted } from "../agenda.js";
 import { ApiError, errorText } from "../api.js";
 import { useI18n, type Locale } from "../i18n.js";
-import { availabilityQuery, customersQuery, servicesQuery, staffQuery, write } from "../queries.js";
+import { availabilityQuery, customersQuery, locationsQuery, servicesAtQuery, staffQuery, write } from "../queries.js";
 
 // ---------------------------------------------------------------------
 // Apoyo
@@ -83,6 +83,7 @@ export function BookingDetails({
   const a = t.agenda;
   const [mode, setMode] = useState<"view" | "move" | "cancel">("view");
   const [reason, setReason] = useState("");
+  const multiSite = (useQuery(locationsQuery).data?.items.length ?? 0) > 1;
   const id = booking.id;
 
   const confirm = useBookingAction(() => write<MerchantBooking>("POST", `/api/merchant/bookings/${id}/confirm`), a.confirmed, onChange);
@@ -121,6 +122,7 @@ export function BookingDetails({
           </span>
         </Row>
         <Row label={a.service}>{booking.service.name}</Row>
+        {multiSite ? <Row label={t.sites.where}>{booking.location.name}</Row> : null}
         <Row label={a.staff}>{booking.staff?.name ?? "—"}</Row>
         <Row label={a.contact}>
           {c?.phone || c?.email ? (
@@ -216,6 +218,7 @@ function SlotPicker({
   value,
   onChange,
   bookingId,
+  locationId,
   allowAnyStaff,
   error,
 }: {
@@ -224,6 +227,8 @@ function SlotPicker({
   value: Slot;
   onChange: (v: Slot) => void;
   bookingId?: string;
+  /** sitio de la reserva nueva (al mover, el servidor usa el de la reserva) */
+  locationId?: string;
   allowAnyStaff: boolean;
   error?: string;
 }) {
@@ -232,7 +237,7 @@ function SlotPicker({
   const staff = useQuery(staffQuery).data ?? [];
   const doers = staff.filter((s) => s.active && service?.staffIds.includes(s.id));
   const free = useQuery({
-    ...availabilityQuery({ serviceId: service?.id ?? "", date: value.date, staffId: value.staffId || undefined, bookingId }),
+    ...availabilityQuery({ serviceId: service?.id ?? "", date: value.date, staffId: value.staffId || undefined, bookingId, locationId }),
     enabled: !!service && !!value.date && !value.outsideHours,
   });
   const set = (patch: Partial<Slot>) => onChange({ ...value, ...patch });
@@ -311,7 +316,8 @@ function SlotPicker({
 function MoveForm({ booking, onDone, onBack }: { booking: MerchantBooking; onDone: () => void; onBack: () => void }) {
   const { t, locale } = useI18n();
   const a = t.agenda;
-  const service = useQuery(servicesQuery).data?.find((s) => s.id === booking.service.id);
+  // se mueve dentro de su sitio: sus servicios (y quién los hace) son los de ese sitio
+  const service = useQuery(servicesAtQuery(booking.location.id)).data?.find((s) => s.id === booking.service.id);
   const [slot, setSlot] = useState<Slot>({ date: booking.date, staffId: booking.staff?.id ?? "", time: "", outsideHours: false });
   const [error, setError] = useState<string>();
   const move = useBookingAction(
@@ -368,12 +374,15 @@ export function NewBookingForm({
   initial,
   onDone,
 }: {
-  initial: { date: string; staffId?: string; time?: string };
+  /** `locationId`: el sitio donde se atiende (con varios, se puede cambiar) */
+  initial: { date: string; staffId?: string; time?: string; locationId: string | null };
   onDone: (b: MerchantBooking) => void;
 }) {
   const { t } = useI18n();
   const a = t.agenda;
-  const services = (useQuery(servicesQuery).data ?? []).filter((s) => s.active && s.staffIds.length > 0);
+  const sites = useQuery(locationsQuery).data?.items ?? [];
+  const [locationId, setLocationId] = useState(initial.locationId);
+  const services = (useQuery(servicesAtQuery(locationId)).data ?? []).filter((s) => s.active && s.staffIds.length > 0);
   const [serviceId, setServiceId] = useState("");
   const service = services.find((s) => s.id === (serviceId || pickService(services, initial.staffId)));
   const [slot, setSlot] = useState<Slot>({ date: initial.date, staffId: initial.staffId ?? "", time: initial.time ?? "", outsideHours: false });
@@ -389,6 +398,7 @@ export function NewBookingForm({
     () =>
       write<MerchantBooking>("POST", "/api/merchant/bookings", {
         serviceId: service!.id,
+        ...(locationId ? { locationId } : {}),
         date: slot.date,
         time: slot.time,
         staffId: slot.staffId || null,
@@ -429,8 +439,26 @@ export function NewBookingForm({
     setSlot((v) => ({ ...v, time: "", staffId: s && v.staffId && !s.staffIds.includes(v.staffId) ? "" : v.staffId }));
   };
 
+  // otro sitio: otros servicios, y vuelve a "el primero libre"
+  const changeSite = (id: string) => {
+    setLocationId(id);
+    setServiceId("");
+    setSlot((v) => ({ ...v, time: "", staffId: "" }));
+  };
+
   return (
     <form className="flex flex-col gap-6" onSubmit={submit} noValidate>
+      {sites.length > 1 ? (
+        <Field id="new-site" label={t.sites.where}>
+          <Select id="new-site" value={locationId ?? sites[0].id} onChange={(e) => changeSite(e.target.value)}>
+            {sites.map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.name}
+              </option>
+            ))}
+          </Select>
+        </Field>
+      ) : null}
       <Field id="new-service" label={a.service}>
         <Select id="new-service" value={service?.id ?? ""} onChange={(e) => changeService(e.target.value)}>
           {services.map((s) => (
@@ -440,7 +468,15 @@ export function NewBookingForm({
           ))}
         </Select>
       </Field>
-      <SlotPicker idPrefix="new" service={service} value={slot} onChange={setSlot} allowAnyStaff error={errors.time} />
+      <SlotPicker
+        idPrefix="new"
+        service={service}
+        value={slot}
+        onChange={setSlot}
+        locationId={locationId ?? undefined}
+        allowAnyStaff
+        error={errors.time}
+      />
 
       <fieldset className="flex flex-col gap-3">
         <legend className="mb-1 text-sm font-semibold">{a.customer}</legend>

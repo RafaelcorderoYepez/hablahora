@@ -15,7 +15,7 @@ export function AgentPage() {
   const business = useQuery(businessQuery);
   return (
     <>
-      <PageHeader title={t.nav.agent} subtitle={t.cfg.agent.subtitle} />
+      <PageHeader title={t.nav.agent} subtitle={t.cfg.agent.subtitle} perSite />
       <ReadOnlyNote />
       <Loaded query={business}>{(b) => <AgentForm business={b} />}</Loaded>
     </>

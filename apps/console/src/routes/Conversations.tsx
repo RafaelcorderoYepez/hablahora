@@ -4,7 +4,7 @@ import { Badge, Button, cn } from "@hablahora/ui";
 import { PageHeader } from "../components/AppShell.js";
 import { Loaded } from "../components/common.js";
 import { useI18n, type Locale } from "../i18n.js";
-import { businessQuery, conversationsQuery, handoffCountQuery } from "../queries.js";
+import { businessQuery, conversationsQuery, handoffCountQuery, locationsQuery } from "../queries.js";
 
 /** "12 oct, 10:32" en la zona del negocio. */
 export function formatMoment(iso: string, locale: Locale, timezone?: string) {
@@ -24,6 +24,7 @@ export function ConversationsPage({ waiting }: { waiting: boolean }) {
   const navigate = useNavigate();
   const timezone = useQuery(businessQuery).data?.timezone;
   const count = useQuery(handoffCountQuery).data?.count ?? 0;
+  const multiSite = (useQuery(locationsQuery).data?.items.length ?? 0) > 1;
   const list = useInfiniteQuery(conversationsQuery(waiting));
 
   const tabs = [
@@ -76,6 +77,7 @@ export function ConversationsPage({ waiting }: { waiting: boolean }) {
                         <span className="text-sm text-muted tabular-nums">{formatMoment(conv.updatedAt, locale, timezone)}</span>
                       </span>
                       <span className="line-clamp-2 text-sm text-muted">{conv.lastMessage ?? "—"}</span>
+                      {multiSite ? <span className="text-xs text-muted">{conv.location.name}</span> : null}
                     </Link>
                   </li>
                 ))}

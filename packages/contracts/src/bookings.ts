@@ -27,6 +27,8 @@ export const ManualBookingCreate = z
     time: LocalTime,
     /** null: el primer profesional libre que haga el servicio */
     staffId: Id.nullish(),
+    /** sitio donde se atiende; sin indicar, el elegido en la consola */
+    locationId: Id.optional(),
     customer: BookingCustomerInput,
     notes: Notes.nullish(),
     /** a propósito fuera del horario (nunca encima de otra reserva) */
@@ -55,6 +57,8 @@ export const StaffAvailabilityQuery = z
     serviceId: Id,
     date: LocalDate,
     staffId: Id.optional(),
+    /** sitio; sin indicar, el de la reserva que se mueve o el elegido en la consola */
+    locationId: Id.optional(),
     /** al mover una reserva: su horario actual cuenta como libre */
     bookingId: Id.optional(),
   })

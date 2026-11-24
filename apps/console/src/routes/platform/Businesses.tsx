@@ -54,6 +54,7 @@ export function PlatformBusinessesPage() {
                       <span>{b.owner?.email ?? p.noOwner}</span>
                       <span className="tabular-nums">{p.conversations(b.usage.conversationsThisMonth, b.usage.maxConversationsPerMonth)}</span>
                       <span className="tabular-nums">{p.staff(b.usage.activeStaff, b.usage.maxActiveStaff)}</span>
+                      <span className="tabular-nums">{p.locations(b.usage.locations, b.usage.maxLocations)}</span>
                       {!b.chatEnabled ? <span>{p.chatOff}</span> : null}
                       <span>
                         {p.since} {formatDate(b.createdAt, locale)}
@@ -230,6 +231,7 @@ function BusinessDetail({ business: b }: { business: PlatformBusiness }) {
         <Row label={p.usage}>
           <span className="block tabular-nums">{p.conversations(b.usage.conversationsThisMonth, b.usage.maxConversationsPerMonth)}</span>
           <span className="block tabular-nums">{p.staff(b.usage.activeStaff, b.usage.maxActiveStaff)}</span>
+          <span className="block tabular-nums">{p.locations(b.usage.locations, b.usage.maxLocations)}</span>
         </Row>
       </dl>
       <div className="grid gap-4 sm:grid-cols-2">

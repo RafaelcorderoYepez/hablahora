@@ -8,7 +8,7 @@ import { PageHeader } from "../components/AppShell.js";
 import { BookingDetails, formatDay, StatusBadge } from "../components/BookingPanel.js";
 import { Loaded } from "../components/common.js";
 import { useI18n } from "../i18n.js";
-import { bookingsQuery, businessQuery, staffQuery, type BookingFilters } from "../queries.js";
+import { bookingsQuery, businessQuery, locationsQuery, staffQuery, type BookingFilters } from "../queries.js";
 
 const STATUSES = ["pending", "confirmed", "completed", "no_show", "cancelled", "hold", "expired"];
 const MAX_DAYS = 62;
@@ -18,6 +18,7 @@ export interface BookingsSearch {
   to?: string;
   status?: string;
   staffId?: string;
+  locationId?: string;
   q?: string;
 }
 
@@ -28,12 +29,14 @@ export function BookingsPage({ search }: { search: BookingsSearch }) {
   const navigate = useNavigate();
   const timezone = useQuery(businessQuery).data?.timezone;
   const staff = useQuery(staffQuery).data ?? [];
+  const sites = useQuery(locationsQuery).data?.items ?? [];
+  const multiSite = sites.length > 1;
   const today = timezone ? todayIn(timezone) : undefined;
   const from = search.from ?? today ?? "";
   const to = search.to ?? (from ? addDays(from, 30) : "");
   const tooLong = !!from && !!to && (Date.parse(to) - Date.parse(from)) / 86_400_000 > MAX_DAYS;
   const invalid = !from || !to || to < from || tooLong;
-  const filters: BookingFilters = { from, to, status: search.status, staffId: search.staffId, q: search.q };
+  const filters: BookingFilters = { from, to, status: search.status, staffId: search.staffId, locationId: search.locationId, q: search.q };
   const list = useQuery({ ...bookingsQuery(filters), enabled: !invalid });
   const [open, setOpen] = useState<MerchantBooking | null>(null);
 
@@ -55,7 +58,7 @@ export function BookingsPage({ search }: { search: BookingsSearch }) {
   return (
     <>
       <PageHeader title={a.listTitle} subtitle={a.listSubtitle} />
-      <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+      <div className={`mb-6 grid gap-4 sm:grid-cols-2 ${multiSite ? "lg:grid-cols-6" : "lg:grid-cols-5"}`}>
         <Field id="list-from" label={a.from}>
           <Input id="list-from" type="date" value={from} onChange={(e) => e.target.value && set({ from: e.target.value })} />
         </Field>
@@ -82,6 +85,18 @@ export function BookingsPage({ search }: { search: BookingsSearch }) {
             ))}
           </Select>
         </Field>
+        {multiSite ? (
+          <Field id="list-site" label={t.sites.filter}>
+            <Select id="list-site" value={search.locationId ?? ""} onChange={(e) => set({ locationId: e.target.value || undefined })}>
+              <option value="">{t.sites.all}</option>
+              {sites.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        ) : null}
         <Field id="list-q" label={a.search}>
           <Input id="list-q" type="search" placeholder={a.searchPlaceholder} value={text} onChange={(e) => setText(e.target.value)} />
         </Field>
@@ -114,9 +129,13 @@ export function BookingsPage({ search }: { search: BookingsSearch }) {
                           <span className="block truncate text-sm text-muted">
                             {b.service.name}
                             <span className="sm:hidden"> · {b.staff?.name}</span>
+                            {multiSite ? <span className="sm:hidden"> · {b.location.name}</span> : null}
                           </span>
                         </span>
-                        <span className="hidden truncate text-sm text-muted sm:block">{b.staff?.name ?? "—"}</span>
+                        <span className="hidden min-w-0 text-sm text-muted sm:block">
+                          <span className="block truncate">{b.staff?.name ?? "—"}</span>
+                          {multiSite ? <span className="block truncate">{b.location.name}</span> : null}
+                        </span>
                         <StatusBadge status={b.status} />
                       </button>
                     </li>

@@ -22,11 +22,12 @@ import {
   visibleRange,
   type MinuteRange,
 } from "../agenda.js";
-import { PageHeader } from "../components/AppShell.js";
+import { PageHeader, useSite } from "../components/AppShell.js";
 import { BookingDetails, formatDay, NewBookingForm, STATUS_TONE, useBookingAction } from "../components/BookingPanel.js";
 import { Loaded } from "../components/common.js";
 import { useI18n } from "../i18n.js";
 import { agendaQuery, businessQuery, write } from "../queries.js";
+import { siteColor } from "../site.js";
 
 /** Alto de una hora en la grilla. */
 const HOUR_PX = 72;
@@ -48,9 +49,19 @@ export function AgendaPage({ date: dateParam }: { date?: string }) {
   const timezone = business.data?.timezone;
   const today = timezone ? todayIn(timezone) : undefined;
   const date = dateParam ?? today;
-  const agenda = useQuery({ ...agendaQuery(date ?? ""), enabled: !!date });
+  const { items: sites, current } = useSite();
+  // "" = toda la empresa
+  const [site, setSite] = useState("");
+  const agenda = useQuery({ ...agendaQuery(date ?? "", site || undefined), enabled: !!date });
   const [open, setOpen] = useState<MerchantBooking | null>(null);
   const [creating, setCreating] = useState<{ staffId?: string; time?: string } | null>(null);
+  // dónde se atiende una reserva nueva: el sitio filtrado; si no, el elegido arriba si la persona atiende ahí; si no, uno suyo
+  const newBookingSite = (staffId?: string): string | null => {
+    if (site) return site;
+    const theirs = agenda.data?.staff.find((s) => s.id === staffId)?.locationIds ?? [];
+    if (!staffId || !current || theirs.includes(current.id)) return current?.id ?? null;
+    return theirs[0] ?? current.id;
+  };
 
   const go = (d: string) => void navigate({ to: "/agenda", search: d === today ? {} : { date: d } });
 
@@ -80,6 +91,21 @@ export function AgendaPage({ date: dateParam }: { date?: string }) {
             {a.date}
           </label>
           <Input id="agenda-date" type="date" className="w-auto" value={date} onChange={(e) => e.target.value && go(e.target.value)} />
+          {sites.length > 1 ? (
+            <>
+              <label className="sr-only" htmlFor="agenda-site">
+                {t.sites.filter}
+              </label>
+              <Select id="agenda-site" className="w-auto" value={site} onChange={(e) => setSite(e.target.value)}>
+                <option value="">{t.sites.all}</option>
+                {sites.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.name}
+                  </option>
+                ))}
+              </Select>
+            </>
+          ) : null}
         </div>
       ) : null}
 
@@ -106,7 +132,7 @@ export function AgendaPage({ date: dateParam }: { date?: string }) {
         {creating && date ? (
           <NewBookingForm
             key={`${creating.staffId}-${creating.time}`}
-            initial={{ date, ...creating }}
+            initial={{ date, ...creating, locationId: newBookingSite(creating.staffId) }}
             onDone={(b) => {
               setCreating(null);
               if (b.date !== date) go(b.date);
@@ -191,6 +217,9 @@ function DayGrid({
             <StaffColumn
               key={s.id}
               name={s.name}
+              sites={day.locations.length > 1 ? day.locations.filter((l) => s.locationIds.includes(l.id)).map((l) => l.name) : []}
+              siteIndex={(id) => day.locations.findIndex((l) => l.id === id)}
+              showSite={day.locations.length > 1}
               windows={s.windows}
               bookings={day.bookings.filter((b) => b.staff?.id === s.id)}
               range={range}
@@ -323,6 +352,9 @@ function useDragMove(day: DayAgenda, range: MinuteRange) {
 
 function StaffColumn({
   name,
+  sites,
+  siteIndex,
+  showSite,
   windows,
   bookings,
   range,
@@ -336,6 +368,10 @@ function StaffColumn({
   onCreate,
 }: {
   name: string;
+  /** sitios donde atiende (solo si la empresa tiene varios) */
+  sites: string[];
+  siteIndex: (locationId: string) => number;
+  showSite: boolean;
   windows: MinuteRange[];
   bookings: AgendaBooking[];
   range: MinuteRange;
@@ -352,8 +388,9 @@ function StaffColumn({
   const a = t.agenda;
   return (
     <div className={cn("flex min-w-44 flex-1 flex-col border-r border-line last:border-r-0", className)}>
-      <div className="flex h-11 items-center justify-center border-b border-line px-2 font-semibold">
-        <span className="truncate">{name}</span>
+      <div className="flex h-11 flex-col items-center justify-center border-b border-line px-2 leading-tight">
+        <span className="max-w-full truncate font-semibold">{name}</span>
+        {sites.length ? <span className="max-w-full truncate text-xs text-muted">{sites.join(" · ")}</span> : null}
       </div>
       <div
         className="relative cursor-copy"
@@ -414,8 +451,10 @@ function StaffColumn({
               BLOCK_TONE[STATUS_TONE[b.status] ?? "neutral"],
               ["pending", "confirmed"].includes(b.status) && "md:cursor-grab",
               drag?.booking.id === b.id && "opacity-40",
+              showSite && "border-l-4",
             )}
             style={{
+              ...(showSite ? { borderLeftColor: siteColor(siteIndex(b.location.id)), borderLeftStyle: "solid" } : {}),
               top: `${top}%`,
               height: `calc(${h}% - 2px)`,
               left: `calc(${(lane / lanes) * 100}% + 3px)`,
@@ -430,6 +469,7 @@ function StaffColumn({
               {b.service.name}
               {b.status !== "confirmed" ? ` · ${a.status[b.status] ?? b.status}` : ""}
             </span>
+            {showSite ? <span className="truncate">{b.location.name}</span> : null}
           </button>
         ))}
       </div>

@@ -92,6 +92,20 @@
       "when": 1793824337446,
       "tag": "0012_pais_y_moneda",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1795530180369,
+      "tag": "0013_colaboradores_multisitio",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1795536652889,
+      "tag": "0014_nombre_publico_del_sitio",
+      "breakpoints": true
     }
   ]
 }

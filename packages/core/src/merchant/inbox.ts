@@ -1,20 +1,19 @@
 import { releaseHandoff, setHandoff } from "../agent/conversations.js";
 import type { Tx } from "../db/tenant.js";
-import { MerchantError, primaryLocation } from "./common.js";
+import { MerchantError } from "./common.js";
 
 // Bandeja de paso a humano: el equipo responde, toma o devuelve una conversación.
 // Mientras `handoff` está activo, el agente no responde (ver AgentRunner).
 
-/** Conversaciones que esperan al equipo (contador del menú). */
+/** Conversaciones de toda la empresa que esperan al equipo (contador del menú). */
 export async function handoffCount(tx: Tx): Promise<{ count: number }> {
-  const loc = await primaryLocation(tx);
-  const { rows } = await tx.query("SELECT count(*)::int AS n FROM conversations WHERE location_id = $1 AND handoff", [loc.id]);
+  const { rows } = await tx.query("SELECT count(*)::int AS n FROM conversations WHERE handoff");
   return { count: rows[0].n };
 }
 
+/** Una conversación de cualquier sitio de la empresa (RLS limita al tenant). */
 async function lockConversation(tx: Tx, id: string) {
-  const loc = await primaryLocation(tx);
-  const { rows } = await tx.query("SELECT * FROM conversations WHERE id = $1 AND location_id = $2 FOR UPDATE", [id, loc.id]);
+  const { rows } = await tx.query("SELECT * FROM conversations WHERE id = $1 FOR UPDATE", [id]);
   if (!rows[0]) throw new MerchantError("not_found", "Conversación no encontrada");
   return rows[0];
 }

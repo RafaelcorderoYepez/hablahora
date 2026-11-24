@@ -15,11 +15,14 @@ export async function withTenant<T>(
   db: Db,
   tenantId: string,
   fn: (tx: Tx) => Promise<T>,
+  /** sitio elegido en la consola (lo lee currentLocation); sin él, el más antiguo */
+  opts: { locationId?: string | null } = {},
 ): Promise<T> {
   const tx = await db.connect();
   try {
     await tx.query("BEGIN");
     await tx.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+    if (opts.locationId) await tx.query("SELECT set_config('app.location_id', $1, true)", [opts.locationId]);
     const result = await fn(tx);
     await tx.query("COMMIT");
     return result;

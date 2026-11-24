@@ -232,7 +232,7 @@ export class BookingService {
     validateTime(input.time);
     return withTenant(this.db, ctx.tenantId, async (tx) => {
       const now = this.clock();
-      await expireStaleHoldsAt(tx, ctx.locationId, now);
+      await expireStaleHoldsAt(tx, now);
       const customerId = await resolveCustomer(tx, ctx, { create: true, name: input.customerName });
       if (!customerId) {
         return { ok: false, reason: "customer_contact_required", alternatives: [], missing: ["name", "phone", "email"] };
@@ -394,7 +394,7 @@ export class BookingService {
       if (now.getTime() > old.starts_at.getTime() - policy.cancelCutoffMin * 60_000) {
         return { ok: false, reason: "too_late", alternatives: [], cutoffMinutes: policy.cancelCutoffMin };
       }
-      await expireStaleHoldsAt(tx, old.location_id, now);
+      await expireStaleHoldsAt(tx, now);
 
       const partySize: number = input.partySize ?? old.party_size;
       // se libera la mesa actual para que el nuevo horario pueda solaparse con el viejo
@@ -531,7 +531,7 @@ export class BookingService {
     const ctx = staffCtx(s);
     return withTenant(this.db, s.tenantId, async (tx) => {
       const now = this.clock();
-      await expireStaleHoldsAt(tx, s.locationId, now);
+      await expireStaleHoldsAt(tx, now);
       const customerId = await staffCustomer(tx, s.tenantId, input.customer);
       if (!customerId) return { ok: false, reason: "invalid_customer" };
 
@@ -572,7 +572,7 @@ export class BookingService {
     const ctx = staffCtx(s);
     return withTenant(this.db, s.tenantId, async (tx) => {
       const now = this.clock();
-      const b = await lockForStaff(tx, bookingId, s.locationId);
+      const b = await lockForStaff(tx, bookingId);
       if (!b) return { ok: false, reason: "not_found" };
       const liveHold = b.status === "hold" && b.hold_expires_at >= now;
       if (b.status !== "pending" && !liveHold) return { ok: false, reason: "not_allowed" };
@@ -591,7 +591,7 @@ export class BookingService {
     const ctx = staffCtx(s);
     return withTenant(this.db, s.tenantId, async (tx) => {
       const now = this.clock();
-      const b = await lockForStaff(tx, bookingId, s.locationId);
+      const b = await lockForStaff(tx, bookingId);
       if (!b) return { ok: false, reason: "not_found" };
       if (!["hold", "pending", "confirmed"].includes(b.status)) return { ok: false, reason: "not_allowed" };
       await tx.query("UPDATE bookings SET status = 'cancelled', updated_at = $2 WHERE id = $1", [b.id, now]);
@@ -607,7 +607,7 @@ export class BookingService {
     const ctx = staffCtx(s);
     return withTenant(this.db, s.tenantId, async (tx) => {
       const now = this.clock();
-      const b = await lockForStaff(tx, bookingId, s.locationId);
+      const b = await lockForStaff(tx, bookingId);
       if (!b) return { ok: false, reason: "not_found" };
       if (!["pending", "confirmed", "completed", "no_show"].includes(b.status) || b.starts_at > now) {
         return { ok: false, reason: "not_allowed" };
@@ -630,13 +630,14 @@ export class BookingService {
     if (!UUID.test(bookingId)) return { ok: false, reason: "not_found" };
     validateDate(input.date);
     validateTime(input.time);
-    const ctx = staffCtx(s);
     return withTenant(this.db, s.tenantId, async (tx) => {
       const now = this.clock();
-      const old = await lockForStaff(tx, bookingId, s.locationId);
+      const old = await lockForStaff(tx, bookingId);
       if (!old) return { ok: false, reason: "not_found" };
+      // se mueve dentro de su sitio, sea cual sea el que la consola tenga elegido
+      const ctx = staffCtx({ ...s, locationId: old.location_id });
       if (!["pending", "confirmed"].includes(old.status)) return { ok: false, reason: "not_allowed" };
-      await expireStaleHoldsAt(tx, s.locationId, now);
+      await expireStaleHoldsAt(tx, now);
 
       // se libera el horario actual para que el nuevo pueda solaparse con el viejo
       await tx.query("SAVEPOINT staff_move");
@@ -645,7 +646,7 @@ export class BookingService {
         await tx.query("ROLLBACK TO SAVEPOINT staff_move"); // la reserva original queda intacta
         return { ok: false as const, reason };
       };
-      const loaded = await this.load(tx, s.locationId, old.service_id, input.date, now);
+      const loaded = await this.load(tx, old.location_id, old.service_id, input.date, now);
       const placed = this.placeForStaff(loaded, input, now);
       if (!placed.ok) return giveUp(placed.reason);
 
@@ -1049,8 +1050,9 @@ function staffCtx(s: StaffContext): ConversationContext {
   return { tenantId: s.tenantId, locationId: s.locationId, channel: "staff", actorUserId: s.userId };
 }
 
-async function lockForStaff(tx: Tx, bookingId: string, locationId: string) {
-  const { rows } = await tx.query("SELECT * FROM bookings WHERE id = $1 AND location_id = $2 FOR UPDATE", [bookingId, locationId]);
+/** Una reserva de cualquier sitio del negocio (RLS limita al tenant): la agenda es de toda la empresa. */
+async function lockForStaff(tx: Tx, bookingId: string) {
+  const { rows } = await tx.query("SELECT * FROM bookings WHERE id = $1 FOR UPDATE", [bookingId]);
   return rows[0] ?? null;
 }
 
@@ -1077,7 +1079,7 @@ async function staffCustomer(tx: Tx, tenantId: string, c: ManualBookingInput["cu
 /** Contacto e idioma del cliente de una reserva, para avisarle por email. */
 async function customerNotice(tx: Tx, bookingId: string): Promise<CustomerNotice> {
   const { rows } = await tx.query(
-    `SELECT c.email, c.name, t.name AS business, coalesce(cv.locale, l.default_locale) AS locale
+    `SELECT c.email, c.name, coalesce(l.public_name, t.name) AS business, coalesce(cv.locale, l.default_locale) AS locale
        FROM bookings b
        JOIN locations l ON l.id = b.location_id
        JOIN tenants t ON t.id = b.tenant_id

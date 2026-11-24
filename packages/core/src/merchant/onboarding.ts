@@ -1,6 +1,6 @@
 import { COUNTRIES, RESERVED_SLUGS, type CountryCode, type Readiness } from "@hablahora/contracts";
 import { withTenant, type Db, type Tx } from "../db/tenant.js";
-import { primaryLocation } from "./common.js";
+import { currentLocation } from "./common.js";
 
 /**
  * Qué falta para que el chat atienda. Obligatorio: un servicio activo con un
@@ -8,7 +8,7 @@ import { primaryLocation } from "./common.js";
  * el agente tenga información del negocio.
  */
 export async function getReadiness(tx: Tx): Promise<Readiness> {
-  const loc = await primaryLocation(tx);
+  const loc = await currentLocation(tx);
   const { rows } = await tx.query(
     `SELECT
        EXISTS (SELECT 1 FROM services s
@@ -87,7 +87,7 @@ export async function organizationLocale(db: Db, organizationId: string): Promis
   const { rows } = await db.query("SELECT id FROM tenants WHERE auth_organization_id = $1", [organizationId]);
   if (!rows[0]) return "es";
   return withTenant(db, rows[0].id, async (tx) => {
-    const loc = await primaryLocation(tx).catch(() => null);
+    const loc = await currentLocation(tx).catch(() => null);
     if (!loc) return "es";
     const r = await tx.query("SELECT default_locale FROM locations WHERE id = $1", [loc.id]);
     return r.rows[0]?.default_locale === "en" ? "en" : "es";

@@ -307,7 +307,7 @@ export class AgentRunner {
    */
   systemPrompt(conv: ConversationRow, s: AgentSettings): Anthropic.TextBlockParam[] {
     const web = conv.channel === "web";
-    const fixed = `Eres el asistente ${web ? "del chat web" : "de WhatsApp"} de ${s.tenantName} (${s.locationName}). Atiendes a los clientes de este negocio: reservas, cambios, cancelaciones y preguntas sobre el negocio.
+    const fixed = `Eres el asistente ${web ? "del chat web" : "de WhatsApp"} de ${s.publicName ? `${s.publicName} (${s.tenantName})` : `${s.tenantName} (${s.locationName})`}. Atiendes a los clientes de este negocio: reservas, cambios, cancelaciones y preguntas sobre el negocio.
 
 Cómo escribir:
 - Responde en el idioma en que te escribe el cliente (español o inglés), aunque no coincida con el idioma de la página.

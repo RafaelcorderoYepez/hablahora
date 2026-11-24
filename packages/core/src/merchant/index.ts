@@ -1,4 +1,4 @@
-export { MerchantError, primaryLocation } from "./common.js";
+export { MerchantError, currentLocation } from "./common.js";
 export * as merchantConfig from "./config.js";
 export * as merchantRead from "./read.js";
 export * as merchantInbox from "./inbox.js";

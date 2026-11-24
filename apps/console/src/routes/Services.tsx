@@ -7,7 +7,7 @@ import { AlertTriangle, Plus } from "lucide-react";
 import { useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { z } from "zod";
-import { PageHeader } from "../components/AppShell.js";
+import { PageHeader, useSite } from "../components/AppShell.js";
 import { LangTabs, Loaded, ReadOnlyNote, useCanEdit } from "../components/common.js";
 import { useI18n } from "../i18n.js";
 import { businessQuery, servicesQuery, staffQuery, write } from "../queries.js";
@@ -19,6 +19,7 @@ export function ServicesPage() {
   const canEdit = useCanEdit();
   const services = useQuery(servicesQuery);
   const staff = useQuery(staffQuery);
+  const { current } = useSite();
   // los precios van en la moneda del negocio (se fija en el alta)
   const currency = useQuery(businessQuery).data?.currency;
   // null: cerrado; "new": crear; un servicio: editarlo
@@ -27,7 +28,7 @@ export function ServicesPage() {
   return (
     <>
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <PageHeader title={t.nav.services} subtitle={s.subtitle} />
+        <PageHeader title={t.nav.services} subtitle={s.subtitle} perSite />
         {canEdit ? (
           <Button variant="brand" onClick={() => setEditing("new")}>
             <Plus className="h-4 w-4" aria-hidden="true" />
@@ -79,7 +80,8 @@ export function ServicesPage() {
           <ServiceForm
             key={editing === "new" ? "new" : editing.id}
             service={editing === "new" ? null : editing}
-            staff={staff.data ?? []}
+            // quienes atienden en el sitio elegido
+            staff={(staff.data ?? []).filter((m) => !current || m.locationIds.includes(current.id))}
             currency={currency}
             onDone={() => setEditing(null)}
           />

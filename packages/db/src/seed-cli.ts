@@ -1,5 +1,5 @@
 import pg from "pg";
-import { AURORA, seedSalonAurora } from "./seed/salon-aurora.js";
+import { AURORA, AURORA_NORTE, seedAuroraNorte, seedSalonAurora } from "./seed/salon-aurora.js";
 
 const url = process.env.DATABASE_ADMIN_URL;
 if (!url) {
@@ -9,7 +9,8 @@ if (!url) {
 const db = new pg.Pool({ connectionString: url, max: 1 });
 try {
   await seedSalonAurora(db);
-  console.info(`Salón Aurora listo: chat en /chat/${AURORA.slug}`);
+  await seedAuroraNorte(db);
+  console.info(`Salón Aurora listo: chats en /${AURORA.slug} y /${AURORA_NORTE.slug}`);
 } finally {
   await db.end();
 }

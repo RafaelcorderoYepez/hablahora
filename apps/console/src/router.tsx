@@ -203,6 +203,7 @@ const bookingsRoute = createRoute({
         to: text(s.to, DATE),
         status: text(s.status, /^[a-z_]+$/),
         staffId: text(s.staffId, /^[0-9a-f-]{36}$/i),
+        locationId: text(s.locationId, /^[0-9a-f-]{36}$/i),
         q: text(s.q),
       }).filter(([, v]) => v !== undefined),
     ),

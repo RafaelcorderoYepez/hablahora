@@ -80,7 +80,7 @@ export class EmailCodeService {
       );
       // el correo en el idioma de la conversación (o el de la sucursal)
       const biz = await tx.query(
-        `SELECT t.name, coalesce(c.locale, l.default_locale) AS locale
+        `SELECT coalesce(l.public_name, t.name) AS name, coalesce(c.locale, l.default_locale) AS locale
            FROM conversations c JOIN locations l ON l.id = c.location_id JOIN tenants t ON t.id = l.tenant_id
           WHERE c.id = $1`,
         [conversationId],

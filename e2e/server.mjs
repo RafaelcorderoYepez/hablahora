@@ -9,7 +9,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { AgentRunner, BookingService, MemoryEmailSender, WebChatProcessor } from "@hablahora/core";
-import { migrate, seedSalonAurora, AURORA } from "@hablahora/db";
+import { migrate, seedAuroraNorte, seedSalonAurora, AURORA } from "@hablahora/db";
 import { createAuth } from "../apps/api/dist/auth.js";
 import { seedAuroraUsers } from "../apps/api/dist/seed-users.js";
 import { buildServer } from "../apps/api/dist/server.js";
@@ -53,6 +53,7 @@ const { auth, pool: authDb } = createAuth({
   email: new MemoryEmailSender(),
 });
 await seedSalonAurora(admin);
+await seedAuroraNorte(admin);
 await seedAuroraUsers({ auth, authDb, adminDb: admin, tenantId: AURORA.tenant, slug: AURORA.slug });
 
 /**

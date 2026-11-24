@@ -40,7 +40,7 @@ export function MetricsPage({ period }: { period: Period }) {
   return (
     <>
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <PageHeader title={m.title} subtitle={m.subtitle} />
+        <PageHeader title={m.title} subtitle={m.subtitle} perSite />
         <div role="radiogroup" aria-label={m.period} className="flex rounded-lg border border-line bg-surface p-0.5">
           {PERIODS.map((p) => (
             <button

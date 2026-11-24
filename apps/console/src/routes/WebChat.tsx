@@ -19,12 +19,13 @@ export function WebChatPage() {
   const business = useQuery(businessQuery);
   return (
     <>
-      <PageHeader title={t.nav.webChat} subtitle={t.cfg.webChat.subtitle} />
+      <PageHeader title={t.nav.webChat} subtitle={t.cfg.webChat.subtitle} perSite />
       <ReadOnlyNote />
       <Loaded query={business}>
         {(b) => (
           <div className="flex flex-col gap-6">
             <ChatToggle business={b} />
+            <PublicNameCard business={b} />
             <LinkAndEmbed business={b} />
             <LogoCard business={b} />
             <StyleForm key={JSON.stringify(b.chatSettings)} business={b} />
@@ -71,7 +72,7 @@ function LogoCard({ business }: { business: Business }) {
           <img src={logoUrl} alt={w.logoAlt} className="h-16 w-16 rounded-full bg-surface object-cover ring-1 ring-line" />
         ) : (
           <span aria-hidden="true" className="grid h-16 w-16 place-items-center rounded-full bg-accent text-xl font-semibold text-white">
-            {business.name.slice(0, 1).toUpperCase()}
+            {(business.publicName ?? business.name).slice(0, 1).toUpperCase()}
           </span>
         )}
         {canEdit ? (
@@ -93,6 +94,51 @@ function LogoCard({ business }: { business: Business }) {
 }
 
 /** Interruptor "Chat activo" y lo que falta para poder encenderlo. */
+/**
+ * Nombre que ven los clientes de este sitio (encabezado del chat, el agente al
+ * presentarse y los correos). Vacío: el nombre del negocio.
+ */
+function PublicNameCard({ business }: { business: Business }) {
+  const { t } = useI18n();
+  const w = t.cfg.webChat;
+  const canEdit = useCanEdit();
+  const [value, setValue] = useState(business.publicName ?? "");
+  const save = useSave({
+    mutation: (publicName: string | null) => write<Business>("PATCH", "/api/merchant/business", { publicName }),
+    updates: businessQuery.queryKey,
+    invalidates: [webChatQuery.queryKey],
+  });
+  const next = value.trim() || null;
+  return (
+    <Card title={w.publicName} hint={w.publicNameHint(business.name)}>
+      <form
+        noValidate
+        className="flex flex-wrap items-end gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save.mutate(next);
+        }}
+      >
+        <Field id="chat-public-name" label={w.publicNameLabel} className="min-w-0 flex-1 basis-60">
+          <Input
+            id="chat-public-name"
+            value={value}
+            maxLength={120}
+            placeholder={business.name}
+            disabled={!canEdit}
+            onChange={(e) => setValue(e.target.value)}
+          />
+        </Field>
+        {canEdit ? (
+          <Button type="submit" variant="outline" disabled={save.isPending || next === (business.publicName ?? null)}>
+            {t.cfg.common.save}
+          </Button>
+        ) : null}
+      </form>
+    </Card>
+  );
+}
+
 function ChatToggle({ business }: { business: Business }) {
   const { t } = useI18n();
   const w = t.cfg.webChat;
@@ -337,7 +383,7 @@ function StyleForm({ business }: { business: Business }) {
                 }
               />
             </div>
-            <Preview accent={accent} appearance={s.appearance} tint={s.tint} texture={s.texture} welcome={s.welcome[locale]?.trim() || null} name={business.name} />
+            <Preview accent={accent} appearance={s.appearance} tint={s.tint} texture={s.texture} welcome={s.welcome[locale]?.trim() || null} name={business.publicName ?? business.name} />
           </div>
           {canEdit ? (
             <div>

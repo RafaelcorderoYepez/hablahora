@@ -11,7 +11,7 @@ npm test             # 202 tests: unitarios + integración contra un Postgres re
 cp .env.example .env
 npm run db:up        # Postgres 17 en Docker, puerto 5433
 npm run db:migrate   # aplica packages/db/migrations
-npm run db:seed      # negocio de ejemplo: Salón Aurora
+npm run db:seed      # negocio de ejemplo: Salón Aurora, con dos sitios (Providencia y Aurora Norte)
 npm run dev          # API :3000, chat http://localhost:5173/salon-aurora, consola http://localhost:5174
 ```
 
@@ -127,7 +127,22 @@ persona), chat web (activarlo, enlace, estilo con vista previa y código para in
 El inicio muestra lo que falta para que el chat atienda y las reservas por confirmar. Idioma por
 usuario (menú de arriba).
 
-**Agenda** (`/agenda`): el día en columnas por profesional, con su horario (lo de fuera, sombreado)
+**Varios sitios.** Una empresa puede tener varios sitios (sucursales), hasta lo que permita su plan
+(`max_locations`); se crean en Negocio → Sitios. Cada sitio tiene su horario, servicios, políticas,
+agente (su base de conocimiento) y chat (su propio enlace); se configuran eligiendo el sitio arriba
+(lo recuerda el navegador). Si un sitio es una línea de negocio con nombre propio, en Chat web se le
+pone el **nombre que ven los clientes**: lo usan el encabezado del chat, el agente al presentarse y
+los correos de reservas (vacío: el nombre del negocio).
+El **equipo es de la empresa**: cada persona atiende en uno o más sitios, con un solo horario propio y
+sus ausencias valen en todos. Una reserva suya en un sitio ocupa esa hora en todos (la base lo
+garantiza: el mismo recurso, la misma restricción contra la doble reserva). En cada sitio solo se
+ofrece dentro del horario de ese sitio. Sin tiempo de traslado entre sitios por ahora. Todos los sitios
+comparten la zona horaria del negocio. La **agenda, las reservas y las conversaciones son de toda la
+empresa**, con filtro por sitio; las métricas, del sitio elegido. Con un solo sitio, la consola no
+muestra nada de esto.
+
+**Agenda** (`/agenda`): el día en columnas por profesional (de todos los sitios, o filtrada por uno; cada
+reserva con el color de su sitio), con su horario (lo de fuera, sombreado)
 y las reservas por estado. Clic en una reserva: confirmar, atendida / no vino, mover (a una hora libre
 o, marcándolo, fuera de horario) o cancelar con motivo. En la computadora también se mueve arrastrando
 la reserva a otra hora o profesional (pide confirmación y avisa si queda fuera de horario). Clic en un
@@ -177,8 +192,9 @@ Con `admin@hablahora.test`, la consola abre en **/plataforma**:
   dueño como profesional; el dueño recibe el correo para crear su contraseña). Modelo del agente por
   negocio. **Suspender** (chat cerrado, consola del negocio en solo lectura), **reactivar** y **dar de
   baja** (sin acceso a la consola; los datos se conservan).
-- **Planes**: conversaciones del agente por mes y profesionales activos (vacío = sin límite); sucursales
-  se guarda para después. Se aplican en el motor: no deja activar más profesionales que el plan; al 80 %
+- **Planes**: conversaciones del agente por mes y profesionales activos (vacío = sin límite) y sitios.
+  Todo se cuenta por empresa (todos sus sitios). Se aplican en el motor: no deja activar más
+  profesionales ni crear más sitios que el plan; al 80 %
   de las conversaciones del mes avisa por correo al negocio y a la plataforma, y al 100 % el chat no abre
   conversaciones nuevas (las abiertas siguen). Los planes no cobran: en la v1 no hay pagos.
 - **Configuración**: modelo por defecto del agente (sin elegir, el de `CLAUDE_MODEL`). Las instrucciones
@@ -210,26 +226,29 @@ curl -b /tmp/hablahora.txt localhost:3000/api/me
 
 ## Consola del merchant (API)
 
-Con sesión de un miembro del negocio. Leen todos; la configuración la cambia solo `merchant_admin` y
+Con sesión de un miembro del negocio. La configuración es la del sitio del encabezado `x-location-id`
+(sin él, el más antiguo); la agenda, las reservas y las conversaciones, de toda la empresa (con
+`locationId` para filtrar). Leen todos; la configuración la cambia solo `merchant_admin` y
 las reservas también `merchant_staff`; toda escritura, solo desde un origen de confianza (`TRUSTED_ORIGINS`). Entradas y salidas definidas en `packages/contracts`
 (Zod); horas y fechas en la hora local del negocio. Errores: `{ error, message, issues? }`.
 
 | Endpoint | |
 |---|---|
-| `GET`/`PATCH /api/merchant/business` | nombre, sucursal, dirección, zona horaria, idioma, instrucciones del agente, slug del chat |
+| `GET`/`POST /api/merchant/locations` | sitios de la empresa y `maxLocations` del plan; alta (zona horaria, idioma y políticas del sitio elegido) |
+| `GET`/`PATCH /api/merchant/business` | nombre, sitio, `publicName` (nombre que ven sus clientes), dirección, zona horaria (de todos los sitios), idioma, instrucciones del agente, slug del chat |
 | `GET`/`POST /api/merchant/services`, `PATCH /…/:id` | servicios (se desactivan, no se borran); un servicio activo necesita un profesional activo |
-| `GET`/`POST /api/merchant/staff`, `PATCH /…/:id`, `PUT /…/:id/schedule` | equipo, servicios que hace y horario propio (`null` = el del local) |
+| `GET`/`POST /api/merchant/staff`, `PATCH /…/:id`, `PUT /…/:id/schedule` | equipo de la empresa: `locationIds` (dónde atiende), servicios que hace en el sitio elegido y horario propio, el mismo en todos sus sitios (`null` = el de cada sitio) |
 | `GET`/`PUT /api/merchant/hours` | horario semanal del local (se reemplaza entero) |
-| `GET`/`POST /api/merchant/closures`, `DELETE /…/:id` | cierres por días completos, del local o de un profesional |
+| `GET`/`POST /api/merchant/closures`, `DELETE /…/:id` | cierres por días completos, del sitio o de un profesional (en todos sus sitios) |
 | `GET`/`PUT /api/merchant/policies` | grilla, anticipación, días hacia adelante, plazo para cancelar, confirmación automática |
 | `GET /api/merchant/web-chat` | slug y enlace público del chat (`CHAT_PUBLIC_URL`) |
-| `GET /api/merchant/bookings?from&to&status&staffId&source&q` | reservas por fechas locales (hasta 62 días); `q` busca por nombre, teléfono o email |
-| `GET /api/merchant/agenda?date` | el día: horario del local y de cada profesional y reservas vigentes, en minutos desde la medianoche |
-| `GET /api/merchant/availability?serviceId&date&staffId&bookingId` | horas libres para el equipo (sin anticipación mínima; `bookingId` cuenta su horario como libre) |
+| `GET /api/merchant/bookings?from&to&status&staffId&locationId&source&q` | reservas por fechas locales (hasta 62 días), con su sitio; `q` busca por nombre, teléfono o email |
+| `GET /api/merchant/agenda?date&locationId` | el día de toda la empresa (o de un sitio): horario de los sitios y de cada profesional y reservas vigentes, en minutos desde la medianoche |
+| `GET /api/merchant/availability?serviceId&date&staffId&bookingId&locationId` | horas libres para el equipo (sin anticipación mínima; `bookingId` cuenta su horario como libre y usa su sitio) |
 | `GET /api/merchant/customers?q` | clientes por nombre, teléfono o email (hasta 10) |
-| `POST /api/merchant/bookings` | reserva del equipo, confirmada; cliente `{ id }` o `{ name, phone?, email? }`; `outsideHours` para fuera de horario |
+| `POST /api/merchant/bookings` | reserva del equipo, confirmada, en `locationId` (o el sitio elegido); cliente `{ id }` o `{ name, phone?, email? }`; `outsideHours` para fuera de horario |
 | `POST /api/merchant/bookings/:id/confirm` · `/reschedule` · `/cancel` · `/status` | confirmar, mover (atómico), cancelar sin plazo, atendida / no vino (desde la hora de inicio) |
-| `GET /api/merchant/handoff/count` | conversaciones que esperan al equipo |
+| `GET /api/merchant/handoff/count` | conversaciones de toda la empresa que esperan al equipo |
 | `GET /api/merchant/metrics?from&to` | métricas del período (hasta 92 días) |
 
 Plataforma (`/api/platform/*`, solo `platform_admin`; escrituras desde un origen de confianza):

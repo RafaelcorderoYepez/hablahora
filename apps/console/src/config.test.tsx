@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { json, ME_ADMIN, ME_STAFF, mockApi, renderAt, sent, setupBrowser, type Handler } from "./test-api.js";
+import { json, ME_ADMIN, ME_STAFF, mockApi, renderAt, sent, setupBrowser, type Handler, ONE_SITE } from "./test-api.js";
 
 // ---------- datos de ejemplo (Salón Aurora) ----------
 
@@ -23,12 +23,13 @@ const BUSINESS = {
   chatSettings: { palette: "rosa", accent: null, appearance: "auto", tint: false, texture: "none", welcome: { es: null, en: null } },
 };
 const STAFF = [
-  { id: "s-valeria", name: "Valeria", active: true, serviceIds: ["svc-corte"], schedule: null },
+  { id: "s-valeria", name: "Valeria", active: true, serviceIds: ["svc-corte"], locationIds: [ONE_SITE.items[0].id], schedule: null },
   {
     id: "s-diego",
     name: "Diego",
     active: true,
     serviceIds: ["svc-hombre"],
+    locationIds: [ONE_SITE.items[0].id],
     schedule: [4, 5, 6].map((weekday) => ({ weekday, start: "12:00", end: "19:00" })),
   },
 ];
@@ -353,8 +354,9 @@ describe("chat web", () => {
         json({ error: "conflict", reason: "slug_taken", message: "Ese enlace del chat ya lo usa otro negocio" }, 409),
     });
     renderAt("/chat-web");
-    fireEvent.change(await screen.findByLabelText("Dirección del enlace"), { target: { value: "barberia-norte" } });
-    fireEvent.click(screen.getAllByRole("button", { name: "Guardar" })[0]);
+    const slug = await screen.findByLabelText("Dirección del enlace");
+    fireEvent.change(slug, { target: { value: "barberia-norte" } });
+    fireEvent.click(within(slug.closest("form")!).getByRole("button", { name: "Guardar" }));
     expect((await screen.findAllByText("Ese enlace ya lo usa otro negocio. Elige otro.")).length).toBeGreaterThan(0);
   });
 });

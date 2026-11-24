@@ -4,7 +4,7 @@ import { Badge, Button, Field, Input, Sheet, SwitchField } from "@hablahora/ui";
 import { Plus } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
-import { PageHeader } from "../components/AppShell.js";
+import { PageHeader, useSite } from "../components/AppShell.js";
 import { Loaded, ReadOnlyNote, useCanEdit } from "../components/common.js";
 import { ScheduleEditor, scheduleHasErrors } from "../components/ScheduleEditor.js";
 import { useI18n } from "../i18n.js";
@@ -18,6 +18,8 @@ export function StaffPage() {
   const canEdit = useCanEdit();
   const staff = useQuery(staffQuery);
   const services = useQuery(servicesQuery);
+  const { items: sites } = useSite();
+  const multi = sites.length > 1;
   const [editing, setEditing] = useState<Staff | "new" | null>(null);
 
   return (
@@ -40,6 +42,7 @@ export function StaffPage() {
             <ul className="flex flex-col divide-y divide-line rounded-2xl border border-line bg-surface">
               {list.map((m) => {
                 const names = (services.data ?? []).filter((s) => m.serviceIds.includes(s.id)).map((s) => s.name);
+                const at = sites.filter((l) => m.locationIds.includes(l.id)).map((l) => l.name);
                 return (
                   <li key={m.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3">
                     <div className="min-w-0 flex-1 basis-56">
@@ -47,8 +50,15 @@ export function StaffPage() {
                         {m.name}
                         {!m.active ? <Badge>{t.cfg.common.inactive}</Badge> : null}
                       </p>
+                      {multi ? (
+                        <p className="text-sm">
+                          {t.sites.serves}: {at.join(", ")}
+                        </p>
+                      ) : null}
                       <p className="text-sm text-muted">{names.length ? names.join(", ") : c.noServices}</p>
-                      <p className="text-sm text-muted">{m.schedule ? summarize(m.schedule, t.cfg.daysShort) : c.sameAsBusiness}</p>
+                      <p className="text-sm text-muted">
+                        {m.schedule ? summarize(m.schedule, t.cfg.daysShort) : multi ? c.sameAsSites : c.sameAsBusiness}
+                      </p>
                     </div>
                     <Button variant="outline" size="sm" onClick={() => setEditing(m)}>
                       {canEdit ? t.cfg.common.edit : t.cfg.common.open}
@@ -80,6 +90,10 @@ function StaffForm({ member, services, onDone }: { member: Staff | null; service
   const canEdit = useCanEdit();
   const queryClient = useQueryClient();
   const businessHours = useQuery(hoursQuery).data?.schedule ?? [];
+  const { items: sites, current } = useSite();
+  const multi = sites.length > 1;
+  const [locationIds, setLocationIds] = useState<string[]>(member?.locationIds ?? (current ? [current.id] : []));
+  const atCurrent = !current || locationIds.includes(current.id);
   const [name, setName] = useState(member?.name ?? "");
   const [serviceIds, setServiceIds] = useState<string[]>(member?.serviceIds ?? []);
   const [active, setActive] = useState(member?.active ?? true);
@@ -90,7 +104,8 @@ function StaffForm({ member, services, onDone }: { member: Staff | null; service
 
   const save = useSave({
     mutation: async () => {
-      const body = { name: name.trim(), active, serviceIds };
+      // fuera del sitio elegido no hace servicios de él
+      const body = { name: name.trim(), active, serviceIds: atCurrent ? serviceIds : [], ...(multi ? { locationIds } : {}) };
       const saved = member
         ? await write<StaffPatchResult>("PATCH", `/api/merchant/staff/${member.id}`, body)
         : await write<Staff>("POST", "/api/merchant/staff", body);
@@ -106,6 +121,7 @@ function StaffForm({ member, services, onDone }: { member: Staff | null; service
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return setNameError(c.nameRequired);
+    if (multi && locationIds.length === 0) return toast.error(c.sitesRequired);
     if (own && scheduleHasErrors(days)) return;
     setNameError(null);
     save.mutate(undefined, {
@@ -128,15 +144,35 @@ function StaffForm({ member, services, onDone }: { member: Staff | null; service
         <Field id="staff-name" label={c.name} error={nameError ?? undefined}>
           <Input id="staff-name" value={name} aria-invalid={!!nameError} onChange={(e) => setName(e.target.value)} />
         </Field>
-        <fieldset className="flex flex-col gap-2">
-          <legend className="text-sm font-semibold">{c.services}</legend>
+        {multi ? (
+          <fieldset className="flex flex-col gap-2">
+            <legend className="text-sm font-semibold">{c.sites}</legend>
+            <p className="text-sm text-muted">{c.sitesHint}</p>
+            <div className="flex flex-wrap gap-2">
+              {sites.map((l) => (
+                <label key={l.id} className="flex items-center gap-2 rounded-lg border border-line px-3 py-2 text-sm">
+                  <input
+                    type="checkbox"
+                    className="accent-[var(--ui-accent)]"
+                    checked={locationIds.includes(l.id)}
+                    onChange={(e) => setLocationIds(e.target.checked ? [...locationIds, l.id] : locationIds.filter((id) => id !== l.id))}
+                  />
+                  {l.name}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        ) : null}
+        <fieldset className="flex flex-col gap-2" disabled={!atCurrent}>
+          <legend className="text-sm font-semibold">{multi && current ? c.servicesAt(current.name) : c.services}</legend>
+          {!atCurrent && current ? <p className="text-sm text-muted">{c.notAtSite(current.name)}</p> : null}
           <div className="flex flex-wrap gap-2">
             {services.map((s) => (
               <label key={s.id} className="flex items-center gap-2 rounded-lg border border-line px-3 py-2 text-sm">
                 <input
                   type="checkbox"
                   className="accent-[var(--ui-accent)]"
-                  checked={serviceIds.includes(s.id)}
+                  checked={atCurrent && serviceIds.includes(s.id)}
                   onChange={(e) => setServiceIds(e.target.checked ? [...serviceIds, s.id] : serviceIds.filter((id) => id !== s.id))}
                 />
                 {s.name}
@@ -145,7 +181,7 @@ function StaffForm({ member, services, onDone }: { member: Staff | null; service
           </div>
         </fieldset>
         <SwitchField id="staff-active" label={c.active} checked={active} onCheckedChange={setActive} disabled={!canEdit} />
-        <SwitchField id="staff-own" label={c.ownSchedule} hint={c.ownScheduleHint} checked={own} onCheckedChange={setOwn} disabled={!canEdit} />
+        <SwitchField id="staff-own" label={c.ownSchedule} hint={multi ? c.ownScheduleHintSites : c.ownScheduleHint} checked={own} onCheckedChange={setOwn} disabled={!canEdit} />
         {own ? <ScheduleEditor id="staff-schedule" value={days} onChange={setDays} disabled={!canEdit} /> : null}
         {canEdit ? (
           <div className="flex gap-2">

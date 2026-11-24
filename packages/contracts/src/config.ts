@@ -11,6 +11,8 @@ export type AgentTone = z.infer<typeof AgentTone>;
 export const Business = z.object({
   name: z.string(),
   locationName: z.string(),
+  /** nombre que ven los clientes de este sitio (chat, agente, correos); null = el del negocio */
+  publicName: z.string().nullable(),
   address: z.string().nullable(),
   /** se fijan en el alta (solo lectura): la moneda de los precios */
   country: Country,
@@ -36,6 +38,7 @@ export const BusinessPatch = z
   .object({
     name: z.string().trim().min(1).max(120),
     locationName: z.string().trim().min(1).max(120),
+    publicName: z.string().trim().max(120).nullable(),
     address: z.string().trim().max(300).nullable(),
     timezone: TimeZone,
     defaultLocale: Locale,
@@ -51,6 +54,34 @@ export const BusinessPatch = z
   .partial()
   .strict();
 export type BusinessPatch = z.infer<typeof BusinessPatch>;
+
+// ---------- Sitios ----------
+
+/** Un sitio (sucursal) de la empresa: tiene su horario, servicios, políticas y chat. */
+export const Location = z.object({
+  id: Id,
+  name: z.string(),
+  address: z.string().nullable(),
+  webChatSlug: z.string().nullable(),
+  chatEnabled: z.boolean(),
+});
+export type Location = z.infer<typeof Location>;
+
+export const LocationList = z.object({
+  items: z.array(Location),
+  /** sitios que permite el plan (null = sin límite) */
+  maxLocations: z.number().int().nullable(),
+});
+export type LocationList = z.infer<typeof LocationList>;
+
+/** POST /api/merchant/locations: la zona horaria y el idioma son los del negocio. */
+export const LocationCreate = z
+  .object({
+    name: z.string().trim().min(1).max(120),
+    address: z.string().trim().max(300).nullable().default(null),
+  })
+  .strict();
+export type LocationCreate = z.infer<typeof LocationCreate>;
 
 // ---------- Servicios ----------
 
@@ -101,28 +132,42 @@ export type ServicePatch = z.infer<typeof ServicePatch>;
 
 // ---------- Equipo ----------
 
+/** El equipo es de la empresa: cada persona atiende en uno o más sitios. */
 export const Staff = z.object({
   id: Id,
   name: z.string(),
   active: z.boolean(),
-  /** servicios que hace */
+  /** servicios que hace en el sitio elegido */
   serviceIds: z.array(Id),
-  /** horario semanal propio; null = el mismo del local */
+  /** sitios donde atiende (al menos uno) */
+  locationIds: z.array(Id),
+  /** horario semanal propio, el mismo en todos sus sitios; null = el de cada sitio */
   schedule: WeeklySchedule.nullable(),
 });
 export type Staff = z.infer<typeof Staff>;
+
+const LocationIds = z.array(Id).min(1, "Elige al menos un sitio").max(50);
 
 export const StaffCreate = z
   .object({
     name: z.string().trim().min(1).max(120),
     active: z.boolean().default(true),
+    /** servicios del sitio elegido */
     serviceIds: z.array(Id).max(200).default([]),
+    /** sin indicar: el sitio elegido */
+    locationIds: LocationIds.optional(),
   })
   .strict();
 export type StaffCreate = z.infer<typeof StaffCreate>;
 
 export const StaffPatch = z
-  .object({ name: z.string().trim().min(1).max(120), active: z.boolean(), serviceIds: z.array(Id).max(200) })
+  .object({
+    name: z.string().trim().min(1).max(120),
+    active: z.boolean(),
+    /** reemplaza los servicios del sitio elegido (los de otros sitios no cambian) */
+    serviceIds: z.array(Id).max(200),
+    locationIds: LocationIds,
+  })
   .partial()
   .strict();
 export type StaffPatch = z.infer<typeof StaffPatch>;

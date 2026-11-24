@@ -8,6 +8,7 @@ import {
   ConversationsQuery,
   CustomerSearchQuery,
   Hours,
+  LocationCreate,
   ManualBookingCreate,
   MetricsQuery,
   Policies,
@@ -35,7 +36,7 @@ import {
   merchantRead as read,
   merchantInbox as inbox,
   merchantLogo as logo,
-  primaryLocation,
+  currentLocation,
   withTenant,
   type BookingNoticeKind,
   type Db,
@@ -80,6 +81,13 @@ declare module "fastify" {
 }
 
 const IdParam = z.object({ id: z.uuid() });
+const LocationHeader = z.uuid();
+
+/** Sitio elegido en la consola (encabezado x-location-id); se ignora si no es un uuid. */
+function chosenLocation(req: FastifyRequest): string | undefined {
+  const parsed = LocationHeader.safeParse(req.headers["x-location-id"]);
+  return parsed.success ? parsed.data : undefined;
+}
 
 /**
  * Consola del merchant: configuración, agenda y lectura de su negocio.
@@ -120,8 +128,13 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
     req.merchantUserId = identity.user.id;
   });
 
-  const run = <T>(req: FastifyRequest, fn: Parameters<typeof withTenant<T>>[2]) =>
-    withTenant(opts.db, req.merchant.tenantId, fn);
+  /**
+   * Transacción del negocio de quien llama. La configuración se lee y se cambia
+   * en el sitio que eligió en la consola (encabezado x-location-id; sin él, el
+   * más antiguo) o en el que se indica.
+   */
+  const run = <T>(req: FastifyRequest, fn: Parameters<typeof withTenant<T>>[2], locationId?: string) =>
+    withTenant(opts.db, req.merchant.tenantId, fn, { locationId: locationId ?? chosenLocation(req) });
 
   // ---------- qué falta para atender ----------
   app.get("/api/merchant/readiness", (req) => run(req, getReadiness));
@@ -143,6 +156,15 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
         .catch((err) => req.log.warn({ err }, "no se pudo actualizar el nombre de la organización"));
     }
     return business;
+  });
+
+  // ---------- sitios ----------
+  app.get("/api/merchant/locations", (req) => run(req, config.listLocations));
+
+  app.post("/api/merchant/locations", async (req, reply) => {
+    const input = parse(LocationCreate, req.body, reply);
+    if (!input) return;
+    return reply.code(201).send(await run(req, (tx) => config.createLocation(tx, input)));
   });
 
   // ---------- servicios ----------
@@ -222,7 +244,7 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
 
   app.get("/api/merchant/web-chat", async (req): Promise<WebChatInfo> => {
     const { webChatSlug, chatEnabled } = await run(req, config.getBusiness);
-    const version = await run(req, async (tx) => logo.logoVersion(tx, (await primaryLocation(tx)).id));
+    const version = await run(req, async (tx) => logo.logoVersion(tx, (await currentLocation(tx)).id));
     const base = opts.chatPublicURL?.replace(/\/+$/, "");
     return {
       slug: webChatSlug,
@@ -248,7 +270,7 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
     await run(req, (tx) => logo.setLogo(tx, body, clock()));
     return run(req, async (tx) => {
       const business = await config.getBusiness(tx);
-      const version = await logo.logoVersion(tx, (await primaryLocation(tx)).id);
+      const version = await logo.logoVersion(tx, (await currentLocation(tx)).id);
       return { logoUrl: business.webChatSlug && version ? logo.logoUrl(business.webChatSlug, version) : null };
     });
   });
@@ -261,9 +283,10 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
   // ---------- agenda y reservas (también el staff) ----------
   const staffWrite = { config: { staffCanWrite: true } };
 
-  const staffContext = async (req: FastifyRequest): Promise<StaffContext> => ({
+  /** El sitio de una acción del equipo: el indicado o el elegido en la consola (404 si no es del negocio). */
+  const staffContext = async (req: FastifyRequest, locationId?: string): Promise<StaffContext> => ({
     tenantId: req.merchant.tenantId,
-    locationId: (await run(req, primaryLocation)).id,
+    locationId: (await run(req, currentLocation, locationId)).id,
     userId: req.merchantUserId,
   });
 
@@ -287,13 +310,15 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
   app.get("/api/merchant/agenda", async (req, reply) => {
     const q = parse(AgendaQuery, req.query, reply);
     if (!q) return;
-    return run(req, (tx) => read.dayAgenda(tx, q.date, clock()));
+    return run(req, (tx) => read.dayAgenda(tx, q.date, clock(), q.locationId ?? null));
   });
 
   app.get("/api/merchant/availability", async (req, reply) => {
     const q = parse(StaffAvailabilityQuery, req.query, reply);
     if (!q) return;
-    return bookings.staffAvailability(await staffContext(req), {
+    // al mover una reserva, las horas libres son las de su sitio
+    const locationId = q.locationId ?? (q.bookingId ? (await run(req, (tx) => read.getBooking(tx, q.bookingId!))).location.id : undefined);
+    return bookings.staffAvailability(await staffContext(req, locationId), {
       serviceId: q.serviceId,
       date: q.date,
       staffId: q.staffId,
@@ -310,7 +335,7 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
   app.post("/api/merchant/bookings", staffWrite, async (req, reply) => {
     const input = parse(ManualBookingCreate, req.body, reply);
     if (!input) return;
-    return answer(req, reply, await bookings.staffCreateBooking(await staffContext(req), input), "confirmed");
+    return answer(req, reply, await bookings.staffCreateBooking(await staffContext(req, input.locationId), input), "confirmed");
   });
 
   app.post("/api/merchant/bookings/:id/confirm", staffWrite, async (req, reply) => {

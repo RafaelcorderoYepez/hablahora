@@ -63,11 +63,77 @@ const CHAT_SETTINGS = {
  * Usar una conexión con un rol dueño del esquema (no `app_user`).
  */
 export async function seedSalonAurora(db: pg.Pool): Promise<void> {
+  await inTransaction(db, async (tx) => {
+    await clear(tx, AURORA.tenant);
+    await insert(tx);
+  });
+}
+
+/** Segundo sitio del Salón Aurora (solo en el seed de desarrollo): Valeria y Camila atienden en los dos. */
+export const AURORA_NORTE = {
+  location: "a0a0a0a0-0000-4000-8000-000000000003",
+  slug: "aurora-norte",
+  services: {
+    corteMujer: "a0a0a0a0-0000-4000-8000-000000000211",
+    manicure: "a0a0a0a0-0000-4000-8000-000000000212",
+  },
+} as const;
+
+/**
+ * Agrega Aurora Norte al Salón Aurora ya sembrado: abre de martes a sábado de
+ * 10:00 a 18:00, con corte de mujer (Valeria y Camila) y manicure (Camila).
+ * Sube a 2 los sitios del plan Profesional si permitía menos.
+ */
+export async function seedAuroraNorte(db: pg.Pool): Promise<void> {
+  const A = AURORA;
+  const N = AURORA_NORTE;
+  await inTransaction(db, async (tx) => {
+    const q = (sql: string, params: unknown[]) => tx.query(sql, params);
+    await q(`UPDATE plans SET max_locations = greatest(max_locations, 2) WHERE name = 'Profesional'`, []);
+    await q(
+      `INSERT INTO locations (id, tenant_id, name, timezone, address, web_chat_slug, default_locale, chat_settings, chat_enabled,
+                              agent_tone, agent_instructions)
+       VALUES ($1, $2, 'Aurora Norte', $3, 'Av. Recoleta 456, Recoleta, Santiago', $4, 'es', $5, true, 'warm', $6)`,
+      [N.location, A.tenant, A.timezone, N.slug, JSON.stringify(CHAT_SETTINGS),
+       "Dirección: Av. Recoleta 456, Recoleta, Santiago (frente al metro Cerro Blanco).\nMedios de pago: tarjeta, transferencia y efectivo."],
+    );
+    for (const staffId of [A.staff.valeria, A.staff.camila]) {
+      await q(`INSERT INTO resource_locations (resource_id, location_id, tenant_id) VALUES ($1, $2, $3)`, [staffId, N.location, A.tenant]);
+    }
+    const services: [string, string, string, number, number, string[]][] = [
+      [N.services.corteMujer, "Corte de mujer", "Women's haircut", 60, 18000, [A.staff.valeria, A.staff.camila]],
+      [N.services.manicure, "Manicure", "Manicure", 45, 12000, [A.staff.camila]],
+    ];
+    for (const [id, name, nameEn, minutes, price, who] of services) {
+      await q(
+        `INSERT INTO services (id, tenant_id, location_id, name, name_en, resource_kind, duration_min, price)
+         VALUES ($1, $2, $3, $4, $5, 'staff', $6, $7)`,
+        [id, A.tenant, N.location, name, nameEn, minutes, price],
+      );
+      for (const resourceId of who) {
+        await q(`INSERT INTO service_resources (service_id, resource_id, tenant_id) VALUES ($1, $2, $3)`, [id, resourceId, A.tenant]);
+      }
+    }
+    for (const weekday of [2, 3, 4, 5, 6]) {
+      await q(
+        `INSERT INTO availability_rules (tenant_id, location_id, weekday, start_time, end_time) VALUES ($1, $2, $3, '10:00', '18:00')`,
+        [A.tenant, N.location, weekday],
+      );
+    }
+    await q(
+      `INSERT INTO booking_policies (tenant_id, location_id, slot_interval_min, min_lead_time_min, max_advance_days,
+                                     cancel_cutoff_min, hold_ttl_sec, auto_confirm)
+       VALUES ($1, $2, 15, 60, 60, 240, 300, true)`,
+      [A.tenant, N.location],
+    );
+  });
+}
+
+async function inTransaction(db: pg.Pool, fn: (tx: pg.PoolClient) => Promise<void>): Promise<void> {
   const tx = await db.connect();
   try {
     await tx.query("BEGIN");
-    await clear(tx, AURORA.tenant);
-    await insert(tx);
+    await fn(tx);
     await tx.query("COMMIT");
   } catch (err) {
     await tx.query("ROLLBACK").catch(() => {});
@@ -95,6 +161,7 @@ async function clear(tx: pg.PoolClient, tenantId: string) {
     "availability_exceptions",
     "availability_rules",
     "service_resources",
+    "resource_locations",
     "services",
     "resource_combinations",
     "resources",
@@ -158,7 +225,7 @@ async function insert(tx: pg.PoolClient) {
   }
 
   // Horario del local: martes (2) a sábado (6), 9:00 a 19:00. Domingo y lunes cerrado.
-  // Horario de cada profesional, dentro del horario del local.
+  // Horario de cada profesional: es suyo, no del local (vale en todos los sitios donde atiende).
   const rules: [string | null, number[], string, string][] = [
     [null, [2, 3, 4, 5, 6], "09:00", "19:00"],
     [A.staff.valeria, [2, 3, 4, 5, 6], "09:00", "19:00"],
@@ -170,7 +237,7 @@ async function insert(tx: pg.PoolClient) {
       await q(
         `INSERT INTO availability_rules (tenant_id, location_id, resource_id, weekday, start_time, end_time)
          VALUES ($1, $2, $3, $4, $5, $6)`,
-        [A.tenant, A.location, resourceId, weekday, start, end],
+        [A.tenant, resourceId ? null : A.location, resourceId, weekday, start, end],
       );
     }
   }

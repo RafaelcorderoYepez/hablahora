@@ -33,7 +33,7 @@ function business(over: Record<string, unknown> = {}) {
     chatEnabled: true,
     owner: { name: "Valeria", email: "valeria@salon-aurora.test" },
     createdAt: "2026-10-01T12:00:00.000Z",
-    usage: { conversationsThisMonth: 42, maxConversationsPerMonth: 1500, activeStaff: 3, maxActiveStaff: 10 },
+    usage: { conversationsThisMonth: 42, maxConversationsPerMonth: 1500, activeStaff: 3, maxActiveStaff: 10, locations: 1, maxLocations: 1 },
     ...over,
   };
 }
@@ -86,6 +86,7 @@ describe("consola de la plataforma", () => {
     expect(await screen.findByText("Salón Aurora")).toBeTruthy();
     expect(screen.getByText("42 de 1500 conversaciones")).toBeTruthy();
     expect(screen.getByText("3 de 10 profesionales")).toBeTruthy();
+    expect(screen.getByText("1 de 1 sitio")).toBeTruthy();
   });
 
   it("un miembro de un negocio no entra a la plataforma", async () => {

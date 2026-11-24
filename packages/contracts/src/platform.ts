@@ -68,6 +68,9 @@ export const PlatformBusiness = z.object({
     maxConversationsPerMonth: z.number().int().nullable(),
     activeStaff: z.number().int(),
     maxActiveStaff: z.number().int().nullable(),
+    /** sitios (sucursales) contra el plan */
+    locations: z.number().int(),
+    maxLocations: z.number().int(),
   }),
 });
 export type PlatformBusiness = z.infer<typeof PlatformBusiness>;

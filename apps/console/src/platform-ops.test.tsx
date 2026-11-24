@@ -27,7 +27,7 @@ const BUSINESS = {
   chatEnabled: true,
   owner: { name: "Valeria", email: "valeria@salon-aurora.test" },
   createdAt: "2026-10-01T12:00:00.000Z",
-  usage: { conversationsThisMonth: 42, maxConversationsPerMonth: 1500, activeStaff: 3, maxActiveStaff: 10 },
+  usage: { conversationsThisMonth: 42, maxConversationsPerMonth: 1500, activeStaff: 3, maxActiveStaff: 10, locations: 1, maxLocations: 1 },
 };
 
 const usageRow = (over: Record<string, unknown>) => ({

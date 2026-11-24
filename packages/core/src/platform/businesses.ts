@@ -7,7 +7,7 @@ import { activeStaffCount, conversationsThisMonth } from "./limits.js";
 export type PlatformBusinessRow = Omit<PlatformBusiness, "owner"> & { organizationId: string | null };
 
 const TENANT_SQL = `
-  SELECT t.*, p.name AS plan_name, p.max_conversations_per_month, p.max_active_staff
+  SELECT t.*, p.name AS plan_name, p.max_conversations_per_month, p.max_active_staff, p.max_locations
     FROM tenants t JOIN plans p ON p.id = t.plan_id`;
 
 /**
@@ -31,12 +31,14 @@ async function withUsage(db: Db, t: any, now: Date): Promise<PlatformBusinessRow
   const usage = await withTenant(db, t.id, async (tx) => {
     const { rows } = await tx.query("SELECT id, timezone, web_chat_slug, chat_enabled FROM locations ORDER BY created_at, id LIMIT 1");
     const loc = rows[0];
-    if (!loc) return { slug: null, chatEnabled: false, conversations: 0, staff: 0 };
+    if (!loc) return { slug: null, chatEnabled: false, conversations: 0, staff: 0, locations: 0 };
+    const sites = await tx.query("SELECT count(*)::int AS n FROM locations");
     return {
       slug: loc.web_chat_slug as string | null,
       chatEnabled: loc.chat_enabled as boolean,
-      conversations: await conversationsThisMonth(tx, loc.id, loc.timezone, now),
-      staff: await activeStaffCount(tx, loc.id),
+      conversations: await conversationsThisMonth(tx, loc.timezone, now),
+      staff: await activeStaffCount(tx),
+      locations: sites.rows[0].n as number,
     };
   });
   return {
@@ -58,6 +60,8 @@ async function withUsage(db: Db, t: any, now: Date): Promise<PlatformBusinessRow
       maxConversationsPerMonth: t.max_conversations_per_month,
       activeStaff: usage.staff,
       maxActiveStaff: t.max_active_staff,
+      locations: usage.locations,
+      maxLocations: t.max_locations,
     },
   };
 }

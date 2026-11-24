@@ -72,6 +72,7 @@ export const ErrorReason = z.enum([
   "not_found",
   "invalid_cursor",
   "no_location",
+  "location_not_found",
   // reservas desde la consola
   "slot_unavailable",
   "slot_taken",
@@ -83,6 +84,7 @@ export const ErrorReason = z.enum([
   "channel_not_supported",
   // plataforma
   "plan_limit_staff",
+  "plan_limit_locations",
   "plan_name_taken",
   "plan_in_use",
   "plan_not_found",

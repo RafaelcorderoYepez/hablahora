@@ -29,6 +29,8 @@ export const configEs = {
     not_found: "No se encontró. Recarga la página.",
     invalid_input: "Revisa los datos marcados.",
     plan_limit_staff: "Llegaste al límite de profesionales activos de tu plan. Desactiva a alguien o escríbenos para cambiar de plan.",
+    plan_limit_locations: "Llegaste al límite de sitios de tu plan. Escríbenos para cambiar de plan.",
+    location_not_found: "Ese sitio ya no existe. Recarga la página.",
     logo_too_large: "El logo puede pesar hasta 256 KB. Prueba con una imagen más chica.",
     logo_invalid: "El logo debe ser PNG, JPEG o WebP.",
     business_suspended: "Tu negocio está suspendido: no se pueden guardar cambios.",
@@ -38,7 +40,7 @@ export const configEs = {
   business: {
     subtitle: "Los datos que ven tus clientes y cómo se manejan los horarios.",
     name: "Nombre del negocio",
-    locationName: "Nombre de la sucursal",
+    locationName: "Nombre del sitio",
     locationHint: "Por ejemplo, el barrio o la calle. Aparece en el chat.",
     address: "Dirección",
     timezone: "Zona horaria",
@@ -96,6 +98,13 @@ export const configEs = {
     futureBookings: (n: number) =>
       n === 1 ? "Tiene 1 reserva futura: sigue en pie." : `Tiene ${n} reservas futuras: siguen en pie.`,
     orphanServices: (list: string) => `Estos servicios quedaron sin nadie que los haga: ${list}.`,
+    sites: "Sitios donde atiende",
+    sitesHint: "Su horario y sus ausencias valen en todos sus sitios: una reserva en uno ocupa esa hora en todos.",
+    sitesRequired: "Elige al menos un sitio.",
+    servicesAt: (site: string) => `Servicios que hace en ${site}`,
+    notAtSite: (site: string) => `No atiende en ${site}. Marca ese sitio para darle servicios de ahí.`,
+    sameAsSites: "El horario de cada sitio",
+    ownScheduleHintSites: "Si no, trabaja el horario de cada sitio donde atiende. En cada sitio, nunca va más allá de su horario.",
   },
   hours: {
     subtitle: "Cuándo abre tu local. Cada profesional puede tener su propio horario dentro de este.",
@@ -167,6 +176,10 @@ export const configEs = {
   },
   webChat: {
     subtitle: "El chat donde tus clientes reservan: si está activo, cómo se ve y cómo ponerlo en tu sitio.",
+    publicName: "Nombre que ven los clientes",
+    publicNameHint: (business: string) =>
+      `Aparece arriba en el chat, en la presentación del agente y en los correos de las reservas. Úsalo si este sitio es una línea de negocio con su propio nombre. Vacío: "${business}".`,
+    publicNameLabel: "Nombre",
     logo: "Logo",
     logoHint: "Aparece arriba en tu chat. PNG, JPEG o WebP, hasta 256 KB; mejor cuadrado. Sin logo, se ven tus iniciales.",
     logoUpload: "Subir logo",
@@ -237,6 +250,8 @@ export const configEn: ConfigMessages = {
     not_found: "Not found. Reload the page.",
     invalid_input: "Check the highlighted fields.",
     plan_limit_staff: "You've reached your plan's limit of active team members. Deactivate someone or contact us to change plans.",
+    plan_limit_locations: "You've reached your plan's limit of locations. Contact us to change plans.",
+    location_not_found: "That location no longer exists. Reload the page.",
     logo_too_large: "The logo can be up to 256 KB. Try a smaller image.",
     logo_invalid: "The logo must be PNG, JPEG or WebP.",
     business_suspended: "Your business is suspended: changes can't be saved.",
@@ -303,6 +318,13 @@ export const configEn: ConfigMessages = {
     created: "Team member added.",
     futureBookings: (n: number) => (n === 1 ? "They have 1 upcoming booking: it stays." : `They have ${n} upcoming bookings: they stay.`),
     orphanServices: (list: string) => `These services now have no one to do them: ${list}.`,
+    sites: "Works at",
+    sitesHint: "Their schedule and time off apply at all their locations: a booking at one takes that time at all of them.",
+    sitesRequired: "Choose at least one location.",
+    servicesAt: (site: string) => `Services they do at ${site}`,
+    notAtSite: (site: string) => `They don't work at ${site}. Tick that location to give them services there.`,
+    sameAsSites: "Each location's hours",
+    ownScheduleHintSites: "Otherwise they work each location's hours. At each location, never beyond its hours.",
   },
   hours: {
     subtitle: "When your business is open. Each team member can have their own schedule within it.",
@@ -374,6 +396,10 @@ export const configEn: ConfigMessages = {
   },
   webChat: {
     subtitle: "The chat where customers book: whether it's on, how it looks and how to add it to your site.",
+    publicName: "Name customers see",
+    publicNameHint: (business: string) =>
+      `Shown at the top of the chat, when the agent introduces itself and in booking emails. Use it if this location is a line of business with its own name. Empty: "${business}".`,
+    publicNameLabel: "Name",
     logo: "Logo",
     logoHint: "Shown at the top of your chat. PNG, JPEG or WebP, up to 256 KB; square works best. Without a logo, your initials show.",
     logoUpload: "Upload logo",

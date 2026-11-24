@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, Outlet, useNavigate } from "@tanstack/react-router";
-import { Button, Drawer, Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger, BrandWordmark } from "@hablahora/ui";
+import { Button, Drawer, Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger, BrandWordmark, Select } from "@hablahora/ui";
 import {
   Bot,
   Building2,
@@ -16,6 +16,7 @@ import {
   LayoutDashboard,
   LifeBuoy,
   ListChecks,
+  MapPin,
   Menu as MenuIcon,
   MessageCircle,
   MessagesSquare,
@@ -27,10 +28,11 @@ import {
   UserRound,
   Users,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState, useSyncExternalStore } from "react";
 import { authClient } from "../auth-client.js";
 import { useI18n, type Locale, type Messages } from "../i18n.js";
-import { handoffCountQuery, meQuery, organizationsQuery } from "../queries.js";
+import { handoffCountQuery, locationsQuery, meQuery, organizationsQuery } from "../queries.js";
+import { chooseSite, currentSite, loadSite, siteColor, subscribeSite } from "../site.js";
 
 const NAV = [
   { to: "/", key: "home", icon: House },
@@ -101,6 +103,10 @@ export function AppShell({ variant = "business" }: { variant?: ShellVariant }) {
   const { t, locale, setLocale } = useI18n();
   const me = useQuery(meQuery).data!;
   const [open, setOpen] = useState(false);
+  // el sitio elegido, antes de que las páginas pidan sus datos
+  if (variant === "business") loadSite(me.business?.tenantId ?? null);
+  // al cambiar de sitio la página se vuelve a montar: los formularios toman los datos del sitio nuevo
+  const site = useSyncExternalStore(subscribeSite, currentSite);
 
   // el idioma guardado en la cuenta manda
   useEffect(() => {
@@ -127,6 +133,7 @@ export function AppShell({ variant = "business" }: { variant?: ShellVariant }) {
             <MenuIcon className="h-5 w-5" aria-hidden="true" />
           </Button>
           <p className="min-w-0 flex-1 truncate font-semibold">{variant === "platform" ? t.platform.title : me.business?.name}</p>
+          {variant === "business" && me.business && me.business.status !== "closed" ? <SiteSwitcher /> : null}
           <UserMenu locale={locale} variant={variant} />
         </header>
         <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 md:px-8">
@@ -142,12 +149,87 @@ export function AppShell({ variant = "business" }: { variant?: ShellVariant }) {
                   {t.platform.businessSuspended}
                 </p>
               ) : null}
-              <Outlet />
+              <Fragment key={site ?? ""}>
+                <Outlet />
+              </Fragment>
             </>
           )}
         </main>
       </div>
     </div>
+  );
+}
+
+/** Lo que no depende del sitio elegido: al cambiar de sitio se vuelve a pedir todo lo demás. */
+const SITE_INDEPENDENT = new Set([
+  "me",
+  "locations",
+  "organizations",
+  "organization",
+  "invitation",
+  "agenda",
+  "bookings",
+  "conversations",
+  "conversation",
+  "handoff-count",
+  "customers",
+  "platform",
+]);
+
+/**
+ * El sitio elegido en la consola (id real, aunque sea el principal) y cómo
+ * cambiarlo: al cambiar se vuelven a pedir los datos que dependen del sitio.
+ */
+export function useSite() {
+  const me = useQuery(meQuery).data;
+  const tenantId = me?.business?.tenantId ?? "";
+  const queryClient = useQueryClient();
+  const items = useQuery({ ...locationsQuery, enabled: !!tenantId }).data?.items ?? [];
+  const chosen = useSyncExternalStore(subscribeSite, currentSite);
+  const index = Math.max(0, items.findIndex((l) => l.id === chosen));
+  const choose = (id: string | null) => {
+    // el principal no se guarda: así un sitio borrado nunca queda elegido
+    chooseSite(tenantId, id === items[0]?.id ? null : id);
+    void queryClient.resetQueries({ predicate: (q) => !SITE_INDEPENDENT.has(String(q.queryKey[0])) });
+  };
+  return { items, chosen, current: items[index] ?? null, index, choose };
+}
+
+/** Sitio con el que trabaja la configuración. Solo aparece si la empresa tiene más de uno. */
+function SiteSwitcher() {
+  const { t } = useI18n();
+  const { items, chosen, current, index, choose } = useSite();
+
+  // el guardado ya no existe (o es de antes de cambiar de negocio): vuelve al principal
+  useEffect(() => {
+    if (items.length && chosen && !items.some((l) => l.id === chosen)) choose(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, chosen]);
+
+  if (items.length < 2 || !current) return null;
+  const change = choose;
+  return (
+    <Menu>
+      <MenuTrigger asChild>
+        <Button variant="outline" className="max-w-[45vw] gap-2 px-2.5" aria-label={`${t.sites.chosen}: ${current.name}`}>
+          <MapPin className="h-4 w-4 flex-none" style={{ color: siteColor(index) }} aria-hidden="true" />
+          <span className="truncate">{current.name}</span>
+          <ChevronDown className="h-4 w-4 flex-none text-muted" aria-hidden="true" />
+        </Button>
+      </MenuTrigger>
+      <MenuContent>
+        <MenuLabel>{t.sites.chosen}</MenuLabel>
+        {items.map((l, i) => (
+          <MenuItem key={l.id} active={l.id === current.id} onSelect={() => change(l.id)}>
+            <span className="w-4">{l.id === current.id ? <Check className="h-4 w-4" aria-hidden="true" /> : null}</span>
+            <span aria-hidden="true" className="h-2.5 w-2.5 flex-none rounded-full" style={{ background: siteColor(i) }} />
+            {l.name}
+          </MenuItem>
+        ))}
+        <MenuSeparator />
+        <p className="max-w-64 px-2.5 py-1.5 text-xs text-muted">{t.sites.chosenHint}</p>
+      </MenuContent>
+    </Menu>
   );
 }
 
@@ -220,11 +302,37 @@ function UserMenu({ locale, variant }: { locale: Locale; variant: ShellVariant }
 }
 
 /** Encabezado de cada sección de la consola. */
-export function PageHeader({ title, subtitle }: { title: string; subtitle?: string }) {
+export function PageHeader({ title, subtitle, perSite }: { title: string; subtitle?: string; perSite?: boolean }) {
   return (
     <div className="mb-8 flex flex-col gap-1.5">
       <h1 className="text-3xl font-display font-bold text-balance">{title}</h1>
       {subtitle ? <p className="text-muted">{subtitle}</p> : null}
+      {perSite ? <SiteBar /> : null}
+    </div>
+  );
+}
+
+/** En las páginas que son de un sitio: de cuál, y cambiarlo ahí mismo. Solo con más de un sitio. */
+function SiteBar() {
+  const { t } = useI18n();
+  const { items, current, index, choose } = useSite();
+  if (items.length < 2 || !current) return null;
+  return (
+    <div
+      className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 self-start rounded-xl border-2 bg-surface px-3 py-2"
+      style={{ borderColor: siteColor(index) }}
+    >
+      <MapPin className="h-4 w-4 flex-none" style={{ color: siteColor(index) }} aria-hidden="true" />
+      <label htmlFor="page-site" className="text-sm font-semibold">
+        {t.sites.editing}
+      </label>
+      <Select id="page-site" className="w-auto" value={current.id} onChange={(e) => choose(e.target.value)}>
+        {items.map((l) => (
+          <option key={l.id} value={l.id}>
+            {l.name}
+          </option>
+        ))}
+      </Select>
     </div>
   );
 }

@@ -3,7 +3,7 @@ import { DateTime } from "luxon";
 import { getExceptions, getResources, getRules } from "../db/repository.js";
 import type { Tx } from "../db/tenant.js";
 import { dayWindows } from "../slots.js";
-import { nextLocalDay, primaryLocation, startOfLocalDay } from "./common.js";
+import { nextLocalDay, currentLocation, startOfLocalDay } from "./common.js";
 
 /**
  * Métricas del negocio entre dos fechas locales (inclusive): reservas por día
@@ -12,7 +12,7 @@ import { nextLocalDay, primaryLocation, startOfLocalDay } from "./common.js";
  * y ocupación de cada profesional. Sin costos del modelo (son de la plataforma).
  */
 export async function getMetrics(tx: Tx, q: MetricsQuery): Promise<Metrics> {
-  const loc = await primaryLocation(tx);
+  const loc = await currentLocation(tx);
   const from = startOfLocalDay(q.from, loc.timezone);
   const to = nextLocalDay(q.to, loc.timezone);
 

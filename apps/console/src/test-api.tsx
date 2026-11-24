@@ -2,6 +2,7 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { render } from "@testing-library/react";
 import { vi } from "vitest";
 import { App } from "./App.js";
+import { forgetSite } from "./site.js";
 
 // API simulada para los tests de la consola: responde por "MÉTODO /ruta" y guarda lo recibido.
 
@@ -10,10 +11,17 @@ export type Handler = (body: any, url: URL) => Response | object | Promise<Respo
 export const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
-export let calls: { method: string; path: string; body: any }[] = [];
+export let calls: { method: string; path: string; body: any; url: URL; site: string | null }[] = [];
+
+/** Un negocio con un solo sitio (sin selector ni filtros de sitio), salvo que el test diga otra cosa. */
+export const ONE_SITE = {
+  items: [{ id: "00000000-0000-4000-8000-000000000002", name: "Brickell", address: null, webChatSlug: "salon-aurora", chatEnabled: true }],
+  maxLocations: 1,
+};
 
 export function mockApi(routes: Record<string, Handler>) {
   calls = [];
+  routes = { "GET /api/merchant/locations": () => ONE_SITE, ...routes };
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -23,7 +31,9 @@ export function mockApi(routes: Record<string, Handler>) {
       const raw = init?.body ?? (req && method !== "GET" ? await req.text() : undefined);
       // JSON, o el archivo tal cual (subir el logo)
       const body = raw ? (typeof raw === "string" ? JSON.parse(raw) : raw) : undefined;
-      calls.push({ method, path: url.pathname, body });
+      // el sitio elegido en la consola (encabezado x-location-id)
+      const site = new Headers(init?.headers ?? req?.headers).get("x-location-id");
+      calls.push({ method, path: url.pathname, body, url, site });
       const handler = routes[`${method} ${url.pathname}`];
       if (!handler) return json({ error: "not_found" }, 404);
       const out = await handler(body, url);
@@ -57,6 +67,7 @@ export function setupBrowser() {
     disconnect() {}
   } as unknown as typeof ResizeObserver;
   localStorage.clear();
+  forgetSite();
   Object.defineProperty(navigator, "languages", { value: ["es-MX"], configurable: true });
   Object.defineProperty(window, "matchMedia", {
     configurable: true,

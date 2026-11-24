@@ -2,6 +2,9 @@ import { ChatSettings, DEFAULT_CHAT_SETTINGS } from "@hablahora/contracts";
 import type {
   Business,
   BusinessPatch,
+  Location,
+  LocationCreate,
+  LocationList,
   Closure,
   ClosureCreate,
   Hours,
@@ -24,7 +27,7 @@ import {
   localDate,
   MerchantError,
   nextLocalDay,
-  primaryLocation,
+  currentLocation,
   replaceSchedule,
   SCHEDULE_COLUMNS,
   startOfLocalDay,
@@ -41,9 +44,9 @@ const CURRENT_TENANT = "current_setting('app.tenant_id')::uuid";
 // ---------------------------------------------------------------------
 
 export async function getBusiness(tx: Tx): Promise<Business> {
-  const loc = await primaryLocation(tx);
+  const loc = await currentLocation(tx);
   const { rows } = await tx.query(
-    `SELECT t.name, t.country, t.currency, l.name AS location_name, l.address, l.timezone, l.default_locale,
+    `SELECT t.name, t.country, t.currency, l.name AS location_name, l.public_name, l.address, l.timezone, l.default_locale,
             l.agent_tone, l.agent_instructions, l.agent_instructions_en, l.agent_handoff, l.agent_handoff_en,
             l.web_chat_slug, l.chat_enabled, l.chat_settings
        FROM locations l JOIN tenants t ON t.id = l.tenant_id
@@ -54,6 +57,7 @@ export async function getBusiness(tx: Tx): Promise<Business> {
   return {
     name: r.name,
     locationName: r.location_name,
+    publicName: r.public_name,
     address: r.address,
     country: r.country,
     currency: r.currency,
@@ -77,12 +81,13 @@ export function parseChatSettings(raw: unknown): ChatSettings {
 }
 
 export async function updateBusiness(tx: Tx, patch: BusinessPatch): Promise<Business> {
-  const loc = await primaryLocation(tx);
+  const loc = await currentLocation(tx);
   if (patch.name !== undefined) {
     await tx.query(`UPDATE tenants SET name = $1 WHERE id = ${CURRENT_TENANT}`, [patch.name]);
   }
   const columns: [keyof BusinessPatch, string][] = [
     ["locationName", "name"],
+    ["publicName", "public_name"],
     ["address", "address"],
     ["timezone", "timezone"],
     ["defaultLocale", "default_locale"],
@@ -110,6 +115,8 @@ export async function updateBusiness(tx: Tx, patch: BusinessPatch): Promise<Busi
     try {
       await tx.query("SAVEPOINT slug");
       await tx.query(`UPDATE locations SET ${sets.join(", ")} WHERE id = $${values.length}`, values);
+      // la zona horaria es del negocio: el horario de cada persona vale igual en todos sus sitios
+      if (patch.timezone !== undefined) await tx.query("UPDATE locations SET timezone = $1", [patch.timezone]);
       await tx.query("RELEASE SAVEPOINT slug");
     } catch (err) {
       if (!isUniqueViolation(err)) throw err;
@@ -141,7 +148,7 @@ async function assertReadyToEnable(tx: Tx, patch: BusinessPatch) {
 // ---------------------------------------------------------------------
 
 export async function listServices(tx: Tx): Promise<Service[]> {
-  const loc = await primaryLocation(tx);
+  const loc = await currentLocation(tx);
   const { rows } = await tx.query(
     `SELECT s.*, coalesce(array_agg(sr.resource_id ORDER BY sr.resource_id) FILTER (WHERE sr.resource_id IS NOT NULL), '{}') AS staff_ids
        FROM services s LEFT JOIN service_resources sr ON sr.service_id = s.id
@@ -160,7 +167,7 @@ async function getService(tx: Tx, id: string): Promise<Service> {
 }
 
 export async function createService(tx: Tx, input: ServiceCreate): Promise<Service> {
-  const loc = await primaryLocation(tx);
+  const loc = await currentLocation(tx);
   await checkServiceStaff(tx, loc.id, input.active, input.staffIds);
   const { rows } = await tx.query(
     `INSERT INTO services (tenant_id, location_id, name, description, name_en, description_en, resource_kind,
@@ -184,7 +191,7 @@ export async function createService(tx: Tx, input: ServiceCreate): Promise<Servi
 }
 
 export async function updateService(tx: Tx, id: string, patch: ServicePatch): Promise<Service> {
-  const loc = await primaryLocation(tx);
+  const loc = await currentLocation(tx);
   const current = await getService(tx, id);
   const next = { ...current, ...patch };
   await checkServiceStaff(tx, loc.id, next.active, next.staffIds);
@@ -208,10 +215,11 @@ export async function updateService(tx: Tx, id: string, patch: ServicePatch): Pr
   return getService(tx, id);
 }
 
-/** Los profesionales existen en esta sucursal; un servicio activo necesita al menos uno activo. */
+/** Los profesionales atienden en este sitio; un servicio activo necesita al menos uno activo. */
 async function checkServiceStaff(tx: Tx, locationId: string, active: boolean, staffIds: string[]) {
   const { rows } = await tx.query(
-    "SELECT id, is_active FROM resources WHERE location_id = $1 AND kind = 'staff' AND id = ANY($2)",
+    `SELECT r.id, r.is_active FROM resources r JOIN resource_locations rl ON rl.resource_id = r.id
+      WHERE rl.location_id = $1 AND r.kind = 'staff' AND r.id = ANY($2)`,
     [locationId, staffIds],
   );
   if (rows.length !== new Set(staffIds).size) throw new MerchantError("unprocessable", "Profesional no encontrado", "staff_not_found");
@@ -250,23 +258,28 @@ function mapService(r: any): Service {
 }
 
 // ---------------------------------------------------------------------
-// Equipo
+// Equipo: es de la empresa. Cada persona atiende en uno o más sitios, con un
+// solo horario propio; sus servicios se ven y se cambian por sitio (los del
+// sitio elegido en la consola).
 // ---------------------------------------------------------------------
 
 export async function listStaff(tx: Tx): Promise<Staff[]> {
-  const loc = await primaryLocation(tx);
+  const loc = await currentLocation(tx);
   const { rows } = await tx.query(
     `SELECT r.id, r.name, r.is_active,
-            coalesce(array_agg(sr.service_id ORDER BY sr.service_id) FILTER (WHERE sr.service_id IS NOT NULL), '{}') AS service_ids
-       FROM resources r LEFT JOIN service_resources sr ON sr.resource_id = r.id
-      WHERE r.location_id = $1 AND r.kind = 'staff'
-      GROUP BY r.id
+            (SELECT coalesce(array_agg(sr.service_id ORDER BY sr.service_id), '{}')
+               FROM service_resources sr JOIN services s ON s.id = sr.service_id
+              WHERE sr.resource_id = r.id AND s.location_id = $1) AS service_ids,
+            (SELECT coalesce(array_agg(rl.location_id ORDER BY l.created_at, l.id), '{}')
+               FROM resource_locations rl JOIN locations l ON l.id = rl.location_id
+              WHERE rl.resource_id = r.id) AS location_ids
+       FROM resources r
+      WHERE r.kind = 'staff'
       ORDER BY r.is_active DESC, r.sort_order, r.name`,
     [loc.id],
   );
   const rules = await tx.query(
-    `SELECT resource_id, ${SCHEDULE_COLUMNS} FROM availability_rules WHERE location_id = $1 AND resource_id IS NOT NULL`,
-    [loc.id],
+    `SELECT resource_id, ${SCHEDULE_COLUMNS} FROM availability_rules WHERE resource_id IS NOT NULL`,
   );
   return rows.map((r) => {
     const own = rules.rows.filter((x) => x.resource_id === r.id);
@@ -275,6 +288,7 @@ export async function listStaff(tx: Tx): Promise<Staff[]> {
       name: r.name,
       active: r.is_active,
       serviceIds: r.service_ids,
+      locationIds: r.location_ids,
       schedule: own.length ? toSchedule(own) : null,
     };
   });
@@ -287,9 +301,9 @@ async function getStaff(tx: Tx, id: string): Promise<Staff> {
 }
 
 /** Límite de profesionales activos del plan (al crear uno activo o reactivarlo). */
-async function assertStaffLimit(tx: Tx, locationId: string): Promise<void> {
+async function assertStaffLimit(tx: Tx): Promise<void> {
   const { maxActiveStaff, planName } = await currentTenantGate(tx);
-  if (maxActiveStaff != null && (await activeStaffCount(tx, locationId)) >= maxActiveStaff) {
+  if (maxActiveStaff != null && (await activeStaffCount(tx)) >= maxActiveStaff) {
     throw new MerchantError("conflict", `El plan ${planName} permite ${maxActiveStaff} profesionales activos`, "plan_limit_staff", {
       plan: planName,
       max: maxActiveStaff,
@@ -298,17 +312,25 @@ async function assertStaffLimit(tx: Tx, locationId: string): Promise<void> {
 }
 
 export async function createStaff(tx: Tx, input: StaffCreate): Promise<Staff> {
-  const loc = await primaryLocation(tx);
+  const loc = await currentLocation(tx);
+  const locationIds = input.locationIds?.length ? input.locationIds : [loc.id];
+  await checkLocations(tx, locationIds);
   await checkServices(tx, loc.id, input.serviceIds);
-  if (input.active) await assertStaffLimit(tx, loc.id);
+  if (input.serviceIds.length && !locationIds.includes(loc.id)) {
+    throw new MerchantError("unprocessable", "Los servicios de este sitio son para quien atiende en él", "service_not_found");
+  }
+  if (input.active) await assertStaffLimit(tx);
+  // el sitio de origen: el elegido si atiende en él, si no el primero de su lista
+  const home = locationIds.includes(loc.id) ? loc.id : locationIds[0];
   const { rows } = await tx.query(
     `INSERT INTO resources (tenant_id, location_id, kind, name, is_active, sort_order)
      VALUES (${CURRENT_TENANT}, $1, 'staff', $2, $3,
-             (SELECT coalesce(max(sort_order), 0) + 1 FROM resources WHERE location_id = $1))
+             (SELECT coalesce(max(sort_order), 0) + 1 FROM resources WHERE kind = 'staff'))
      RETURNING id`,
-    [loc.id, input.name, input.active],
+    [home, input.name, input.active],
   );
-  await setStaffServices(tx, rows[0].id, input.serviceIds);
+  await setStaffLocations(tx, rows[0].id, locationIds);
+  await setStaffServices(tx, rows[0].id, loc.id, input.serviceIds);
   return getStaff(tx, rows[0].id);
 }
 
@@ -317,10 +339,17 @@ export async function createStaff(tx: Tx, input: StaffCreate): Promise<Staff> {
  * avisa cuántas futuras tiene y qué servicios activos quedaron sin nadie.
  */
 export async function updateStaff(tx: Tx, id: string, patch: StaffPatch, now: Date): Promise<StaffPatchResult> {
-  const loc = await primaryLocation(tx);
+  const loc = await currentLocation(tx);
   const current = await getStaff(tx, id);
-  if (patch.serviceIds) await checkServices(tx, loc.id, patch.serviceIds);
-  if (patch.active === true && !current.active) await assertStaffLimit(tx, loc.id);
+  if (patch.locationIds) await checkLocations(tx, patch.locationIds);
+  if (patch.serviceIds) {
+    await checkServices(tx, loc.id, patch.serviceIds);
+    const sites = patch.locationIds ?? current.locationIds;
+    if (patch.serviceIds.length && !sites.includes(loc.id)) {
+      throw new MerchantError("unprocessable", "Los servicios de este sitio son para quien atiende en él", "service_not_found");
+    }
+  }
+  if (patch.active === true && !current.active) await assertStaffLimit(tx);
   if (patch.name !== undefined || patch.active !== undefined) {
     await tx.query("UPDATE resources SET name = coalesce($2, name), is_active = coalesce($3, is_active) WHERE id = $1", [
       id,
@@ -328,7 +357,8 @@ export async function updateStaff(tx: Tx, id: string, patch: StaffPatch, now: Da
       patch.active ?? null,
     ]);
   }
-  if (patch.serviceIds) await setStaffServices(tx, id, patch.serviceIds);
+  if (patch.locationIds) await setStaffLocations(tx, id, patch.locationIds);
+  if (patch.serviceIds) await setStaffServices(tx, id, loc.id, patch.serviceIds);
 
   const future = await tx.query(
     `SELECT count(DISTINCT b.id)::int AS n
@@ -336,13 +366,13 @@ export async function updateStaff(tx: Tx, id: string, patch: StaffPatch, now: Da
       WHERE br.resource_id = $1 AND br.is_active AND b.status IN ('pending', 'confirmed') AND b.starts_at >= $2`,
     [id, now],
   );
+  // servicios activos de cualquier sitio que quedaron sin ningún profesional activo
   const orphans = await tx.query(
     `SELECT s.name FROM services s
-      WHERE s.location_id = $1 AND s.is_active AND s.resource_kind = 'staff'
+      WHERE s.is_active AND s.resource_kind = 'staff'
         AND NOT EXISTS (SELECT 1 FROM service_resources sr JOIN resources r ON r.id = sr.resource_id
                          WHERE sr.service_id = s.id AND r.is_active)
       ORDER BY s.name`,
-    [loc.id],
   );
   return {
     ...(await getStaff(tx, id)),
@@ -351,9 +381,9 @@ export async function updateStaff(tx: Tx, id: string, patch: StaffPatch, now: Da
   };
 }
 
-/** Horario propio del profesional; null = el mismo del local. */
+/** Horario propio del profesional (el mismo en todos sus sitios); null = el de cada sitio. */
 export async function setStaffSchedule(tx: Tx, id: string, schedule: WeeklySchedule | null): Promise<Staff> {
-  const loc = await primaryLocation(tx);
+  const loc = await currentLocation(tx);
   await getStaff(tx, id);
   const { rows } = await tx.query(`SELECT ${CURRENT_TENANT} AS tenant_id`);
   await replaceSchedule(tx, { tenantId: rows[0].tenant_id, locationId: loc.id, resourceId: id, schedule });
@@ -368,8 +398,48 @@ async function checkServices(tx: Tx, locationId: string, serviceIds: string[]) {
   if (rows.length !== new Set(serviceIds).size) throw new MerchantError("unprocessable", "Servicio no encontrado", "service_not_found");
 }
 
-async function setStaffServices(tx: Tx, resourceId: string, serviceIds: string[]) {
-  await tx.query("DELETE FROM service_resources WHERE resource_id = $1", [resourceId]);
+async function checkLocations(tx: Tx, locationIds: string[]) {
+  const { rows } = await tx.query("SELECT id FROM locations WHERE id = ANY($1)", [locationIds]);
+  if (!locationIds.length || rows.length !== new Set(locationIds).size) {
+    throw new MerchantError("unprocessable", "Sitio no encontrado", "location_not_found");
+  }
+}
+
+/**
+ * Sitios donde atiende. Al sacarlo de un sitio deja de hacer los servicios de
+ * ese sitio (sus reservas ya hechas ahí siguen en pie).
+ */
+async function setStaffLocations(tx: Tx, resourceId: string, locationIds: string[]) {
+  await tx.query("DELETE FROM resource_locations WHERE resource_id = $1 AND NOT (location_id = ANY($2))", [
+    resourceId,
+    locationIds,
+  ]);
+  await tx.query(
+    `DELETE FROM service_resources sr USING services s
+      WHERE sr.service_id = s.id AND sr.resource_id = $1 AND NOT (s.location_id = ANY($2))`,
+    [resourceId, locationIds],
+  );
+  for (const locationId of new Set(locationIds)) {
+    await tx.query(
+      `INSERT INTO resource_locations (resource_id, location_id, tenant_id) VALUES ($1, $2, ${CURRENT_TENANT})
+       ON CONFLICT DO NOTHING`,
+      [resourceId, locationId],
+    );
+  }
+  // el sitio de origen sigue siendo uno de los suyos
+  await tx.query(
+    `UPDATE resources SET location_id = $2 WHERE id = $1 AND NOT (location_id = ANY($3))`,
+    [resourceId, locationIds[0], locationIds],
+  );
+}
+
+/** Servicios que hace en un sitio (los de otros sitios no se tocan). */
+async function setStaffServices(tx: Tx, resourceId: string, locationId: string, serviceIds: string[]) {
+  await tx.query(
+    `DELETE FROM service_resources sr USING services s
+      WHERE sr.service_id = s.id AND sr.resource_id = $1 AND s.location_id = $2`,
+    [resourceId, locationId],
+  );
   for (const serviceId of new Set(serviceIds)) {
     await tx.query(
       `INSERT INTO service_resources (service_id, resource_id, tenant_id) VALUES ($1, $2, ${CURRENT_TENANT})`,
@@ -383,7 +453,7 @@ async function setStaffServices(tx: Tx, resourceId: string, serviceIds: string[]
 // ---------------------------------------------------------------------
 
 export async function getHours(tx: Tx): Promise<Hours> {
-  const loc = await primaryLocation(tx);
+  const loc = await currentLocation(tx);
   const { rows } = await tx.query(
     `SELECT ${SCHEDULE_COLUMNS} FROM availability_rules WHERE location_id = $1 AND resource_id IS NULL`,
     [loc.id],
@@ -393,18 +463,21 @@ export async function getHours(tx: Tx): Promise<Hours> {
 
 /** Reemplaza el horario semanal del local entero. */
 export async function setHours(tx: Tx, hours: Hours): Promise<Hours> {
-  const loc = await primaryLocation(tx);
+  const loc = await currentLocation(tx);
   const { rows } = await tx.query(`SELECT ${CURRENT_TENANT} AS tenant_id`);
   await replaceSchedule(tx, { tenantId: rows[0].tenant_id, locationId: loc.id, resourceId: null, schedule: hours.schedule });
   return getHours(tx);
 }
 
 export async function listClosures(tx: Tx): Promise<Closure[]> {
-  const loc = await primaryLocation(tx);
+  const loc = await currentLocation(tx);
   const { rows } = await tx.query(
     `SELECT id, resource_id, lower(period) AS starts, upper(period) AS ends, reason
        FROM availability_exceptions
-      WHERE location_id = $1 AND kind = 'closed'
+      WHERE kind = 'closed'
+        AND (location_id = $1 AND resource_id IS NULL
+             -- las ausencias de quien atiende en este sitio (valen en todos los suyos)
+             OR resource_id IN (SELECT resource_id FROM resource_locations WHERE location_id = $1))
       ORDER BY lower(period)`,
     [loc.id],
   );
@@ -418,24 +491,25 @@ export async function listClosures(tx: Tx): Promise<Closure[]> {
   }));
 }
 
-/** Cierre por días completos en fecha local, de todo el local o de un profesional. */
+/** Cierre por días completos en fecha local, del sitio o de un profesional (en todos sus sitios). */
 export async function createClosure(tx: Tx, input: ClosureCreate): Promise<Closure> {
-  const loc = await primaryLocation(tx);
+  const loc = await currentLocation(tx);
   if (input.staffId) await getStaff(tx, input.staffId);
   const { rows } = await tx.query(
     `INSERT INTO availability_exceptions (tenant_id, location_id, resource_id, period, kind, reason)
      VALUES (${CURRENT_TENANT}, $1, $2, tstzrange($3, $4, '[)'), 'closed', $5)
      RETURNING id`,
-    [loc.id, input.staffId, startOfLocalDay(input.from, loc.timezone), nextLocalDay(input.to, loc.timezone), input.reason],
+    [input.staffId ? null : loc.id, input.staffId, startOfLocalDay(input.from, loc.timezone), nextLocalDay(input.to, loc.timezone), input.reason],
   );
   const created = (await listClosures(tx)).find((c) => c.id === rows[0].id)!;
   return created;
 }
 
 export async function deleteClosure(tx: Tx, id: string): Promise<void> {
-  const loc = await primaryLocation(tx);
+  const loc = await currentLocation(tx);
   const { rowCount } = await tx.query(
-    "DELETE FROM availability_exceptions WHERE id = $1 AND location_id = $2 AND kind = 'closed'",
+    `DELETE FROM availability_exceptions
+      WHERE id = $1 AND kind = 'closed' AND (location_id = $2 OR location_id IS NULL AND resource_id IS NOT NULL)`,
     [id, loc.id],
   );
   if (!rowCount) throw new MerchantError("not_found", "Cierre no encontrado");
@@ -446,7 +520,7 @@ export async function deleteClosure(tx: Tx, id: string): Promise<void> {
 // ---------------------------------------------------------------------
 
 export async function getPolicies(tx: Tx): Promise<Policies> {
-  const loc = await primaryLocation(tx);
+  const loc = await currentLocation(tx);
   const { rows } = await tx.query("SELECT * FROM booking_policies WHERE location_id = $1 AND service_id IS NULL", [
     loc.id,
   ]);
@@ -461,7 +535,7 @@ export async function getPolicies(tx: Tx): Promise<Policies> {
 }
 
 export async function setPolicies(tx: Tx, p: Policies): Promise<Policies> {
-  const loc = await primaryLocation(tx);
+  const loc = await currentLocation(tx);
   const values = [loc.id, p.slotIntervalMin, p.minLeadTimeMin, p.maxAdvanceDays, p.cancelCutoffMin, p.autoConfirm];
   // UNIQUE (location_id, service_id) no impide dos filas con service_id NULL: se actualiza o se inserta a mano
   const updated = await tx.query(
@@ -479,6 +553,60 @@ export async function setPolicies(tx: Tx, p: Policies): Promise<Policies> {
     );
   }
   return getPolicies(tx);
+}
+
+// ---------------------------------------------------------------------
+// Sitios (sucursales). Cada uno tiene su horario, servicios, políticas y
+// chat; se editan con el sitio elegido (PATCH /business). La zona horaria
+// es la misma en todos.
+// ---------------------------------------------------------------------
+
+export async function listLocations(tx: Tx): Promise<LocationList> {
+  const { rows } = await tx.query(
+    "SELECT id, name, address, web_chat_slug, chat_enabled FROM locations ORDER BY created_at, id",
+  );
+  const { maxLocations } = await currentTenantGate(tx);
+  return {
+    items: rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      address: r.address,
+      webChatSlug: r.web_chat_slug,
+      chatEnabled: r.chat_enabled,
+    })),
+    maxLocations,
+  };
+}
+
+/**
+ * Sitio nuevo, sin horario ni servicios y con el chat apagado. Toma la zona
+ * horaria, el idioma y las políticas del sitio elegido.
+ */
+export async function createLocation(tx: Tx, input: LocationCreate): Promise<Location> {
+  const loc = await currentLocation(tx);
+  const { maxLocations, planName } = await currentTenantGate(tx);
+  const count = await tx.query("SELECT count(*)::int AS n FROM locations");
+  if (count.rows[0].n >= maxLocations) {
+    throw new MerchantError("conflict", `El plan ${planName} permite ${maxLocations} sitios`, "plan_limit_locations", {
+      plan: planName,
+      max: maxLocations,
+    });
+  }
+  const { rows } = await tx.query(
+    `INSERT INTO locations (tenant_id, name, address, timezone, default_locale)
+     SELECT tenant_id, $2, $3, timezone, default_locale FROM locations WHERE id = $1
+     RETURNING id`,
+    [loc.id, input.name, emptyToNull(input.address)],
+  );
+  const id: string = rows[0].id;
+  await tx.query(
+    `INSERT INTO booking_policies (tenant_id, location_id, slot_interval_min, min_lead_time_min, max_advance_days,
+                                   cancel_cutoff_min, auto_confirm)
+     SELECT tenant_id, $2, slot_interval_min, min_lead_time_min, max_advance_days, cancel_cutoff_min, auto_confirm
+       FROM booking_policies WHERE location_id = $1 AND service_id IS NULL`,
+    [loc.id, id],
+  );
+  return (await listLocations(tx)).items.find((l) => l.id === id)!;
 }
 
 function emptyToNull(v: string | null | undefined): string | null {

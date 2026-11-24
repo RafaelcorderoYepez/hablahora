@@ -22,14 +22,31 @@ export interface MerchantLocation {
 }
 
 /**
- * La sucursal del negocio. En la v1 la API maneja una sola por negocio
- * (el esquema admite varias): si hubiera más, se usa la más antigua.
- * La consulta pasa por RLS, así que solo ve las del tenant de withTenant().
+ * El sitio con el que trabaja la consola: el elegido (withTenant con
+ * `locationId`, que fija app.location_id) o, si no eligió, el más antiguo.
+ * La consulta pasa por RLS: un sitio de otro negocio no se encuentra.
  */
-export async function primaryLocation(tx: Tx): Promise<MerchantLocation> {
-  const { rows } = await tx.query("SELECT id, timezone FROM locations ORDER BY created_at, id LIMIT 1");
-  if (!rows[0]) throw new MerchantError("not_found", "El negocio no tiene sucursal", "no_location");
+export async function currentLocation(tx: Tx): Promise<MerchantLocation> {
+  const { rows } = await tx.query(
+    `SELECT id, timezone FROM locations
+      WHERE id = coalesce(NULLIF(current_setting('app.location_id', true), '')::uuid, id)
+      ORDER BY created_at, id LIMIT 1`,
+  );
+  if (!rows[0]) throw new MerchantError("not_found", "Sitio no encontrado", "no_location");
   return { id: rows[0].id, timezone: rows[0].timezone };
+}
+
+/** La zona horaria del negocio: todos sus sitios comparten una (se cambia en todos a la vez). */
+export async function businessTimezone(tx: Tx): Promise<string> {
+  const { rows } = await tx.query("SELECT timezone FROM locations ORDER BY created_at, id LIMIT 1");
+  if (!rows[0]) throw new MerchantError("not_found", "El negocio no tiene sitios", "no_location");
+  return rows[0].timezone;
+}
+
+/** Sitios del negocio, del más antiguo al más nuevo. */
+export async function listLocationRefs(tx: Tx): Promise<{ id: string; name: string }[]> {
+  const { rows } = await tx.query("SELECT id, name FROM locations ORDER BY created_at, id");
+  return rows;
 }
 
 /** Reglas semanales (filas de availability_rules) → horario de la API. */
@@ -39,20 +56,25 @@ export function toSchedule(rows: { weekday: number; start_time: string; end_time
     .sort((a, b) => a.weekday - b.weekday || a.start.localeCompare(b.start));
 }
 
-/** Reemplaza el horario semanal de la sucursal (resourceId null) o de un profesional. */
+/**
+ * Reemplaza el horario semanal de un sitio (resourceId null) o de un
+ * profesional. El de un profesional es suyo, no de un sitio (location_id NULL):
+ * vale en todos los sitios donde atiende.
+ */
 export async function replaceSchedule(
   tx: Tx,
   a: { tenantId: string; locationId: string; resourceId: string | null; schedule: WeeklySchedule | null },
 ): Promise<void> {
-  await tx.query(
-    "DELETE FROM availability_rules WHERE location_id = $1 AND resource_id IS NOT DISTINCT FROM $2",
-    [a.locationId, a.resourceId],
-  );
+  if (a.resourceId) {
+    await tx.query("DELETE FROM availability_rules WHERE resource_id = $1", [a.resourceId]);
+  } else {
+    await tx.query("DELETE FROM availability_rules WHERE location_id = $1 AND resource_id IS NULL", [a.locationId]);
+  }
   for (const s of a.schedule ?? []) {
     await tx.query(
       `INSERT INTO availability_rules (tenant_id, location_id, resource_id, weekday, start_time, end_time)
        VALUES ($1, $2, $3, $4, $5, $6)`,
-      [a.tenantId, a.locationId, a.resourceId, s.weekday, s.start, s.end],
+      [a.tenantId, a.resourceId ? null : a.locationId, a.resourceId, s.weekday, s.start, s.end],
     );
   }
 }

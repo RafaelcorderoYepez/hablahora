@@ -18,6 +18,8 @@ export const BookingsQuery = z
       .pipe(z.array(BookingStatus))
       .optional(),
     staffId: Id.optional(),
+    /** un sitio; sin indicar, todos los de la empresa */
+    locationId: Id.optional(),
     /** web, whatsapp, staff… */
     source: z.string().max(20).optional(),
     /** nombre, teléfono o email del cliente */
@@ -41,6 +43,8 @@ export const MerchantBooking = z.object({
   /** origen: web, whatsapp, staff… */
   source: z.string(),
   service: z.object({ id: Id, name: z.string() }),
+  /** sitio de la reserva */
+  location: z.object({ id: Id, name: z.string() }),
   staff: z.object({ id: Id, name: z.string() }).nullable(),
   customer: CustomerContact.extend({ id: Id }).nullable(),
   conversationId: Id.nullable(),
@@ -54,8 +58,8 @@ export type BookingList = z.infer<typeof BookingList>;
 
 // ---------- Agenda del día ----------
 
-/** Querystring: GET /api/merchant/agenda?date=2026-10-12 */
-export const AgendaQuery = z.object({ date: LocalDate }).strict();
+/** Querystring: GET /api/merchant/agenda?date=2026-10-12&locationId=… (sin sitio: toda la empresa) */
+export const AgendaQuery = z.object({ date: LocalDate, locationId: Id.optional() }).strict();
 export type AgendaQuery = z.infer<typeof AgendaQuery>;
 
 /** Tramo en minutos desde la medianoche local del día (puede pasar de 1440 si cruza la medianoche). */
@@ -68,11 +72,15 @@ export type AgendaBooking = z.infer<typeof AgendaBooking>;
 export const DayAgenda = z.object({
   date: LocalDate,
   timezone: z.string(),
-  /** horario de la sucursal ese día, con cierres y aperturas especiales */
+  /** sitios de la empresa (para el filtro y el color de cada reserva) */
+  locations: z.array(z.object({ id: Id, name: z.string() })),
+  /** el sitio filtrado; null = toda la empresa */
+  locationId: Id.nullable(),
+  /** horario de ese día (del sitio filtrado o de todos juntos), con cierres y aperturas especiales */
   open: z.array(MinuteRange),
-  /** profesionales activos, con su horario de ese día */
-  staff: z.array(z.object({ id: Id, name: z.string(), windows: z.array(MinuteRange) })),
-  /** reservas vigentes (sin canceladas ni apartados vencidos) */
+  /** profesionales activos (del sitio filtrado o de toda la empresa), con su horario de ese día en esos sitios */
+  staff: z.array(z.object({ id: Id, name: z.string(), locationIds: z.array(Id), windows: z.array(MinuteRange) })),
+  /** reservas vigentes (sin canceladas ni apartados vencidos); con un sitio filtrado, también las de su equipo en otros sitios */
   bookings: z.array(AgendaBooking),
 });
 export type DayAgenda = z.infer<typeof DayAgenda>;
@@ -93,6 +101,8 @@ export const ConversationsQuery = z
   .object({
     handoff: z.enum(["true", "false"]).transform((v) => v === "true").optional(),
     channel: z.enum(["web", "whatsapp"]).optional(),
+    /** un sitio; sin indicar, todos los de la empresa */
+    locationId: z.uuid().optional(),
     cursor: z.string().max(200).optional(),
     limit: z.coerce.number().int().min(1).max(100).default(30),
   })
@@ -102,6 +112,8 @@ export type ConversationsQuery = z.infer<typeof ConversationsQuery>;
 export const ConversationSummary = z.object({
   id: Id,
   channel: z.string(),
+  /** sitio por el que entró */
+  location: z.object({ id: Id, name: z.string() }),
   customer: CustomerContact.nullable(),
   verifiedEmail: z.string().nullable(),
   handoff: z.boolean(),
