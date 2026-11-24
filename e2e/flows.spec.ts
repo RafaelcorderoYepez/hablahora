@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { CHAT, CONSOLE, nextWednesday, signIn, USERS } from "./support.js";
+import { CHAT, CONSOLE, nextWednesday, signIn, signInPlatform, USERS } from "./support.js";
 
 // Recorridos completos con datos de prueba y el LLM simulado (solo en local y CI).
 
@@ -90,4 +90,91 @@ test("una persona que atiende en dos sitios no se puede reservar a la misma hora
   await expect(panel.getByRole("button", { name: "14:00", exact: true })).toBeVisible();
   await expect(panel.getByRole("button", { name: "15:00", exact: true })).toHaveCount(0);
   await page.screenshot({ path: process.env.E2E_SCREENSHOT ?? "test-results/agenda-multisitio.png", fullPage: true });
+});
+
+test("la plataforma crea un rubro nuevo y da de alta un negocio con él", async ({ page }) => {
+  await signInPlatform(page, USERS.admin);
+  await page.goto(`${CONSOLE}/plataforma/rubros`);
+  await page.getByRole("button", { name: "Nuevo rubro" }).click();
+  const form = page.getByRole("dialog");
+  await form.getByLabel("Clave").fill("veterinaria");
+  await form.getByLabel("Nombre en español").fill("Veterinaria");
+  await form.getByLabel("Nombre en inglés", { exact: true }).first().fill("Veterinary");
+  await form.getByLabel("Singular (es)").fill("Veterinario");
+  await form.getByLabel("Plural (es)").fill("Veterinarios");
+  await form.getByLabel("Singular (en)").fill("Vet");
+  await form.getByLabel("Plural (en)").fill("Vets");
+  // horario: lunes a viernes de 9 a 18 (los valores por defecto), y un servicio con precio
+  await expect(form.getByLabel("Lunes")).toBeChecked();
+  await expect(form.getByLabel("Sábado")).not.toBeChecked();
+  await form.getByLabel("Abre").fill("09:00");
+  await form.getByLabel("Cierra").fill("18:00");
+  await form.getByRole("button", { name: "Agregar servicio" }).click();
+  await form.getByLabel("Nombre", { exact: true }).fill("Consulta veterinaria");
+  await form.getByLabel("Nombre en inglés", { exact: true }).nth(1).fill("Veterinary visit");
+  await form.getByLabel("Duración (min)").fill("30");
+  await form.getByLabel("Precio en pesos (CLP)").fill("20000");
+  await form.getByLabel("Precio en dólares (USD)").fill("25");
+  await form.getByRole("button", { name: "Guardar", exact: true }).click();
+  await expect(page.getByText("Rubro guardado.")).toBeVisible();
+  await expect(page.getByText("Veterinaria", { exact: true }).first()).toBeVisible();
+
+  await page.goto(`${CONSOLE}/plataforma/negocios`);
+  await page.getByRole("button", { name: "Nuevo negocio" }).click();
+  const create = page.getByRole("dialog");
+  await create.getByLabel("Nombre del negocio").fill("Clínica Patitas");
+  await create.getByLabel("Rubro").selectOption({ label: "Veterinaria" });
+  await create.getByLabel("Nombre del dueño").fill("Dra. Paula Vet");
+  await create.getByLabel("Correo del dueño").fill("paula@patitas.test");
+  await create.getByRole("button", { name: "Dar de alta" }).click();
+  await expect(page.getByText(/Negocio creado/)).toBeVisible();
+  const row = page.getByRole("button", { name: /Clínica Patitas/ });
+  await expect(row).toBeVisible();
+  await row.click();
+  await expect(page.getByRole("dialog").getByText("Veterinaria", { exact: true })).toBeVisible();
+});
+
+test("un restaurante: el dueño ve sus mesas, reserva para 4 desde la agenda y un cliente reserva para 4 por el chat", async ({ page, browser }) => {
+  await signIn(page, USERS.marco);
+  const nav = page.getByRole("navigation");
+  await expect(nav.getByRole("link", { name: "Mesas" })).toBeVisible();
+  await expect(nav.getByRole("link", { name: "Equipo" })).toHaveCount(0);
+
+  await nav.getByRole("link", { name: "Mesas" }).click();
+  for (const [mesa, cap] of [["Mesa 1", "1–2 personas"], ["Mesa 3", "2–4 personas"], ["Mesa 5", "4–6 personas"]]) {
+    await expect(page.getByRole("listitem").filter({ hasText: mesa }).filter({ hasText: cap })).toBeVisible();
+  }
+
+  // desde la agenda: cena para 4 a las 20:00
+  const date = nextWednesday();
+  await page.goto(`${CONSOLE}/agenda?date=${date}`);
+  await page.getByRole("button", { name: "Nueva reserva" }).click();
+  const panel = page.getByRole("dialog");
+  await panel.getByLabel("Servicio").selectOption({ label: "Mesa cena · 120 min" });
+  await panel.getByLabel("Personas").fill("4");
+  await panel.getByRole("button", { name: "20:00", exact: true }).click();
+  await panel.getByRole("button", { name: "Cliente nuevo" }).click();
+  await panel.getByLabel("Nombre").fill("Familia Rojas");
+  await panel.getByLabel("Teléfono").fill("9 5555 0166");
+  await panel.getByRole("button", { name: "Guardar reserva" }).click();
+  await expect(page.getByText("Reserva creada.")).toBeVisible();
+  const booking = page.getByRole("button", { name: /Familia Rojas/ });
+  await expect(booking).toContainText("4 pers.");
+  // la columna es la de una mesa donde caben 4 (Mesa 3, 4 o 5)
+  const column = page.locator("[data-drop-staff]").filter({ has: booking });
+  await expect(column.locator("xpath=..")).toContainText(/Mesa [345]/);
+
+  // el cliente, por el chat público
+  const customer = await (await browser.newContext({ locale: "es-MX" })).newPage();
+  await customer.goto(`${CHAT}/trattoria-e2e`);
+  await expect(customer.getByRole("heading", { name: "Trattoria E2E" })).toBeVisible();
+  await customer.getByRole("textbox").fill(`Quiero una mesa para 4 personas el ${date}`);
+  await customer.getByRole("button", { name: /enviar/i }).click();
+  await expect(customer.getByText("Listo, tu mesa para 4 quedó confirmada.")).toBeVisible({ timeout: 15_000 });
+
+  // y la reserva del cliente aparece en la agenda del restaurante
+  await page.reload();
+  const chatBooking = page.getByRole("button", { name: /Cliente Mesa/ });
+  await expect(chatBooking).toBeVisible();
+  await expect(chatBooking).toContainText("4 pers.");
 });

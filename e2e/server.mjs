@@ -11,7 +11,8 @@ import pg from "pg";
 import { AgentRunner, BookingService, MemoryEmailSender, WebChatProcessor } from "@hablahora/core";
 import { migrate, seedAuroraNorte, seedSalonAurora, AURORA } from "@hablahora/db";
 import { createAuth } from "../apps/api/dist/auth.js";
-import { seedAuroraUsers } from "../apps/api/dist/seed-users.js";
+import { createBusiness } from "../apps/api/dist/business-create.js";
+import { DEV_PASSWORD, seedAuroraUsers } from "../apps/api/dist/seed-users.js";
 import { buildServer } from "../apps/api/dist/server.js";
 
 export const E2E_PORT = Number(process.env.E2E_PORT ?? 4319);
@@ -56,6 +57,19 @@ await seedSalonAurora(admin);
 await seedAuroraNorte(admin);
 await seedAuroraUsers({ auth, authDb, adminDb: admin, tenantId: AURORA.tenant, slug: AURORA.slug });
 
+// Restaurante: se da de alta como en producción (createBusiness con el rubro "restaurante": mesas,
+// servicios, horario y políticas del rubro). La cuenta del dueño se crea antes, con contraseña: así
+// createBusiness la reconoce como existente y no le manda el correo para crear una.
+const TRATTORIA = { name: "Trattoria E2E", slug: "trattoria-e2e", owner: { email: "marco@trattoria-e2e.test", name: "Marco" } };
+await auth.api.createUser({ body: { ...TRATTORIA.owner, password: DEV_PASSWORD } });
+const restaurantType = await admin.query(`SELECT id FROM business_types WHERE key = 'restaurante'`);
+const trattoria = await createBusiness(
+  { auth, authDb, db, consoleURL },
+  { name: TRATTORIA.name, slug: TRATTORIA.slug, owner: TRATTORIA.owner, businessTypeId: restaurantType.rows[0].id },
+);
+// el chat arranca apagado: el rubro ya dejó listo lo obligatorio (servicios con mesas, horario y enlace)
+await admin.query(`UPDATE locations SET chat_enabled = true WHERE tenant_id = $1`, [trattoria.tenantId]);
+
 /**
  * LLM simulado por reglas: si el cliente pide una persona, pasa al equipo;
  * si no, saluda. Entrega el texto en dos partes, como el streaming real.
@@ -80,6 +94,31 @@ const llm = async (params, opts) => {
     opts?.onText?.(t.slice(Math.ceil(t.length / 2)));
     return reply([{ type: "text", text: t }], "end_turn");
   };
+  // reserva de mesa: un recorrido fijo de herramientas (contacto, servicios, disponibilidad, apartar, confirmar)
+  const textOf = (m) => (Array.isArray(m.content) ? m.content.filter((b) => b.type === "text").map((b) => b.text).join(" ") : String(m.content));
+  const asked = params.messages.findLast((m) => m.role === "user" && textOf(m).trim() !== "");
+  const askedText = asked ? textOf(asked).toLowerCase() : "";
+  if (askedText.includes("mesa para 4")) {
+    const uses = new Map();
+    for (const m of params.messages) for (const b of Array.isArray(m.content) ? m.content : []) if (b.type === "tool_use") uses.set(b.id, b);
+    const call = (name, input) => reply([{ type: "tool_use", id: `toolu_e2e_${++seq}`, name, input }], "tool_use");
+    const result = blocks.findLast((b) => b.type === "tool_result");
+    if (!result) return call("save_customer_contact", { name: "Cliente Mesa", phone: "+56 9 5555 0144", email: "mesa@cliente.test" });
+    const use = uses.get(result.tool_use_id);
+    const data = JSON.parse(typeof result.content === "string" ? result.content : result.content[0].text);
+    const date = askedText.match(/\d{4}-\d{2}-\d{2}/)?.[0];
+    if (use.name === "save_customer_contact") return call("list_services", {});
+    if (use.name === "list_services") {
+      const cena = data.services.find((s) => s.name === "Mesa cena");
+      return call("check_availability", { service_id: cena.service_id, date, party_size: 4, preferred_time: "19:00" });
+    }
+    if (use.name === "check_availability" && data.options.length) {
+      return call("hold_slot", { service_id: use.input.service_id, date, time: data.options[0].time, party_size: 4 });
+    }
+    if (use.name === "hold_slot" && data.held) return call("confirm_booking", { booking_id: data.booking_id });
+    if (use.name === "confirm_booking" && data.confirmed) return text("Listo, tu mesa para 4 quedó confirmada.");
+    return text("No pude reservar la mesa.");
+  }
   if (blocks.some((b) => b.type === "tool_result")) return text("Te comunico con una persona del equipo.");
   const said = blocks.filter((b) => b.type === "text").map((b) => b.text).join(" ").toLowerCase();
   if (said.includes("persona")) {
