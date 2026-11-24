@@ -20,6 +20,8 @@ import {
   StaffCancel,
   StaffReschedule,
   StaffSchedulePut,
+  TableCreate,
+  TablePatch,
   StaffReply,
   StaffStatus,
   type ErrorReason,
@@ -209,6 +211,23 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
     return run(req, (tx) => config.setStaffSchedule(tx, params.data.id, input.schedule));
   });
 
+  // ---------- mesas (negocios del modelo de mesas) ----------
+  app.get("/api/merchant/tables", (req) => run(req, config.listTables));
+
+  app.post("/api/merchant/tables", async (req, reply) => {
+    const input = parse(TableCreate, req.body, reply);
+    if (!input) return;
+    return reply.code(201).send(await run(req, (tx) => config.createTable(tx, input)));
+  });
+
+  app.patch("/api/merchant/tables/:id", async (req, reply) => {
+    const params = IdParam.safeParse(req.params);
+    if (!params.success) return notFound(reply, "Mesa no encontrada");
+    const patch = parse(TablePatch, req.body, reply);
+    if (!patch) return;
+    return run(req, (tx) => config.updateTable(tx, params.data.id, patch));
+  });
+
   // ---------- horario y cierres ----------
   app.get("/api/merchant/hours", (req) => run(req, config.getHours));
 
@@ -300,6 +319,7 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
         date: booking.date,
         time: booking.time,
         staffName: booking.staff?.name,
+        partySize: booking.partySize,
       });
       // si el correo falla, la reserva ya quedó hecha: solo se registra
       if (message) await opts.email.send(message).catch((err) => req.log.warn({ err }, "no se pudo avisar al cliente"));
@@ -323,6 +343,7 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
       date: q.date,
       staffId: q.staffId,
       excludeBookingId: q.bookingId,
+      partySize: q.partySize,
     });
   });
 

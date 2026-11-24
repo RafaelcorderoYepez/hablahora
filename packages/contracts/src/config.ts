@@ -99,6 +99,18 @@ export type LocationCreate = z.infer<typeof LocationCreate>;
 
 // ---------- Servicios ----------
 
+/** Duración según el tamaño del grupo: hasta `partyMax` personas dura `minutes` (modelo de mesas). */
+export const DurationRule = z.object({ partyMax: z.number().int().min(1).max(50), minutes: z.number().int().min(5).max(720) }).strict();
+export type DurationRule = z.infer<typeof DurationRule>;
+
+/** Hasta 10 tramos, con `partyMax` estrictamente ascendente (el motor toma el primero que cubre al grupo). */
+const DurationRules = z
+  .array(DurationRule)
+  .max(10)
+  .refine((rules) => rules.every((r, i) => i === 0 || r.partyMax > rules[i - 1].partyMax), {
+    message: "Los tramos van de menor a mayor número de personas, sin repetir",
+  });
+
 export const Service = z.object({
   id: Id,
   name: z.string(),
@@ -111,8 +123,10 @@ export const Service = z.object({
   bufferAfterMin: z.number().int(),
   price: z.number().int().nullable(),
   active: z.boolean(),
-  /** profesionales que lo hacen */
+  /** recursos que lo hacen: profesionales o mesas, según el modelo del negocio (se llama `staffIds` por compatibilidad) */
   staffIds: z.array(Id),
+  /** duración según el grupo; vacío = siempre `durationMin` */
+  durationRules: z.array(DurationRule),
 });
 export type Service = z.infer<typeof Service>;
 
@@ -126,6 +140,7 @@ const serviceFields = {
   price: z.number().int().min(0).max(10_000_000).nullable(),
   active: z.boolean(),
   staffIds: z.array(Id).max(200),
+  durationRules: DurationRules,
 };
 
 export const ServiceCreate = z
@@ -137,6 +152,7 @@ export const ServiceCreate = z
     bufferAfterMin: serviceFields.bufferAfterMin.default(0),
     price: serviceFields.price.default(null),
     active: serviceFields.active.default(true),
+    durationRules: serviceFields.durationRules.default([]),
   })
   .strict();
 export type ServiceCreate = z.infer<typeof ServiceCreate>;
@@ -198,6 +214,57 @@ export type StaffPatchResult = z.infer<typeof StaffPatchResult>;
 export const StaffSchedulePut = z.object({ schedule: WeeklySchedule.nullable() }).strict();
 export type StaffSchedulePut = z.infer<typeof StaffSchedulePut>;
 
+// ---------- Mesas (modelo de mesas) ----------
+
+/** Una mesa del negocio: como el equipo, es de la empresa y puede estar en varios sitios. */
+export const Table = z.object({
+  id: Id,
+  name: z.string(),
+  capacityMin: z.number().int(),
+  capacityMax: z.number().int(),
+  active: z.boolean(),
+  /** servicios que atiende en el sitio elegido */
+  serviceIds: z.array(Id),
+  /** sitios donde está (al menos uno) */
+  locationIds: z.array(Id),
+});
+export type Table = z.infer<typeof Table>;
+
+const Capacity = z.number().int().min(1).max(50);
+const capacityOk = (t: { capacityMin?: number; capacityMax?: number }) =>
+  t.capacityMin === undefined || t.capacityMax === undefined || t.capacityMin <= t.capacityMax;
+const capacityIssue = { message: "El mínimo no puede superar al máximo", path: ["capacityMin"] };
+
+export const TableCreate = z
+  .object({
+    name: z.string().trim().min(1).max(120),
+    capacityMin: Capacity.default(1),
+    capacityMax: Capacity,
+    active: z.boolean().default(true),
+    /** servicios del sitio elegido */
+    serviceIds: z.array(Id).max(200).default([]),
+    /** sin indicar: el sitio elegido */
+    locationIds: LocationIds.optional(),
+  })
+  .strict()
+  .refine(capacityOk, capacityIssue);
+export type TableCreate = z.infer<typeof TableCreate>;
+
+export const TablePatch = z
+  .object({
+    name: z.string().trim().min(1).max(120),
+    capacityMin: Capacity,
+    capacityMax: Capacity,
+    active: z.boolean(),
+    /** reemplaza los servicios del sitio elegido (los de otros sitios no cambian) */
+    serviceIds: z.array(Id).max(200),
+    locationIds: LocationIds,
+  })
+  .partial()
+  .strict()
+  .refine(capacityOk, capacityIssue);
+export type TablePatch = z.infer<typeof TablePatch>;
+
 // ---------- Horario del local y cierres ----------
 
 export const Hours = z.object({ schedule: WeeklySchedule }).strict();
@@ -243,6 +310,10 @@ export const Policies = z
     cancelCutoffMin: z.number().int().min(0).max(10_080),
     /** true: la reserva queda confirmada; false: queda pendiente hasta que el negocio la confirme */
     autoConfirm: z.boolean(),
+    /** modelo de mesas: personas máximas por reserva (null = sin límite) */
+    maxPartySize: z.number().int().min(1).max(50).nullable(),
+    /** modelo de mesas: comensales que pueden empezar en un mismo intervalo (null = sin límite) */
+    pacingMaxCovers: z.number().int().min(1).max(500).nullable(),
   })
   .strict();
 export type Policies = z.infer<typeof Policies>;

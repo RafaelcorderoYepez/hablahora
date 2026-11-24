@@ -41,6 +41,7 @@ import { HoursPage } from "./routes/Hours.js";
 import { PoliciesPage } from "./routes/Policies.js";
 import { ServicesPage } from "./routes/Services.js";
 import { StaffPage } from "./routes/Staff.js";
+import { TablesPage } from "./routes/Tables.js";
 import { UsersPage } from "./routes/Users.js";
 import { WebChatPage } from "./routes/WebChat.js";
 
@@ -261,6 +262,7 @@ const appRoutes = [
   createRoute({ getParentRoute: parent, path: "/negocio", component: BusinessPage }),
   createRoute({ getParentRoute: parent, path: "/servicios", component: ServicesPage }),
   createRoute({ getParentRoute: parent, path: "/equipo", component: StaffPage }),
+  createRoute({ getParentRoute: parent, path: "/mesas", component: TablesPage }),
   createRoute({ getParentRoute: parent, path: "/horario", component: HoursPage }),
   createRoute({ getParentRoute: parent, path: "/politicas", component: PoliciesPage }),
   createRoute({ getParentRoute: parent, path: "/agente", component: AgentPage }),

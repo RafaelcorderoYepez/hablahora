@@ -73,6 +73,8 @@ export const ErrorReason = z.enum([
   "invalid_cursor",
   "no_location",
   "location_not_found",
+  "wrong_booking_model",
+  "capacity_invalid",
   // reservas desde la consola
   "slot_unavailable",
   "slot_taken",

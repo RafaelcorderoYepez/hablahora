@@ -59,6 +59,8 @@ export interface ManualBookingInput {
   notes?: string | null;
   /** el equipo la pone a propósito fuera del horario (nunca encima de otra reserva) */
   outsideHours?: boolean;
+  /** personas (mesas); sin indicar, 1 */
+  partySize?: number;
 }
 
 export type StaffActionFailure =
@@ -545,7 +547,7 @@ export class BookingService {
       if (!customerId) return { ok: false, reason: "invalid_customer" };
 
       const loaded = await this.load(tx, s.locationId, input.serviceId, input.date, now);
-      const placed = this.placeForStaff(loaded, input, now);
+      const placed = this.placeForStaff(loaded, { ...input, partySize: input.partySize ?? 1 }, now);
       if (!placed.ok) return placed;
 
       for (const resourceId of placed.candidates) {
@@ -558,7 +560,7 @@ export class BookingService {
               slot: placed.slot,
               resourceId,
               bufferMin: loaded.service.bufferAfterMin,
-              partySize: 1,
+              partySize: input.partySize ?? 1,
               notes: input.notes ?? undefined,
               expiresAt: now,
             });
@@ -634,7 +636,7 @@ export class BookingService {
   async staffReschedule(
     s: StaffContext,
     bookingId: string,
-    input: { date: string; time: string; staffId?: string | null; outsideHours?: boolean },
+    input: { date: string; time: string; staffId?: string | null; outsideHours?: boolean; partySize?: number },
   ): Promise<StaffActionResult> {
     if (!UUID.test(bookingId)) return { ok: false, reason: "not_found" };
     validateDate(input.date);
@@ -656,7 +658,9 @@ export class BookingService {
         return { ok: false as const, reason };
       };
       const loaded = await this.load(tx, old.location_id, old.service_id, input.date, now);
-      const placed = this.placeForStaff(loaded, input, now);
+      // el grupo de la reserva manda en la duración y la capacidad, salvo que se cambie a propósito
+      const partySize: number = input.partySize ?? old.party_size;
+      const placed = this.placeForStaff(loaded, { ...input, partySize }, now);
       if (!placed.ok) return giveUp(placed.reason);
 
       for (const resourceId of placed.candidates) {
@@ -669,7 +673,7 @@ export class BookingService {
               slot: placed.slot,
               resourceId,
               bufferMin: loaded.service.bufferAfterMin,
-              partySize: old.party_size,
+              partySize,
               notes: old.notes ?? undefined,
               guestName: old.guest_name,
               expiresAt: now,
@@ -698,7 +702,7 @@ export class BookingService {
    */
   async staffAvailability(
     s: StaffContext,
-    input: { serviceId: string; date: string; staffId?: string | null; excludeBookingId?: string | null },
+    input: { serviceId: string; date: string; staffId?: string | null; excludeBookingId?: string | null; partySize?: number },
   ): Promise<{ times: { time: string; staffIds: string[] }[] }> {
     validateDate(input.date);
     return withTenant(this.db, s.tenantId, async (tx) => {
@@ -714,7 +718,7 @@ export class BookingService {
         const loaded = await this.load(tx, s.locationId, input.serviceId, input.date, now);
         const result = findAvailableSlots({
           ...loaded.query,
-          partySize: 1,
+          partySize: input.partySize ?? 1,
           policy: { ...loaded.query.policy, minLeadTimeMin: 0, maxAdvanceDays: 3650 },
         });
         const times = result.slots
@@ -733,7 +737,7 @@ export class BookingService {
    */
   private placeForStaff(
     loaded: Awaited<ReturnType<BookingService["load"]>>,
-    input: { date: string; time: string; staffId?: string | null; outsideHours?: boolean },
+    input: { date: string; time: string; staffId?: string | null; outsideHours?: boolean; partySize: number },
     now: Date,
   ): { ok: true; slot: Slot; candidates: string[] } | { ok: false; reason: StaffActionFailure } {
     const tz = loaded.query.timezone;
@@ -741,11 +745,13 @@ export class BookingService {
     if (target < now.getTime()) return { ok: false, reason: "in_past" };
     const doers = loaded.query.resources.filter((r) => r.isActive && loaded.service.resourceIds.includes(r.id));
     if (input.staffId && !doers.some((r) => r.id === input.staffId)) return { ok: false, reason: "staff_not_found" };
+    // las mesas deben tener capacidad para el grupo (un profesional siempre atiende a 1 persona)
+    const fits = doers.filter((r) => input.partySize >= r.capacityMin && input.partySize <= r.capacityMax);
 
     if (input.outsideHours) {
-      const end = target + serviceDurationMin(loaded.service, 1) * 60_000;
-      const candidates = input.staffId ? [input.staffId] : doers.map((r) => r.id);
-      if (!candidates.length) return { ok: false, reason: "staff_not_found" };
+      const end = target + serviceDurationMin(loaded.service, input.partySize) * 60_000;
+      const candidates = fits.filter((r) => !input.staffId || r.id === input.staffId).map((r) => r.id);
+      if (!candidates.length) return { ok: false, reason: input.staffId || doers.length ? "slot_unavailable" : "staff_not_found" };
       const slot: Slot = {
         start: new Date(target),
         end: new Date(end),
@@ -758,7 +764,7 @@ export class BookingService {
 
     const result = findAvailableSlots({
       ...loaded.query,
-      partySize: 1,
+      partySize: input.partySize,
       preferredResourceId: input.staffId ?? undefined,
       // el equipo puede reservar para ya mismo y para cuando quiera
       policy: { ...loaded.query.policy, minLeadTimeMin: 0, maxAdvanceDays: 3650 },

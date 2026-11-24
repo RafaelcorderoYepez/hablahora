@@ -48,6 +48,7 @@ const service = (id: string, name: string, staffIds: string[]) => ({
   descriptionEn: null,
   durationMin: 60,
   bufferAfterMin: 0,
+  durationRules: [],
   price: 5500,
   active: true,
   staffIds,

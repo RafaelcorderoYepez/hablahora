@@ -42,6 +42,7 @@ const SERVICES = [
     descriptionEn: null,
     durationMin: 60,
     bufferAfterMin: 0,
+    durationRules: [],
     price: 5500,
     active: true,
     staffIds: ["s-valeria"],
@@ -54,13 +55,14 @@ const SERVICES = [
     descriptionEn: null,
     durationMin: 30,
     bufferAfterMin: 0,
+    durationRules: [],
     price: 3000,
     active: true,
     staffIds: [],
   },
 ];
 const HOURS = { schedule: [2, 3, 4, 5, 6].map((weekday) => ({ weekday, start: "09:00", end: "19:00" })) };
-const POLICIES = { slotIntervalMin: 15, minLeadTimeMin: 60, maxAdvanceDays: 60, cancelCutoffMin: 240, autoConfirm: true };
+const POLICIES = { slotIntervalMin: 15, minLeadTimeMin: 60, maxAdvanceDays: 60, cancelCutoffMin: 240, autoConfirm: true, maxPartySize: null, pacingMaxCovers: null };
 const READY = {
   ready: true,
   checks: ["services", "hours", "web_chat_slug"].map((key) => ({ key, ok: true, required: true })),

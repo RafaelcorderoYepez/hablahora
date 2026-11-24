@@ -5,7 +5,7 @@ import { currentLocation } from "./common.js";
 
 /**
  * Qué falta para que el chat atienda. Obligatorio: un servicio activo con un
- * profesional activo, horario del local y enlace del chat. Recomendado: que
+ * recurso activo (profesional o mesa), horario del local y enlace del chat. Recomendado: que
  * el agente tenga información del negocio.
  */
 export async function getReadiness(tx: Tx): Promise<Readiness> {

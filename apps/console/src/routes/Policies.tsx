@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import type { Policies } from "@hablahora/contracts";
-import { Button, Field, Select, SwitchField } from "@hablahora/ui";
+import { Button, Field, Input, Select, SwitchField } from "@hablahora/ui";
 import { useState } from "react";
 import { PageHeader } from "../components/AppShell.js";
 import { Card, Loaded, ReadOnlyNote, useCanEdit } from "../components/common.js";
+import { useBookingModel } from "../booking-model.js";
 import { useI18n, type Messages } from "../i18n.js";
 import { policiesQuery, write } from "../queries.js";
 import { useSave } from "./save.js";
@@ -40,7 +41,12 @@ function PoliciesForm({ initial }: { initial: Policies }) {
   const { t } = useI18n();
   const p = t.cfg.policies;
   const canEdit = useCanEdit();
+  const table = useBookingModel() === "table";
   const [v, setV] = useState<Policies>(initial);
+  // límites de mesas: texto libre; vacío = sin límite
+  const [party, setParty] = useState(initial.maxPartySize == null ? "" : String(initial.maxPartySize));
+  const [covers, setCovers] = useState(initial.pacingMaxCovers == null ? "" : String(initial.pacingMaxCovers));
+  const [limitErrors, setLimitErrors] = useState<{ party?: string; covers?: string }>({});
   const save = useSave({ mutation: (x: Policies) => write<Policies>("PUT", "/api/merchant/policies", x), updates: policiesQuery.queryKey });
   const num = (key: keyof Policies) => (e: React.ChangeEvent<HTMLSelectElement>) => setV({ ...v, [key]: Number(e.target.value) });
 
@@ -48,7 +54,14 @@ function PoliciesForm({ initial }: { initial: Policies }) {
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        save.mutate(v);
+        if (!table) return save.mutate(v);
+        // en un negocio de profesionales los dos límites se envían tal como llegaron
+        const maxPartySize = parseLimit(party, 50);
+        const pacingMaxCovers = parseLimit(covers, 500);
+        const next = { party: maxPartySize === undefined ? p.partyRange : undefined, covers: pacingMaxCovers === undefined ? p.pacingRange : undefined };
+        setLimitErrors(next);
+        if (next.party || next.covers) return;
+        save.mutate({ ...v, maxPartySize: maxPartySize ?? null, pacingMaxCovers: pacingMaxCovers ?? null });
       }}
     >
       <fieldset disabled={!canEdit} className="flex flex-col gap-6">
@@ -90,6 +103,16 @@ function PoliciesForm({ initial }: { initial: Policies }) {
             </Select>
           </Field>
         </Card>
+        {table ? (
+          <Card>
+            <Field id="maxPartySize" label={p.maxParty} hint={p.maxPartyHint} error={limitErrors.party}>
+              <Input id="maxPartySize" inputMode="numeric" className="sm:w-40" value={party} aria-invalid={!!limitErrors.party} onChange={(e) => setParty(e.target.value)} />
+            </Field>
+            <Field id="pacingMaxCovers" label={p.pacing} hint={p.pacingHint} error={limitErrors.covers}>
+              <Input id="pacingMaxCovers" inputMode="numeric" className="sm:w-40" value={covers} aria-invalid={!!limitErrors.covers} onChange={(e) => setCovers(e.target.value)} />
+            </Field>
+          </Card>
+        ) : null}
         <Card>
           <SwitchField
             id="autoConfirm"
@@ -111,4 +134,13 @@ function PoliciesForm({ initial }: { initial: Policies }) {
       </fieldset>
     </form>
   );
+}
+
+/** "" → null (sin límite); un entero 1..max → ese número; otra cosa → undefined (inválido). */
+function parseLimit(text: string, max: number): number | null | undefined {
+  const t = text.trim();
+  if (!t) return null;
+  if (!/^\d+$/.test(t)) return undefined;
+  const n = Number(t);
+  return n >= 1 && n <= max ? n : undefined;
 }

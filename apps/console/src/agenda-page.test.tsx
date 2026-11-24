@@ -46,6 +46,7 @@ const SERVICES = [
     descriptionEn: null,
     durationMin: 60,
     bufferAfterMin: 0,
+    durationRules: [],
     price: 5500,
     active: true,
     staffIds: [VALERIA, CAMILA],
@@ -68,6 +69,7 @@ function booking(over: Partial<Record<string, unknown>> = {}) {
     customer: { id: "c1", name: "Rosa Díaz", phone: "+13055550001", email: "rosa@example.com" },
     conversationId: null,
     notes: null,
+    partySize: 1,
     createdAt: "2026-10-12T16:00:00.000Z",
     ...over,
   };

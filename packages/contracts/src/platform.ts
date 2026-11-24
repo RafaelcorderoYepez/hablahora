@@ -94,9 +94,11 @@ export const BusinessTypeDefaults = z
       })
       .strict()
       .refine((h) => h.start < h.end, { message: "La apertura debe ser antes del cierre", path: ["end"] }),
+    // los mismos topes que las políticas del negocio (opcionales aquí): un rubro no puede sembrar
+    // un valor que después el negocio no pueda guardar desde su consola
     policies: Policies.extend({
-      maxPartySize: z.number().int().min(1).max(500).nullable().optional(),
-      pacingMaxCovers: z.number().int().min(1).max(5000).nullable().optional(),
+      maxPartySize: Policies.shape.maxPartySize.optional(),
+      pacingMaxCovers: Policies.shape.pacingMaxCovers.optional(),
     }),
     chat: z.object({ palette: PaletteId.exclude(["custom"]) }).strict(),
     services: z.array(TypeService).max(30),

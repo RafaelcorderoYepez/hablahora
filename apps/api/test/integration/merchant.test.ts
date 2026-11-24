@@ -381,6 +381,8 @@ describe("horario, cierres y políticas", () => {
       maxAdvanceDays: 60,
       cancelCutoffMin: 240,
       autoConfirm: true,
+      maxPartySize: null,
+      pacingMaxCovers: null,
     });
     const put = await send(v, "PUT", "/api/merchant/policies", {
       slotIntervalMin: 30,
@@ -388,6 +390,8 @@ describe("horario, cierres y políticas", () => {
       maxAdvanceDays: 30,
       cancelCutoffMin: 240,
       autoConfirm: false,
+      maxPartySize: null,
+      pacingMaxCovers: null,
     });
     expect(put.json()).toMatchObject({ slotIntervalMin: 30, autoConfirm: false });
 
