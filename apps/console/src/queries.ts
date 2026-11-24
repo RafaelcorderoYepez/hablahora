@@ -7,6 +7,7 @@ import type {
   DayAgenda,
   HandoffCount,
   Metrics,
+  BusinessType,
   Plan,
   PlatformBusiness,
   PlatformHealth,
@@ -177,6 +178,10 @@ export const metricsQuery = (from: string, to: string) =>
 export const platformBusinessesQuery = queryOptions({
   queryKey: ["platform", "businesses"],
   queryFn: () => api<PlatformBusiness[]>("/api/platform/businesses"),
+});
+export const platformBusinessTypesQuery = queryOptions({
+  queryKey: ["platform", "business-types"],
+  queryFn: () => api<BusinessType[]>("/api/platform/business-types"),
 });
 export const platformPlansQuery = queryOptions({ queryKey: ["platform", "plans"], queryFn: () => api<Plan[]>("/api/platform/plans") });
 export const platformSettingsQuery = queryOptions({

@@ -48,8 +48,9 @@ export async function getBusiness(tx: Tx): Promise<Business> {
   const { rows } = await tx.query(
     `SELECT t.name, t.country, t.currency, l.name AS location_name, l.public_name, l.address, l.timezone, l.default_locale,
             l.agent_tone, l.agent_instructions, l.agent_instructions_en, l.agent_handoff, l.agent_handoff_en,
-            l.web_chat_slug, l.chat_enabled, l.chat_settings
-       FROM locations l JOIN tenants t ON t.id = l.tenant_id
+            l.web_chat_slug, l.chat_enabled, l.chat_settings,
+            bt.key AS type_key, bt.name_es AS type_name_es, bt.name_en AS type_name_en, bt.booking_model, bt.staff_label
+       FROM locations l JOIN tenants t ON t.id = l.tenant_id JOIN business_types bt ON bt.id = t.business_type_id
       WHERE l.id = $1 AND t.id = ${CURRENT_TENANT}`,
     [loc.id],
   );
@@ -71,6 +72,13 @@ export async function getBusiness(tx: Tx): Promise<Business> {
     webChatSlug: r.web_chat_slug,
     chatEnabled: r.chat_enabled,
     chatSettings: parseChatSettings(r.chat_settings),
+    businessType: {
+      key: r.type_key,
+      name: r.type_name_es,
+      nameEn: r.type_name_en,
+      bookingModel: r.booking_model,
+      staffLabel: r.staff_label,
+    },
   };
 }
 

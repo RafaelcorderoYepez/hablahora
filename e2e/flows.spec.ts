@@ -9,7 +9,7 @@ test("el equipo crea una reserva desde la agenda y queda en su columna", async (
   await page.goto(`${CONSOLE}/agenda?date=${date}`);
   await page.getByRole("button", { name: "Nueva reserva" }).click();
   const panel = page.getByRole("dialog");
-  await panel.getByLabel("Profesional").selectOption({ label: "Valeria" });
+  await panel.getByLabel("Estilista").selectOption({ label: "Valeria" });
   await panel.getByRole("button", { name: "10:00", exact: true }).click();
   await panel.getByRole("button", { name: "Cliente nuevo" }).click();
   await panel.getByLabel("Nombre").fill("Lucía Prueba");
@@ -71,7 +71,7 @@ test("una persona que atiende en dos sitios no se puede reservar a la misma hora
   await page.getByRole("button", { name: "Nueva reserva" }).click();
   let panel = page.getByRole("dialog");
   await panel.getByLabel("Sitio").selectOption({ label: "Aurora Norte" });
-  await panel.getByLabel("Profesional").selectOption({ label: "Valeria" });
+  await panel.getByLabel("Estilista").selectOption({ label: "Valeria" });
   await panel.getByRole("button", { name: "15:00", exact: true }).click();
   await panel.getByRole("button", { name: "Cliente nuevo" }).click();
   await panel.getByLabel("Nombre").fill("Inés Norte");
@@ -86,7 +86,7 @@ test("una persona que atiende en dos sitios no se puede reservar a la misma hora
   panel = page.getByRole("dialog");
   await panel.getByLabel("Sitio").selectOption({ label: "Providencia" });
   await panel.getByLabel("Servicio").selectOption({ label: "Corte de mujer · 60 min" });
-  await panel.getByLabel("Profesional").selectOption({ label: "Valeria" });
+  await panel.getByLabel("Estilista").selectOption({ label: "Valeria" });
   await expect(panel.getByRole("button", { name: "14:00", exact: true })).toBeVisible();
   await expect(panel.getByRole("button", { name: "15:00", exact: true })).toHaveCount(0);
   await page.screenshot({ path: process.env.E2E_SCREENSHOT ?? "test-results/agenda-multisitio.png", fullPage: true });

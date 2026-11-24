@@ -356,7 +356,7 @@ describe("permisos y aislamiento", () => {
       await admin.query(`DELETE FROM ${t} WHERE tenant_id = $1`, [OTRO.tenant]);
     }
     await admin.query("DELETE FROM tenants WHERE id = $1", [OTRO.tenant]);
-    await admin.query(`INSERT INTO tenants (id, name, vertical) VALUES ($1, 'Otro', 'salon')`, [OTRO.tenant]);
+    await admin.query(`INSERT INTO tenants (id, name, business_type_id) VALUES ($1, 'Otro', (SELECT id FROM business_types WHERE key = 'salon'))`, [OTRO.tenant]);
     await admin.query(`INSERT INTO locations (id, tenant_id, name, timezone) VALUES ($1, $2, 'X', $3)`, [OTRO.location, OTRO.tenant, TZ]);
     await admin.query(`INSERT INTO resources (id, tenant_id, location_id, kind, name) VALUES ($1, $2, $3, 'staff', 'Tomás')`, [
       OTRO.staff,

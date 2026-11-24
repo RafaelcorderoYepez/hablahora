@@ -8,6 +8,7 @@ import { hasStarted } from "../agenda.js";
 import { ApiError, errorText } from "../api.js";
 import { useI18n, type Locale } from "../i18n.js";
 import { availabilityQuery, customersQuery, locationsQuery, servicesAtQuery, staffQuery, write } from "../queries.js";
+import { useStaffLabel } from "../staff-label.js";
 
 // ---------------------------------------------------------------------
 // Apoyo
@@ -86,6 +87,7 @@ export function BookingDetails({
 }) {
   const { t, locale } = useI18n();
   const a = t.agenda;
+  const staffLabel = useStaffLabel();
   const [mode, setMode] = useState<"view" | "move" | "cancel">("view");
   const [reason, setReason] = useState("");
   const multiSite = (useQuery(locationsQuery).data?.items.length ?? 0) > 1;
@@ -129,7 +131,7 @@ export function BookingDetails({
         </Row>
         <Row label={a.service}>{booking.service.name}</Row>
         {multiSite ? <Row label={t.sites.where}>{booking.location.name}</Row> : null}
-        <Row label={a.staff}>{booking.staff?.name ?? "—"}</Row>
+        <Row label={staffLabel.one}>{booking.staff?.name ?? "—"}</Row>
         <Row label={a.contact}>
           {c?.phone || c?.email ? (
             <span className="flex flex-col">
@@ -240,6 +242,7 @@ function SlotPicker({
 }) {
   const { t } = useI18n();
   const a = t.agenda;
+  const staffLabel = useStaffLabel();
   const staff = useQuery(staffQuery).data ?? [];
   const doers = staff.filter((s) => s.active && service?.staffIds.includes(s.id));
   const free = useQuery({
@@ -254,7 +257,7 @@ function SlotPicker({
         <Field id={`${idPrefix}-date`} label={a.date}>
           <Input id={`${idPrefix}-date`} type="date" value={value.date} onChange={(e) => set({ date: e.target.value, time: "" })} />
         </Field>
-        <Field id={`${idPrefix}-staff`} label={a.staff}>
+        <Field id={`${idPrefix}-staff`} label={staffLabel.one}>
           <Select id={`${idPrefix}-staff`} value={value.staffId} onChange={(e) => set({ staffId: e.target.value, time: "" })}>
             {allowAnyStaff ? <option value="">{a.anyStaff}</option> : null}
             {doers.map((s) => (

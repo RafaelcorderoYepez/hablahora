@@ -188,8 +188,9 @@ Con `admin@hablahora.test`, la consola abre en **/plataforma**:
   (mínimo 5 caracteres) no se entra, y cada acceso queda en el registro (quién, cuándo, qué negocio, qué
   conversación y por qué). El registro solo lo ve la plataforma.
 - **Negocios**: estado, plan y uso del mes (conversaciones y profesionales contra el plan). Alta con
-  plantilla por rubro (salón, barbería, clínica, estética: servicios de ejemplo, horario típico y el
-  dueño como profesional; el dueño recibe el correo para crear su contraseña). Modelo del agente por
+  rubro (datos de la plataforma, editables en **Rubros**: salón, barbería, clínica, estética, tecnología
+  y restaurante traen horario, servicios, políticas, instrucciones del agente y el dueño como
+  profesional o las mesas; todo en una sola transacción; el dueño recibe el correo para crear su contraseña). Modelo del agente por
   negocio. **Suspender** (chat cerrado, consola del negocio en solo lectura), **reactivar** y **dar de
   baja** (sin acceso a la consola; los datos se conservan).
 - **Planes**: conversaciones del agente por mes y profesionales activos (vacío = sin límite) y sitios.
@@ -255,7 +256,8 @@ Plataforma (`/api/platform/*`, solo `platform_admin`; escrituras desde un origen
 
 | Endpoint | |
 |---|---|
-| `GET`/`POST /api/platform/businesses`, `GET`/`PATCH /…/:id` | negocios con uso del mes; alta con plantilla; plan, modelo y estado (`active`, `suspended`, `closed`) |
+| `GET`/`POST /api/platform/businesses`, `GET`/`PATCH /…/:id` | negocios con uso del mes; alta con `businessTypeId`; plan, modelo y estado (`active`, `suspended`, `closed`) |
+| `GET`/`POST /api/platform/business-types`, `PUT`/`DELETE /…/:id` | rubros (no se borra uno con negocios: se desactiva) |
 | `GET`/`POST /api/platform/plans`, `PUT`/`DELETE /…/:id` | planes y límites (no se borra uno en uso ni el por defecto) |
 | `GET`/`PUT /api/platform/settings` | modelo por defecto del agente |
 | `GET /api/platform/overview?days` · `/usage?month` · `/health` | panel (7, 30 o 90 días), uso y costo del mes y salud |

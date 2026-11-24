@@ -1,5 +1,7 @@
 import { z } from "zod";
-import { Country, Currency, Id, Locale, Slug, TimeZone } from "./common.js";
+import { PaletteId } from "./chat.js";
+import { BookingModel, Policies, StaffLabel } from "./config.js";
+import { Country, Currency, Id, LocalTime, Locale, Slug, TimeZone, Weekday } from "./common.js";
 
 // ---------- Consola del owner (plataforma) ----------
 
@@ -7,11 +9,6 @@ import { Country, Currency, Id, Locale, Slug, TimeZone } from "./common.js";
 export const AGENT_MODELS = ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"] as const;
 export const AgentModel = z.enum(AGENT_MODELS);
 export type AgentModel = z.infer<typeof AgentModel>;
-
-/** Plantillas por rubro para el alta: servicios de ejemplo y horario típico. */
-export const BUSINESS_TEMPLATES = ["salon", "barberia", "clinica", "estetica"] as const;
-export const BusinessTemplate = z.enum(BUSINESS_TEMPLATES);
-export type BusinessTemplate = z.infer<typeof BusinessTemplate>;
 
 export const BusinessStatus = z.enum(["active", "suspended", "closed"]);
 export type BusinessStatus = z.infer<typeof BusinessStatus>;
@@ -45,12 +42,132 @@ export const PlanInput = z
   .strict();
 export type PlanInput = z.infer<typeof PlanInput>;
 
+// ---------- Rubros (tipos de negocio) ----------
+
+const Minutes = z.number().int().min(5).max(720);
+
+const TypeService = z
+  .object({
+    name: z.string().trim().min(1, "Escribe el nombre").max(120),
+    nameEn: z.string().trim().min(1, "Escribe el nombre").max(120),
+    description: z.string().trim().max(1000),
+    descriptionEn: z.string().trim().max(1000),
+    durationMin: Minutes,
+    bufferAfterMin: z.number().int().min(0).max(240).optional(),
+    /** en la unidad mínima de cada moneda (pesos y centavos); null = sin precio */
+    price: z
+      .object({ CLP: z.number().int().min(0).max(10_000_000), USD: z.number().int().min(0).max(10_000_000) })
+      .strict()
+      .nullable(),
+    /** mesas: duración según el tamaño del grupo (de menor a mayor) */
+    durationRules: z
+      .array(z.object({ partyMax: z.number().int().min(1).max(500), minutes: Minutes }).strict())
+      .max(10)
+      .refine((r) => r.every((x, i) => i === 0 || x.partyMax > r[i - 1].partyMax), "Los grupos van de menor a mayor")
+      .optional(),
+  })
+  .strict();
+
+const TypeTable = z
+  .object({
+    name: z.string().trim().min(1, "Escribe el nombre").max(60),
+    capacityMin: z.number().int().min(1).max(50),
+    capacityMax: z.number().int().min(1).max(50),
+    /** cuántas mesas iguales (se numeran "Mesa 1", "Mesa 2"… si son varias) */
+    count: z.number().int().min(1).max(100).optional(),
+  })
+  .strict()
+  .refine((t) => t.capacityMin <= t.capacityMax, { message: "El mínimo no puede superar al máximo", path: ["capacityMax"] });
+
+/** Lo que recibe un negocio nuevo del rubro: horario, políticas, estilo del chat, servicios y mesas. */
+export const BusinessTypeDefaults = z
+  .object({
+    hours: z
+      .object({
+        weekdays: z
+          .array(Weekday)
+          .min(1, "Elige al menos un día")
+          .max(7)
+          .refine((d) => new Set(d).size === d.length, "Hay días repetidos"),
+        start: LocalTime,
+        end: LocalTime,
+      })
+      .strict()
+      .refine((h) => h.start < h.end, { message: "La apertura debe ser antes del cierre", path: ["end"] }),
+    policies: Policies.extend({
+      maxPartySize: z.number().int().min(1).max(500).nullable().optional(),
+      pacingMaxCovers: z.number().int().min(1).max(5000).nullable().optional(),
+    }),
+    chat: z.object({ palette: PaletteId.exclude(["custom"]) }).strict(),
+    services: z.array(TypeService).max(30),
+    tables: z.array(TypeTable).max(100).optional(),
+  })
+  .strict();
+export type BusinessTypeDefaults = z.infer<typeof BusinessTypeDefaults>;
+
+/** Cuántas mesas crea el rubro (la suma de los `count`). */
+export function tableTotal(tables: BusinessTypeDefaults["tables"]): number {
+  return (tables ?? []).reduce((n, t) => n + (t.count ?? 1), 0);
+}
+
+const AgentInstructions = z.string().trim().max(8000).nullable();
+
+export const BusinessTypeInput = z
+  .object({
+    /** identificador estable (plantilla del script, URLs); no se cambia después */
+    key: z
+      .string()
+      .min(1)
+      .max(40)
+      .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "Solo minúsculas, números y guiones"),
+    nameEs: z.string().trim().min(1, "Escribe el nombre").max(80),
+    nameEn: z.string().trim().min(1, "Escribe el nombre").max(80),
+    bookingModel: BookingModel,
+    staffLabel: StaffLabel,
+    agentInstructionsEs: AgentInstructions.default(null),
+    agentInstructionsEn: AgentInstructions.default(null),
+    defaults: BusinessTypeDefaults,
+    isActive: z.boolean().default(true),
+    sortOrder: z.number().int().min(0).max(10_000).default(0),
+  })
+  .strict()
+  .superRefine((t, ctx) => {
+    const tables = t.defaults.tables ?? [];
+    if (t.bookingModel === "staff" && tables.length) {
+      ctx.addIssue({ code: "custom", path: ["defaults", "tables"], message: "Un rubro con profesionales no lleva mesas" });
+    }
+    if (t.bookingModel === "table" && !tables.length) {
+      ctx.addIssue({ code: "custom", path: ["defaults", "tables"], message: "Agrega al menos una mesa" });
+    }
+    if (tableTotal(tables) > 100) {
+      ctx.addIssue({ code: "custom", path: ["defaults", "tables"], message: "Máximo 100 mesas" });
+    }
+  });
+export type BusinessTypeInput = z.infer<typeof BusinessTypeInput>;
+
+export const BusinessType = z.object({
+  id: Id,
+  key: z.string(),
+  nameEs: z.string(),
+  nameEn: z.string(),
+  bookingModel: BookingModel,
+  staffLabel: StaffLabel,
+  agentInstructionsEs: z.string().nullable(),
+  agentInstructionsEn: z.string().nullable(),
+  defaults: BusinessTypeDefaults,
+  isActive: z.boolean(),
+  sortOrder: z.number().int(),
+  /** negocios que lo usan */
+  businesses: z.number().int(),
+});
+export type BusinessType = z.infer<typeof BusinessType>;
+
 // ---------- Negocios ----------
 
 export const PlatformBusiness = z.object({
   id: Id,
   name: z.string(),
-  vertical: z.string(),
+  businessType: z.object({ id: Id, key: z.string(), name: z.string(), nameEn: z.string() }),
   country: Country,
   currency: Currency,
   status: BusinessStatus,
@@ -79,7 +196,7 @@ export type PlatformBusiness = z.infer<typeof PlatformBusiness>;
 export const PlatformBusinessCreate = z
   .object({
     name: z.string().trim().min(1, "Escribe el nombre").max(120),
-    template: BusinessTemplate,
+    businessTypeId: Id,
     owner: z
       .object({ name: z.string().trim().min(1, "Escribe el nombre").max(120), email: z.email("Escribe un correo válido").max(200) })
       .strict(),

@@ -13,6 +13,7 @@ import {
   Coins,
   House,
   Layers,
+  Tags,
   LayoutDashboard,
   LifeBuoy,
   ListChecks,
@@ -57,6 +58,7 @@ const PLATFORM_NAV = [
   { to: "/plataforma/salud", key: "health", icon: Activity },
   { to: "/plataforma/soporte", key: "support", icon: LifeBuoy },
   { to: "/plataforma/planes", key: "plans", icon: Layers },
+  { to: "/plataforma/rubros", key: "types", icon: Tags },
   { to: "/plataforma/configuracion", key: "settings", icon: Settings },
   { to: "/plataforma/usuarios", key: "users", icon: ShieldCheck },
 ] as const satisfies readonly { to: string; key: keyof Messages["platform"]["nav"]; icon: unknown }[];

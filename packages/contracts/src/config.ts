@@ -4,6 +4,18 @@ import { Country, Currency, Id, LocalDate, Locale, Slug, TimeZone, WeeklySchedul
 
 // ---------- Negocio ----------
 
+export const BOOKING_MODELS = ["staff", "table"] as const;
+export const BookingModel = z.enum(BOOKING_MODELS);
+export type BookingModel = z.infer<typeof BookingModel>;
+
+const LabelPair = z.object({ one: z.string().trim().min(1, "Escribe el nombre").max(40), other: z.string().trim().min(1, "Escribe el nombre").max(40) }).strict();
+
+/** Cómo se llama a quien atiende (singular y plural), por idioma. */
+export const StaffLabel = z.object({ es: LabelPair, en: LabelPair }).strict();
+export type StaffLabel = z.infer<typeof StaffLabel>;
+
+
+
 /** Estilo de las respuestas del agente. */
 export const AgentTone = z.enum(["warm", "professional", "brief"]);
 export type AgentTone = z.infer<typeof AgentTone>;
@@ -31,6 +43,8 @@ export const Business = z.object({
   chatEnabled: z.boolean(),
   /** estilo del chat público */
   chatSettings: ChatSettings,
+  /** rubro del negocio: define cómo se llama a quien atiende */
+  businessType: z.object({ key: z.string(), name: z.string(), nameEn: z.string(), bookingModel: BookingModel, staffLabel: StaffLabel }),
 });
 export type Business = z.infer<typeof Business>;
 

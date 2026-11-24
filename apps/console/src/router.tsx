@@ -27,6 +27,7 @@ import { PlatformBusinessesPage } from "./routes/platform/Businesses.js";
 import { PlatformHealthPage } from "./routes/platform/Health.js";
 import { PlatformSupportPage } from "./routes/platform/Support.js";
 import { PlatformUsagePage } from "./routes/platform/Usage.js";
+import { PlatformBusinessTypesPage } from "./routes/platform/BusinessTypes.js";
 import { PlatformPlansPage } from "./routes/platform/Plans.js";
 import { PlatformSettingsPage } from "./routes/platform/Settings.js";
 import { PlatformUsersPage } from "./routes/platform/Users.js";
@@ -172,6 +173,7 @@ const platformRoutes = [
   createRoute({ getParentRoute: platformParent, path: "/plataforma/salud", component: PlatformHealthPage }),
   platformSupportRoute,
   createRoute({ getParentRoute: platformParent, path: "/plataforma/planes", component: PlatformPlansPage }),
+  createRoute({ getParentRoute: platformParent, path: "/plataforma/rubros", component: PlatformBusinessTypesPage }),
   createRoute({ getParentRoute: platformParent, path: "/plataforma/configuracion", component: PlatformSettingsPage }),
   createRoute({ getParentRoute: platformParent, path: "/plataforma/usuarios", component: PlatformUsersPage }),
 ] as const;

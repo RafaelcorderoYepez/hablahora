@@ -16,13 +16,32 @@ const PLANS = [
   { id: INICIAL, name: "Inicial", maxConversationsPerMonth: 300, maxActiveStaff: 3, maxLocations: 1, isDefault: true, businesses: 0 },
   { id: PRO, name: "Profesional", maxConversationsPerMonth: 1500, maxActiveStaff: 10, maxLocations: 1, isDefault: false, businesses: 1 },
 ];
+/** el formulario de rubros es grande: con la máquina cargada tarda más de 1 s en pintarse */
+const SLOW = { timeout: 8000 };
+const SALON_T = "00000000-0000-4000-8000-0000000000d1";
+const BARBER_T = "00000000-0000-4000-8000-0000000000d2";
+const OLD_T = "00000000-0000-4000-8000-0000000000d3";
+const DEFAULTS = {
+  hours: { weekdays: [1, 2, 3, 4, 5], start: "09:00", end: "18:00" },
+  policies: { slotIntervalMin: 15, minLeadTimeMin: 60, maxAdvanceDays: 60, cancelCutoffMin: 120, autoConfirm: true },
+  chat: { palette: "pacifico" },
+  services: [
+    { name: "Corte", nameEn: "Haircut", description: "", descriptionEn: "", durationMin: 30, price: { CLP: 10000, USD: 3000 } },
+  ],
+};
+const LABEL = { es: { one: "Barbero", other: "Barberos" }, en: { one: "Barber", other: "Barbers" } };
+const TYPES = [
+  { id: SALON_T, key: "salon", nameEs: "Salón de belleza", nameEn: "Hair salon", bookingModel: "staff", staffLabel: LABEL, agentInstructionsEs: null, agentInstructionsEn: null, defaults: DEFAULTS, isActive: true, sortOrder: 10, businesses: 1 },
+  { id: BARBER_T, key: "barberia", nameEs: "Barbería", nameEn: "Barbershop", bookingModel: "staff", staffLabel: LABEL, agentInstructionsEs: null, agentInstructionsEn: null, defaults: DEFAULTS, isActive: true, sortOrder: 20, businesses: 0 },
+  { id: OLD_T, key: "antiguo", nameEs: "Rubro antiguo", nameEn: "Old type", bookingModel: "staff", staffLabel: LABEL, agentInstructionsEs: null, agentInstructionsEn: null, defaults: DEFAULTS, isActive: false, sortOrder: 30, businesses: 0 },
+];
 const AURORA_ID = "00000000-0000-4000-8000-0000000000b1";
 
 function business(over: Record<string, unknown> = {}) {
   return {
     id: AURORA_ID,
     name: "Salón Aurora",
-    vertical: "salon",
+    businessType: { id: SALON_T, key: "salon", name: "Salón de belleza", nameEn: "Hair salon" },
     country: "CL",
     currency: "CLP",
     status: "active",
@@ -53,6 +72,7 @@ function api(extra: Record<string, Handler> = {}, me: object = ME_PLATFORM) {
       days: [{ date: "2026-10-19", conversations: 10, bookings: 4, errors: 1 }],
     }),
     "GET /api/platform/plans": () => PLANS,
+    "GET /api/platform/business-types": () => TYPES,
     "GET /api/platform/settings": () => SETTINGS,
     "GET /api/platform/users": () => USERS,
     "GET /api/auth/organization/list": () => [],
@@ -70,10 +90,11 @@ describe("consola de la plataforma", () => {
   it("el administrador sin negocio entra a la plataforma, por el panel", async () => {
     api();
     renderAt("/");
-    expect(await screen.findByRole("heading", { name: "Panel" })).toBeTruthy();
+    // el panel se carga diferido (trae los gráficos): la primera vez, con la suite cargada, tarda más de 1 s
+    expect(await screen.findByRole("heading", { name: "Panel" }, { timeout: 10_000 })).toBeTruthy();
     expect(screen.getByText("Plataforma")).toBeTruthy();
     const nav = screen.getByRole("navigation", { name: "Menú" });
-    for (const name of ["Negocios", "Uso y costo", "Salud", "Soporte", "Planes", "Configuración", "Usuarios"]) {
+    for (const name of ["Negocios", "Uso y costo", "Salud", "Soporte", "Planes", "Rubros", "Configuración", "Usuarios"]) {
       expect(within(nav).getByRole("link", { name })).toBeTruthy();
     }
     expect(within(nav).queryByRole("link", { name: "Agenda" })).toBeNull();
@@ -106,7 +127,7 @@ describe("consola de la plataforma", () => {
   it("alta: valida, manda plantilla, dueño y plan, y avisa a quién se envió el correo", async () => {
     api({
       "POST /api/platform/businesses": (body) =>
-        json(business({ id: "00000000-0000-4000-8000-0000000000b2", name: body.name, owner: body.owner, vertical: "barbershop" }), 201),
+        json(business({ id: "00000000-0000-4000-8000-0000000000b2", name: body.name, owner: body.owner }), 201),
     });
     renderAt("/plataforma/negocios");
     fireEvent.click(await screen.findByRole("button", { name: "Nuevo negocio" }));
@@ -121,7 +142,10 @@ describe("consola de la plataforma", () => {
     fireEvent.change(within(dialog).getByLabelText("País"), { target: { value: "US" } });
     expect((within(dialog).getByLabelText("Zona horaria") as HTMLInputElement).value).toBe("America/New_York");
     fireEvent.change(within(dialog).getByLabelText("País"), { target: { value: "CL" } });
-    fireEvent.change(within(dialog).getByLabelText("Rubro"), { target: { value: "barberia" } });
+    // solo los rubros activos
+    await within(dialog).findByRole("option", { name: "Barbería" });
+    expect(within(dialog).queryByRole("option", { name: "Rubro antiguo" })).toBeNull();
+    fireEvent.change(within(dialog).getByLabelText("Rubro"), { target: { value: BARBER_T } });
     fireEvent.change(within(dialog).getByLabelText("Nombre del dueño"), { target: { value: "Marta" } });
     fireEvent.change(within(dialog).getByLabelText("Correo del dueño"), { target: { value: "marta@norte.test" } });
     await within(dialog).findByRole("option", { name: "Profesional" });
@@ -131,7 +155,7 @@ describe("consola de la plataforma", () => {
     expect(sent("POST", "/api/platform/businesses")[0].body).toEqual({
       name: "Barbería Norte",
       country: "CL",
-      template: "barberia",
+      businessTypeId: BARBER_T,
       owner: { name: "Marta", email: "marta@norte.test" },
       timezone: "America/Santiago",
       locale: "es",
@@ -215,6 +239,61 @@ describe("consola de la plataforma", () => {
     fireEvent.click(screen.getByRole("button", { name: "Invitar administrador" }));
     expect(await screen.findByText("Invitación enviada a sofia@hablahora.test.")).toBeTruthy();
   });
+
+  it("rubros: lista, alta con un servicio y borrar solo si ningún negocio lo usa", async () => {
+    api({
+      "POST /api/platform/business-types": (body) => json({ ...TYPES[1], ...body, id: "00000000-0000-4000-8000-0000000000d4", businesses: 0 }, 201),
+      [`DELETE /api/platform/business-types/${BARBER_T}`]: () => new Response(null, { status: 204 }),
+    });
+    renderAt("/plataforma/rubros");
+    expect(await screen.findByRole("heading", { name: "Rubros" }, SLOW)).toBeTruthy();
+    expect(await screen.findByText("Barbería", {}, SLOW)).toBeTruthy();
+    expect(screen.getByText("Desactivado")).toBeTruthy();
+
+    // alta: sin servicios válidos se marca y no se envía
+    fireEvent.click(screen.getByRole("button", { name: "Nuevo rubro" }));
+    let dialog = await screen.findByRole("dialog", {}, SLOW);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    expect(await within(dialog).findByText("Revisa los datos:", {}, SLOW)).toBeTruthy();
+    expect(sent("POST", "/api/platform/business-types")).toHaveLength(0);
+
+    fireEvent.change(within(dialog).getByLabelText("Clave"), { target: { value: "spa" } });
+    fireEvent.change(within(dialog).getByLabelText("Nombre en español"), { target: { value: "Spa" } });
+    fireEvent.change(within(dialog).getByLabelText("Nombre en inglés"), { target: { value: "Spa" } });
+    fireEvent.change(within(dialog).getByLabelText("Singular (es)"), { target: { value: "Terapeuta" } });
+    fireEvent.change(within(dialog).getByLabelText("Plural (es)"), { target: { value: "Terapeutas" } });
+    fireEvent.change(within(dialog).getByLabelText("Singular (en)"), { target: { value: "Therapist" } });
+    fireEvent.change(within(dialog).getByLabelText("Plural (en)"), { target: { value: "Therapists" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Agregar servicio" }));
+    fireEvent.change(within(dialog).getByLabelText("Nombre", { selector: "#bt-s0-name" }), { target: { value: "Masaje" } });
+    fireEvent.change(within(dialog).getByLabelText("Nombre en inglés", { selector: "#bt-s0-name-en" }), { target: { value: "Massage" } });
+    fireEvent.change(within(dialog).getByLabelText("Duración (min)"), { target: { value: "60" } });
+    fireEvent.change(within(dialog).getByLabelText("Precio en pesos (CLP)"), { target: { value: "30.000" } });
+    fireEvent.change(within(dialog).getByLabelText("Precio en dólares (USD)"), { target: { value: "35" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    expect(await screen.findByText("Rubro guardado.", {}, SLOW)).toBeTruthy();
+    const body = sent("POST", "/api/platform/business-types")[0].body;
+    expect(body).toMatchObject({ key: "spa", bookingModel: "staff", staffLabel: { es: { one: "Terapeuta", other: "Terapeutas" } } });
+    expect(body.defaults.services).toEqual([
+      { name: "Masaje", nameEn: "Massage", description: "", descriptionEn: "", durationMin: 60, price: { CLP: 30000, USD: 3500 } },
+    ]);
+
+    // con un negocio usándolo no hay botón de borrar (solo desactivar); sin negocios, sí
+    fireEvent.click((await screen.findAllByRole("button", { name: "Editar" }, SLOW))[0]);
+    dialog = await screen.findByRole("dialog", {}, SLOW);
+    expect(within(dialog).queryByRole("button", { name: "Eliminar rubro" })).toBeNull();
+    expect(within(dialog).getByLabelText("Clave")).toHaveProperty("disabled", true);
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Editar" })[1]);
+    dialog = await screen.findByRole("dialog", {}, SLOW);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Eliminar rubro" }));
+    const confirm = await screen.findByRole("alertdialog", {}, SLOW);
+    fireEvent.click(within(confirm).getByRole("button", { name: "Eliminar rubro" }));
+    expect(await screen.findByText("Rubro eliminado.", {}, SLOW)).toBeTruthy();
+    expect(sent("DELETE", `/api/platform/business-types/${BARBER_T}`)).toHaveLength(1);
+  }, 30_000);
 
   it("en inglés", async () => {
     api({}, { ...ME_PLATFORM, user: { ...ME_PLATFORM.user, locale: "en" } });

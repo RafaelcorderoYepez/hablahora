@@ -12,6 +12,7 @@ import { LangTabs, Loaded, ReadOnlyNote, useCanEdit } from "../components/common
 import { useI18n } from "../i18n.js";
 import { businessQuery, servicesQuery, staffQuery, write } from "../queries.js";
 import { useSave } from "./save.js";
+import { useStaffLabel } from "../staff-label.js";
 
 export function ServicesPage() {
   const { t } = useI18n();
@@ -106,6 +107,7 @@ function ServiceForm({
   onDone: () => void;
 }) {
   const { t } = useI18n();
+  const staffLabel = useStaffLabel();
   const s = t.cfg.services;
   const canEdit = useCanEdit();
   const int = (min: number, max: number, msg: string) =>
@@ -197,7 +199,7 @@ function ServiceForm({
           <Input id="svc-buffer" inputMode="numeric" className="sm:w-40" aria-invalid={!!err.bufferAfterMin} {...form.register("bufferAfterMin")} />
         </Field>
         <fieldset className="flex flex-col gap-2">
-          <legend className="text-sm font-semibold">{s.staff}</legend>
+          <legend className="text-sm font-semibold">{staffLabel.custom ? staffLabel.other : s.staff}</legend>
           <p className="text-sm text-muted">{s.staffHint}</p>
           <Controller
             control={form.control}

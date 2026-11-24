@@ -28,6 +28,7 @@ import { Loaded } from "../components/common.js";
 import { useI18n } from "../i18n.js";
 import { agendaQuery, businessQuery, write } from "../queries.js";
 import { siteColor } from "../site.js";
+import { useStaffLabel } from "../staff-label.js";
 
 /** Alto de una hora en la grilla. */
 const HOUR_PX = 72;
@@ -159,6 +160,7 @@ function DayGrid({
 }) {
   const { t } = useI18n();
   const a = t.agenda;
+  const staffLabel = useStaffLabel();
   const range = visibleRange(day);
   const height = ((range.end - range.start) / 60) * HOUR_PX;
   const [mobileStaff, setMobileStaff] = useState(day.staff[0]?.id ?? "");
@@ -185,7 +187,7 @@ function DayGrid({
       {/* en el teléfono, un profesional a la vez */}
       <div className="md:hidden">
         <label htmlFor="agenda-staff" className="mb-1.5 block text-sm font-semibold">
-          {a.showStaff}
+          {staffLabel.one}
         </label>
         <Select id="agenda-staff" value={mobileStaff} onChange={(e) => setMobileStaff(e.target.value)}>
           {day.staff.map((s) => (

@@ -9,6 +9,7 @@ import { BookingDetails, bookingName, formatDay, StatusBadge } from "../componen
 import { Loaded } from "../components/common.js";
 import { useI18n } from "../i18n.js";
 import { bookingsQuery, businessQuery, locationsQuery, staffQuery, type BookingFilters } from "../queries.js";
+import { useStaffLabel } from "../staff-label.js";
 
 const STATUSES = ["pending", "confirmed", "completed", "no_show", "cancelled", "hold", "expired"];
 const MAX_DAYS = 62;
@@ -26,6 +27,7 @@ export interface BookingsSearch {
 export function BookingsPage({ search }: { search: BookingsSearch }) {
   const { t, locale } = useI18n();
   const a = t.agenda;
+  const staffLabel = useStaffLabel();
   const navigate = useNavigate();
   const timezone = useQuery(businessQuery).data?.timezone;
   const staff = useQuery(staffQuery).data ?? [];
@@ -75,7 +77,7 @@ export function BookingsPage({ search }: { search: BookingsSearch }) {
             ))}
           </Select>
         </Field>
-        <Field id="list-staff" label={a.staff}>
+        <Field id="list-staff" label={staffLabel.one}>
           <Select id="list-staff" value={search.staffId ?? ""} onChange={(e) => set({ staffId: e.target.value || undefined })}>
             <option value="">{a.allStaff}</option>
             {staff.map((s) => (

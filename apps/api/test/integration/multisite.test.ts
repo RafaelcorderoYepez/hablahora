@@ -130,7 +130,7 @@ describe("sitios", () => {
       locationName: "Aurora Norte",
       country: "CL",
       currency: "CLP",
-      vertical: "salon",
+      businessType: "Salón de belleza",
       timezone: A.timezone,
       tone: "warm",
       instructions: null,
