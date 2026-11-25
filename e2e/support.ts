@@ -8,6 +8,7 @@ export const USERS = {
   valeria: { email: process.env.E2E_EMAIL ?? "valeria@salon-aurora.test", password: process.env.E2E_PASSWORD ?? "aurora-dev-2026" },
   admin: { email: "admin@hablahora.test", password: "aurora-dev-2026" },
   marco: { email: "marco@trattoria-e2e.test", password: "aurora-dev-2026" }, // dueño de Trattoria E2E (restaurante)
+  elena: { email: "elena@hotel-e2e.test", password: "aurora-dev-2026" }, // dueña de Hotel E2E (alojamiento)
   camila: { email: "camila@salon-aurora.test", password: "aurora-dev-2026" },
 };
 
@@ -36,4 +37,17 @@ export function nextWednesday(from = new Date()): string {
   do d.setUTCDate(d.getUTCDate() + 1);
   while (d.getUTCDay() !== 3);
   return d.toISOString().slice(0, 10);
+}
+
+/** La fecha (YYYY-MM-DD) n días después de otra. */
+export function addDays(date: string, n: number): string {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Captura de pantalla completa para la revisión visual: solo si E2E_SHOTS (una carpeta) está definida. */
+export async function shot(page: Page, name: string) {
+  const dir = process.env.E2E_SHOTS;
+  if (dir) await page.screenshot({ path: `${dir}/${name}.png`, fullPage: true });
 }

@@ -34,6 +34,21 @@ La respuesta llega por SSE. El uso y la traza quedan en `llm_usage` y `tool_call
 El Salón Aurora abre de martes a sábado de 9:00 a 19:00 (America/New_York), con Valeria, Camila
 y Diego; servicios: corte de mujer y de hombre, color, peinado y manicure.
 
+## Modelos de reserva
+
+Cada negocio reserva con uno de tres modelos, que fija su rubro:
+
+| Modelo | Qué se reserva | Recurso | Cantidad |
+|---|---|---|---|
+| `staff` (profesionales) | una hora con una persona | profesional con horario | 1 |
+| `table` (mesas) | una mesa por un rato | mesa con capacidad mínima y máxima | personas del grupo |
+| `stay` (alojamiento) | una habitación por noches | habitación con capacidad | huéspedes |
+
+Las herramientas del agente cambian con el modelo. En alojamiento: `check_stay_availability` (noches,
+precio por noche, total y horas de entrada y salida, o el motivo y fechas alternativas), `hold_stay`
+(aparta una habitación), `reschedule_stay` (cambia las fechas en un paso) y las compartidas
+(`list_services`, `save_customer_contact`, `confirm_booking`, `list_my_bookings`, `cancel_booking`).
+
 ## Flujo de un mensaje de WhatsApp
 
 ```
@@ -149,6 +164,26 @@ y no tiene horario propio (vale el del local). Cada servicio puede tener **durac
 intervalo). La agenda muestra una columna por mesa, y reservar, mover y ver una reserva incluyen
 **Personas** (el cliente recibe la cantidad en el correo).
 
+**Hoteles (rubros con alojamiento).** Un negocio cuyo rubro reserva por noches ve **Habitaciones**,
+**Tipos de habitación** y **Calendario** (no hay Equipo, Mesas ni Agenda por horas):
+- *Habitaciones*: nombre, capacidad (1 a 20 huéspedes), sitios y tipos a los que pertenece; sin horario propio.
+- *Tipos de habitación* (los "servicios" del alojamiento): precio por noche en la moneda del país, noches
+  mínimas y máximas; su duración es de un día y la fija el servidor.
+- *Calendario* (`/agenda`): una fila por habitación y una ventana de 14 días con navegación; cada estadía
+  es una barra del día de entrada al de salida. Clic en una barra: detalle (confirmar, atendida, no llegó,
+  mover, cancelar); clic en una celda libre o en "Nueva estadía": reserva del equipo con fechas, huéspedes,
+  búsqueda de habitaciones libres con el total calculado por el servidor y, si no hay lugar, el motivo y
+  otras fechas con las mismas noches.
+- *Políticas*: hora de entrada (check-in) y de salida (check-out), máximo de huéspedes y plazo para cancelar.
+- *Horario*: sin horario semanal; solo cierres del hotel o de una habitación (mantenimiento, vacaciones).
+- *Reservas* muestran el rango y el total; *Métricas* miden la ocupación en **noches**.
+
+**Cómo funciona una estadía.** Una reserva ocupa **una habitación** para N **huéspedes**. Las noches se
+cuentan por **fecha de calendario** (entrada 14, salida 16 = 2 noches). El **precio por noche** se congela
+al reservar y el **total lo calcula el servidor** (nunca el cliente ni el modelo). El **día de salida queda
+libre** para la entrada de otro huésped; el tiempo de limpieza del tipo no puede ser mayor que el hueco del
+mismo día entre la salida y la entrada.
+
 **Agenda** (`/agenda`): el día en columnas por profesional (de todos los sitios, o filtrada por uno; cada
 reserva con el color de su sitio), con su horario (lo de fuera, sombreado)
 y las reservas por estado. Clic en una reserva: confirmar, atendida / no vino, mover (a una hora libre
@@ -200,14 +235,18 @@ Con `admin@hablahora.test`, la consola abre en **/plataforma**:
   Modelo del agente por negocio. **Suspender** (chat cerrado, consola del negocio en solo lectura), **reactivar** y **dar de
   baja** (sin acceso a la consola; los datos se conservan).
 - **Rubros** (`/plataforma/rubros`): los tipos de negocio son datos (tabla `business_types`), no código.
-  Un rubro define el **modelo de reserva** (`staff`: profesionales y citas; `table`: mesas), cómo se
+  Un rubro define el **modelo de reserva**, hoy uno de tres: `staff` (**profesionales**: citas con una
+  persona), `table` (**mesas**: un grupo y una mesa por capacidad) o `stay` (**alojamiento**: una habitación
+  por noches), cómo se
   llama a quien atiende (singular y plural, en español e inglés: Estilista, Barbero, Mesa…), las
   instrucciones base del agente, el horario, las políticas, la paleta del chat, los servicios de
-  ejemplo (con precio en pesos y dólares, y duración según el grupo si es de mesas) y, si es de mesas,
-  las mesas. Vienen sembrados salón, barbería, clínica, estética, tecnología, restaurante (mesas) y
-  `hotel-servicios` (hotel con servicios con cita: spa, tours, traslados y sala de reuniones; sin
+  ejemplo (con precio en pesos y dólares, duración según el grupo si es de mesas y, si es de alojamiento,
+  precio por noche y noches mínimas y máximas), las mesas si es de mesas y las habitaciones si es de
+  alojamiento. Vienen sembrados salón, barbería, clínica, estética, tecnología, restaurante (mesas),
+  `hotel` ("Hotel (alojamiento)": 8 habitaciones en 3 tipos, Individual 1-2, Doble 1-4 y Familiar 1-2,
+  con entrada 15:00 y salida 11:00) y `hotel-servicios` (hotel con servicios con cita: spa, tours, traslados y sala de reuniones; sin
   habitaciones por noche, eso se gestiona con recepción y el agente deriva a una persona). Limitación:
-  un negocio tiene un solo modelo de reserva, así que un hotel con habitaciones Y servicios serían hoy dos negocios.
+  un negocio tiene un solo modelo de reserva, así que un hotel con habitaciones Y servicios son hoy dos negocios.
   Al dar de alta un negocio con un rubro, se **copian** esos valores como punto de partida (el dueño
   queda como primer profesional, o se crean las mesas); después el negocio los edita y cambiar el
   rubro no toca a los negocios existentes. **Desactivar** un rubro lo saca de las altas nuevas y no
@@ -259,9 +298,14 @@ las reservas también `merchant_staff`; toda escritura, solo desde un origen de 
 | `GET`/`POST /api/merchant/services`, `PATCH /…/:id` | servicios (se desactivan, no se borran); un servicio activo necesita un profesional activo |
 | `GET`/`POST /api/merchant/staff`, `PATCH /…/:id`, `PUT /…/:id/schedule` | equipo de la empresa: `locationIds` (dónde atiende), servicios que hace en el sitio elegido y horario propio, el mismo en todos sus sitios (`null` = el de cada sitio) |
 | `GET`/`POST /api/merchant/tables`, `PATCH /…/:id` | mesas (rubros con mesas; solo `merchant_admin` escribe): capacidad mínima y máxima, `locationIds` y servicios que atiende; en un rubro de profesionales, `wrong_booking_model` (y al revés con `staff`) |
+| `GET`/`POST /api/merchant/rooms`, `PATCH /…/:id` | habitaciones (hoteles; solo `merchant_admin` escribe): nombre, capacidad 1 a 20, `locationIds` y tipos (`serviceIds`); desactivar una con estadías avisa (`futureBookings`) sin bloquear; en otro modelo, `wrong_booking_model` |
+| `GET /api/merchant/stay-availability?serviceId&checkIn&checkOut&guests&bookingId&locationId` | habitaciones libres con noches, precio por noche y total (del servidor); sin lugar, `reason` y fechas alternativas |
+| `POST /api/merchant/stays` | estadía del equipo, confirmada: `serviceId`, `checkIn`, `checkOut`, `guests`, `roomId?` (sin ella, la más ajustada libre), `customer`, `notes` |
+| `POST /api/merchant/stays/:id/reschedule` | cambiar fechas y huéspedes de una estadía (atómico; conserva el precio por noche, recalcula el total) |
+| `GET /api/merchant/stays/calendar?from&to&locationId` | habitaciones y estadías que cruzan el rango (hasta 62 días) |
 | `GET`/`PUT /api/merchant/hours` | horario semanal del local (se reemplaza entero) |
 | `GET`/`POST /api/merchant/closures`, `DELETE /…/:id` | cierres por días completos, del sitio o de un profesional (en todos sus sitios) |
-| `GET`/`PUT /api/merchant/policies` | grilla, anticipación, días hacia adelante, plazo para cancelar, confirmación automática; con mesas, `maxPartySize` y `pacingMaxCovers` |
+| `GET`/`PUT /api/merchant/policies` | grilla, anticipación, días hacia adelante, plazo para cancelar, confirmación automática; con mesas, `maxPartySize` y `pacingMaxCovers`; con alojamiento, `checkInTime`, `checkOutTime` y `maxPartySize` (huéspedes) |
 | `GET /api/merchant/web-chat` | slug y enlace público del chat (`CHAT_PUBLIC_URL`) |
 | `GET /api/merchant/bookings?from&to&status&staffId&locationId&source&q` | reservas por fechas locales (hasta 62 días), con su sitio; `q` busca por nombre, teléfono o email |
 | `GET /api/merchant/agenda?date&locationId` | el día de toda la empresa (o de un sitio): horario de los sitios y de cada profesional y reservas vigentes, en minutos desde la medianoche |
@@ -345,6 +389,10 @@ de humo: `E2E_CONSOLE_URL=… E2E_CHAT_URL=… E2E_EMAIL=… E2E_PASSWORD=… np
 
 ## Fuera de alcance
 
+- Alojamiento: **mover estadías arrastrando** en el calendario (se usa el formulario de mover), **noches
+  mínimas por fecha**, **noches huérfanas**, **temporadas y tarifas de fin de semana**, **pagos y abonos**,
+  **varias habitaciones en una sola reserva** y un negocio con **habitaciones y servicios a la vez** (hoy,
+  dos negocios).
 - **Juntar mesas** para grupos más grandes que la mesa mayor (`resource_combinations` existe en el
   esquema, sin usar): hoy el agente responde `party_too_large` y pasa la conversación al equipo.
 - El estado **"sentado"** (`seated`) en la consola: la agenda lo muestra como "En curso" si existe,

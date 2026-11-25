@@ -1,5 +1,5 @@
-import { expect, test } from "@playwright/test";
-import { CHAT, CONSOLE, nextWednesday, signIn, signInPlatform, USERS } from "./support.js";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { addDays, CHAT, CONSOLE, nextWednesday, shot, signIn, signInPlatform, USERS } from "./support.js";
 
 // Recorridos completos con datos de prueba y el LLM simulado (solo en local y CI).
 
@@ -177,4 +177,156 @@ test("un restaurante: el dueño ve sus mesas, reserva para 4 desde la agenda y u
   const chatBooking = page.getByRole("button", { name: /Cliente Mesa/ });
   await expect(chatBooking).toBeVisible();
   await expect(chatBooking).toContainText("4 pers.");
+});
+
+// Un hotel (alojamiento): los recorridos comparten el mismo hotel sembrado, así que van en orden.
+test.describe.serial("un hotel", () => {
+  const checkIn = nextWednesday();
+  const checkOut = addDays(checkIn, 2);
+  const bars = (page: Page, name: RegExp) => page.getByRole("button", { name: new RegExp(`${name.source}.*2 noches`) });
+  /** La barra ocupa 2 columnas del calendario. */
+  const spansTwoDays = async (bar: Locator) => expect(await bar.evaluate((el) => (el as HTMLElement).style.gridColumn)).toMatch(/\/ span 2$/);
+  /** El nombre de la habitación de la fila donde está la barra. */
+  const roomOf = async (page: Page, bar: Locator) =>
+    (await page.getByRole("row").filter({ has: bar }).getByRole("rowheader").innerText()).split("\n")[0];
+
+  async function searchDoble(page: Page) {
+    await page.goto(`${CONSOLE}/agenda`);
+    await page.getByRole("button", { name: "Nueva estadía", exact: true }).click();
+    const panel = page.getByRole("dialog");
+    await panel.getByLabel("Tipo de habitación").selectOption({ label: "Doble" });
+    await panel.getByLabel("Entrada", { exact: true }).fill(checkIn);
+    await panel.getByLabel("Salida", { exact: true }).fill(checkOut);
+    await panel.getByLabel("Huéspedes").fill("2");
+    await panel.getByRole("button", { name: "Buscar disponibilidad" }).click();
+    return panel;
+  }
+
+  test("la plataforma da de alta un hotel con el rubro Hotel (alojamiento)", async ({ page }) => {
+    await signInPlatform(page, USERS.admin);
+    await page.goto(`${CONSOLE}/plataforma/negocios`);
+    await page.getByRole("button", { name: "Nuevo negocio" }).click();
+    const create = page.getByRole("dialog");
+    await create.getByLabel("Nombre del negocio").fill("Hotel Costanera");
+    await create.getByLabel("Rubro").selectOption({ label: "Hotel (alojamiento)" });
+    await create.getByLabel("Nombre del dueño").fill("Sofía Costa");
+    await create.getByLabel("Correo del dueño").fill("sofia@costanera.test");
+    await create.getByRole("button", { name: "Dar de alta" }).click();
+    await expect(page.getByText(/Negocio creado/)).toBeVisible();
+    const row = page.getByRole("button", { name: /Hotel Costanera/ });
+    await expect(row).toBeVisible();
+    await row.click();
+    await expect(page.getByRole("dialog").getByText("Hotel (alojamiento)", { exact: true })).toBeVisible();
+  });
+
+  test("el dueño ve habitaciones, tipos, calendario, horario y políticas de su hotel", async ({ page }) => {
+    await signIn(page, USERS.elena);
+    const nav = page.getByRole("navigation");
+    for (const name of ["Habitaciones", "Tipos de habitación", "Calendario"]) await expect(nav.getByRole("link", { name })).toBeVisible();
+    for (const name of ["Equipo", "Mesas"]) await expect(nav.getByRole("link", { name })).toHaveCount(0);
+
+    await nav.getByRole("link", { name: "Habitaciones" }).click();
+    await expect(page.getByRole("heading", { name: "Habitaciones" })).toBeVisible();
+    await expect(page.getByRole("main").getByRole("listitem")).toHaveCount(8);
+    await shot(page, "1-habitaciones");
+
+    await nav.getByRole("link", { name: "Tipos de habitación" }).click();
+    await expect(page.getByText("Familiar", { exact: true })).toBeVisible();
+    await shot(page, "2-tipos-de-habitacion");
+
+    await nav.getByRole("link", { name: "Calendario" }).click();
+    await expect(page.getByRole("table", { name: "Calendario de habitaciones" }).getByRole("rowheader")).toHaveCount(8);
+
+    // un hotel no tiene horario por día: solo cierres (de la casa o de una habitación)
+    await nav.getByRole("link", { name: "Horario" }).click();
+    await expect(page.getByRole("heading", { name: "Cierres y vacaciones" })).toBeVisible();
+    await expect(page.getByText("Horario semanal")).toHaveCount(0);
+    await expect(page.getByLabel("Quién").locator("option")).toHaveCount(9);
+    await shot(page, "4-horario");
+
+    await nav.getByRole("link", { name: "Políticas" }).click();
+    await expect(page.getByLabel(/Hora de entrada/)).toHaveValue("15:00");
+    await expect(page.getByLabel(/Hora de salida/)).toHaveValue("11:00");
+    await shot(page, "3-politicas");
+  });
+
+  test("el equipo crea una estadía de 2 noches desde el calendario y aparece como una barra de 2 días", async ({ page }) => {
+    await signIn(page, USERS.elena);
+    const panel = await searchDoble(page);
+    // 2 noches de una Doble a 90 dólares la noche
+    await expect(panel.getByText(/2 noches · .*90.* por noche · Total .*180/)).toBeVisible();
+    await expect(panel.getByRole("radio")).toHaveCount(5); // "la que corresponda" y las 4 dobles
+    await panel.getByRole("button", { name: "Cliente nuevo" }).click();
+    await panel.getByLabel("Nombre").fill("Huésped Uno");
+    await panel.getByLabel("Email").fill("uno@huesped.test");
+    await panel.getByRole("button", { name: "Guardar estadía" }).click();
+    await expect(page.getByText("Estadía creada.")).toBeVisible();
+    const bar = bars(page, /Huésped Uno/);
+    await expect(bar).toBeVisible();
+    await spansTwoDays(bar);
+  });
+
+  test("un cliente reserva por el chat y su estadía cae en otra habitación doble", async ({ page, browser }) => {
+    const customer = await (await browser.newContext({ locale: "es-MX" })).newPage();
+    await customer.goto(`${CHAT}/hotel-e2e`);
+    await expect(customer.getByRole("heading", { name: "Hotel E2E" })).toBeVisible();
+    await customer.getByRole("textbox").fill(`Quiero una habitación para 2 del ${checkIn} al ${checkOut}`);
+    await customer.getByRole("button", { name: /enviar/i }).click();
+    await expect(customer.getByText("Listo, tu habitación doble quedó confirmada.")).toBeVisible({ timeout: 15_000 });
+
+    await signIn(page, USERS.elena);
+    await page.goto(`${CONSOLE}/agenda`);
+    const mine = bars(page, /Huésped Uno/);
+    const chat = bars(page, /Cliente Hotel/);
+    await expect(chat).toBeVisible();
+    await spansTwoDays(chat);
+    expect(await roomOf(page, chat)).toMatch(/^Doble/);
+    expect(await roomOf(page, chat)).not.toBe(await roomOf(page, mine));
+    await shot(page, "5-calendario");
+  });
+
+  test("sin habitaciones dobles libres, la búsqueda explica por qué y ofrece otras fechas; al cancelar, se libera", async ({ page }) => {
+    await signIn(page, USERS.elena);
+    // las otras dos dobles, por la API con la sesión del dueño (fetch desde la página: app.localhost solo lo resuelve el navegador)
+    const statuses = await page.evaluate(
+      async ([inDate, outDate]) => {
+        const services = (await (await fetch("/api/merchant/services")).json()) as { id: string; name: string }[];
+        const doble = services.find((s) => s.name === "Doble")!;
+        const out: number[] = [];
+        for (const name of ["Huésped Tres", "Huésped Cuatro"]) {
+          const res = await fetch("/api/merchant/stays", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ serviceId: doble.id, checkIn: inDate, checkOut: outDate, guests: 2, customer: { name, email: `${name.split(" ")[1].toLowerCase()}@huesped.test` } }),
+          });
+          out.push(res.status);
+        }
+        return out;
+      },
+      [checkIn, checkOut],
+    );
+    expect(statuses).toEqual([201, 201]);
+
+    const panel = await searchDoble(page);
+    await expect(panel.getByText("No hay habitaciones libres en esas fechas.")).toBeVisible();
+    const alternative = panel.getByRole("button", { name: /→ .*\(2 noches\)/ }).first();
+    await expect(alternative).toBeVisible();
+    await alternative.click();
+    await expect(panel.getByText("Habitaciones libres")).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    // cancelar una libera su habitación
+    await page.goto(`${CONSOLE}/agenda`);
+    const bar = bars(page, /Huésped Uno/);
+    await bar.click();
+    const detail = page.getByRole("dialog");
+    await detail.getByRole("button", { name: "Cancelar reserva" }).click();
+    await detail.getByRole("button", { name: "Cancelar reserva" }).click();
+    await expect(page.getByText("Reserva cancelada.")).toBeVisible();
+    await expect(bar).toHaveCount(0);
+
+    const again = await searchDoble(page);
+    await expect(again.getByText("Habitaciones libres")).toBeVisible();
+    await expect(again.getByRole("radio")).toHaveCount(2); // "la que corresponda" y la que se liberó
+  });
 });

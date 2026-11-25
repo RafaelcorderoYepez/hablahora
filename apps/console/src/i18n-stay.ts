@@ -29,6 +29,8 @@ export const stayEs = {
   noPrice: "Sin precio",
   allRooms: "Todas las habitaciones",
   // calendario de habitaciones
+  wholeHotel: "Todo el hotel",
+  hoursSubtitle: "Cierres del hotel o de una habitación (mantenimiento, vacaciones).",
   calendar: {
     title: "Calendario",
     subtitle: "Las habitaciones y sus estadías, día por día.",
@@ -187,6 +189,8 @@ export const stayEn: StayMessages = {
   guests: (n: number) => (n === 1 ? "1 guest" : `${n} guests`),
   noPrice: "No price",
   allRooms: "All rooms",
+  wholeHotel: "Whole hotel",
+  hoursSubtitle: "Closures for the hotel or a single room (maintenance, time off).",
   calendar: {
     title: "Calendar",
     subtitle: "Your rooms and their stays, day by day.",

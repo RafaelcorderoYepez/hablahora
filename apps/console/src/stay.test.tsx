@@ -245,6 +245,28 @@ describe("menú de un hotel", () => {
   });
 });
 
+describe("horario de un hotel", () => {
+  it("sin horario semanal: solo los cierres, por habitación, y no pide el horario", async () => {
+    api({
+      "GET /api/merchant/closures": () => [{ id: "c1", from: "2030-03-04", to: "2030-03-05", staffId: R1, reason: "Pintura" }],
+      "POST /api/merchant/closures": (b) => json({ id: "c2", ...b }, 201),
+    });
+    renderAt("/horario");
+    expect(await screen.findByText("Cierres del hotel o de una habitación (mantenimiento, vacaciones).")).toBeTruthy();
+    expect(await screen.findByText(/Hab 101 · Pintura/)).toBeTruthy();
+    expect(screen.queryByText("Horario semanal")).toBeNull();
+    const who = screen.getByLabelText("Quién") as HTMLSelectElement;
+    expect(Array.from(who.options).map((o) => o.text)).toEqual(["Todo el hotel", "Hab 101", "Hab 102"]);
+    fireEvent.change(screen.getByLabelText("Desde"), { target: { value: "2030-04-01" } });
+    fireEvent.change(who, { target: { value: R2 } });
+    fireEvent.click(screen.getByRole("button", { name: "Agregar cierre" }));
+    await waitFor(() => expect(sent("POST", "/api/merchant/closures")).toHaveLength(1));
+    expect(sent("POST", "/api/merchant/closures")[0].body).toMatchObject({ from: "2030-04-01", staffId: R2 });
+    expect(sent("GET", "/api/merchant/hours")).toHaveLength(0);
+    expect(sent("GET", "/api/merchant/staff")).toHaveLength(0);
+  });
+});
+
 // ---------------------------------------------------------------------
 // Habitaciones
 // ---------------------------------------------------------------------

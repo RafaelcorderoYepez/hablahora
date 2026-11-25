@@ -3,22 +3,27 @@ import type { Closure, Hours } from "@hablahora/contracts";
 import { Button, ConfirmDialog, Field, Input, Select } from "@hablahora/ui";
 import { useState } from "react";
 import { PageHeader, useSite } from "../components/AppShell.js";
+import { useBookingModelState } from "../booking-model.js";
 import { Card, Loaded, ReadOnlyNote, useCanEdit } from "../components/common.js";
 import { ScheduleEditor, scheduleHasErrors } from "../components/ScheduleEditor.js";
 import { formatDate, useI18n } from "../i18n.js";
-import { closuresQuery, hoursQuery, staffQuery, write } from "../queries.js";
+import { businessQuery, closuresQuery, hoursQuery, roomsQuery, staffQuery, write } from "../queries.js";
 import { fromDays, toDays, type DayHours } from "../schedule.js";
 import { useSave } from "./save.js";
 
 export function HoursPage() {
   const { t } = useI18n();
-  const hours = useQuery(hoursQuery);
+  // un hotel no tiene horario por día (entrada y salida van en las políticas): solo sus cierres
+  const business = useQuery(businessQuery);
+  const stay = useBookingModelState() === "stay";
+  const ready = business.isSuccess;
+  const hours = useQuery({ ...hoursQuery, enabled: ready && !stay });
   return (
     <>
-      <PageHeader title={t.nav.hours} subtitle={t.cfg.hours.subtitle} perSite />
+      <PageHeader title={t.nav.hours} subtitle={stay ? t.stay.hoursSubtitle : t.cfg.hours.subtitle} perSite />
       <ReadOnlyNote />
       <div className="flex flex-col gap-10">
-        <Loaded query={hours}>{(h) => <WeeklyHours initial={h} />}</Loaded>
+        {!ready || stay ? null : <Loaded query={hours}>{(h) => <WeeklyHours initial={h} />}</Loaded>}
         <Closures />
       </div>
     </>
@@ -55,8 +60,14 @@ function Closures() {
   const c = t.cfg.hours;
   const canEdit = useCanEdit();
   const closures = useQuery(closuresQuery);
-  const staff = useQuery(staffQuery);
+  // quienes pueden cerrar: las habitaciones de un hotel, el equipo en los demás (la API del otro modelo responde 409)
+  const loaded = useQuery(businessQuery).isSuccess;
+  const stay = useBookingModelState() === "stay";
+  const team = useQuery({ ...staffQuery, enabled: loaded && !stay });
+  const rooms = useQuery({ ...roomsQuery, enabled: stay });
+  const staff = stay ? rooms : team;
   const { current } = useSite();
+  const wholeBusiness = stay ? t.stay.wholeHotel : c.wholeBusiness;
   // sus ausencias valen en todos sus sitios; aquí, quienes atienden en este
   const here = (staff.data ?? []).filter((m) => !current || m.locationIds.includes(current.id));
   const [from, setFrom] = useState("");
@@ -93,7 +104,7 @@ function Closures() {
     });
   };
 
-  const who = (id: string | null) => (id ? (staff.data?.find((m) => m.id === id)?.name ?? "—") : c.wholeBusiness);
+  const who = (id: string | null) => (id ? (staff.data?.find((m) => m.id === id)?.name ?? "—") : wholeBusiness);
   const range = (cl: Closure) =>
     cl.from === cl.to ? formatDate(`${cl.from}T12:00:00`, locale) : `${formatDate(`${cl.from}T12:00:00`, locale)} – ${formatDate(`${cl.to}T12:00:00`, locale)}`;
 
@@ -143,7 +154,7 @@ function Closures() {
               </Field>
               <Field id="closure-who" label={c.who}>
                 <Select id="closure-who" value={staffId} onChange={(e) => setStaffId(e.target.value)}>
-                  <option value="">{c.wholeBusiness}</option>
+                  <option value="">{wholeBusiness}</option>
                   {here.map((m) => (
                     <option key={m.id} value={m.id}>
                       {m.name}
