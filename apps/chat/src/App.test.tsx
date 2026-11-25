@@ -18,6 +18,7 @@ const INFO = {
   welcome: { es: "¡Hola! Soy el asistente del Salón Aurora.", en: "Hi! I'm Salón Aurora's assistant." },
   logoUrl: null,
   privacy: false,
+  bookingModel: "staff",
 };
 
 type Sse = [event: string, data: object][];
@@ -84,6 +85,38 @@ describe("chat público", () => {
     const shell = screen.getByRole("main");
     expect(shell.classList.contains("chat-backdrop")).toBe(true);
     expect(shell.dataset).toMatchObject({ tint: "true", texture: "dots" });
+  });
+
+  it("sin bienvenida propia, el texto habla de una hora, una mesa o una habitación según el rubro", async () => {
+    const noWelcome = { ...INFO, welcome: { es: null, en: null } };
+    for (const [bookingModel, text] of [
+      ["staff", /¿En qué te ayudo\?/],
+      ["table", /cancelar una mesa/],
+      ["stay", /cancelar una habitación/],
+    ] as const) {
+      mockApi({ info: json({ ...noWelcome, bookingModel }) });
+      render(<App slug={SLUG} />);
+      expect(await screen.findByText(text)).toBeTruthy();
+      cleanup();
+    }
+  });
+
+  it("en inglés y con una API vieja sin bookingModel usa el texto de siempre", async () => {
+    const { bookingModel: _omit, ...old } = INFO;
+    Object.defineProperty(navigator, "languages", { value: ["en-US"], configurable: true });
+    mockApi({ info: json({ ...old, welcome: { es: null, en: null } }) });
+    render(<App slug={SLUG} />);
+    expect(await screen.findByText("Hi! I'm Salón Aurora's assistant. How can I help?")).toBeTruthy();
+    cleanup();
+    mockApi({ info: json({ ...INFO, welcome: { es: null, en: null }, bookingModel: "stay" }) });
+    render(<App slug={SLUG} />);
+    expect(await screen.findByText(/book, change or cancel a room/)).toBeTruthy();
+  });
+
+  it("un negocio con bienvenida propia la conserva sea cual sea el rubro", async () => {
+    mockApi({ info: json({ ...INFO, bookingModel: "stay" }) });
+    render(<App slug={SLUG} />);
+    expect(await screen.findByText(INFO.welcome.es)).toBeTruthy();
   });
 
   it("al escribir abre la sesión, muestra la respuesta en partes y separa lo que dice antes y después de una herramienta", async () => {

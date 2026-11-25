@@ -1,5 +1,5 @@
 import type Anthropic from "@anthropic-ai/sdk";
-import type { CountryCode, CurrencyCode } from "@hablahora/contracts";
+import { BOOKING_MODELS, type BookingModel, type CountryCode, type CurrencyCode } from "@hablahora/contracts";
 import { randomBytes } from "node:crypto";
 import type { Tx } from "../db/tenant.js";
 
@@ -30,6 +30,8 @@ export interface AgentSettings {
   currency: CurrencyCode;
   /** nombre del rubro en español (el prompt va en español) */
   businessType: string;
+  /** cómo se reserva en este rubro: define las herramientas y la sección de reservas del prompt */
+  bookingModel: BookingModel;
   locationName: string;
   timezone: string;
   tone: "warm" | "professional" | "brief";
@@ -139,7 +141,7 @@ function mapConversation(r: any): ConversationRow {
 
 export async function getAgentSettings(tx: Tx, locationId: string): Promise<AgentSettings | null> {
   const { rows } = await tx.query(
-    `SELECT t.name AS tenant_name, l.public_name, t.country, t.currency, bt.name_es AS business_type, l.name AS location_name, l.timezone,
+    `SELECT t.name AS tenant_name, l.public_name, t.country, t.currency, bt.name_es AS business_type, bt.booking_model, l.name AS location_name, l.timezone,
             l.agent_tone, l.agent_instructions, l.agent_instructions_en, l.agent_handoff, l.agent_handoff_en,
             l.default_locale,
             coalesce(t.agent_model, (SELECT default_model FROM platform_settings)) AS model
@@ -149,12 +151,17 @@ export async function getAgentSettings(tx: Tx, locationId: string): Promise<Agen
   );
   const r = rows[0];
   if (!r) return null;
+  // un modelo desconocido es un error de datos: no se adivina cuál usar
+  if (!(BOOKING_MODELS as readonly string[]).includes(r.booking_model)) {
+    throw new Error(`Modelo de reserva desconocido: ${String(r.booking_model)}`);
+  }
   return {
     tenantName: r.tenant_name,
     publicName: r.public_name,
     country: r.country,
     currency: r.currency,
     businessType: r.business_type,
+    bookingModel: r.booking_model,
     locationName: r.location_name,
     timezone: r.timezone,
     tone: r.agent_tone ?? "warm",

@@ -1,13 +1,8 @@
 import { z } from "zod";
 import { ChatSettings } from "./chat.js";
-import { Country, Currency, Id, LocalDate, LocalTime, Locale, Slug, TimeZone, WeeklySchedule } from "./common.js";
+import { BookingModel, Country, Currency, Id, LocalDate, LocalTime, Locale, Slug, TimeZone, WeeklySchedule } from "./common.js";
 
 // ---------- Negocio ----------
-
-/** 'staff': citas con una persona; 'table': mesas; 'stay': habitaciones por noche (alojamiento). */
-export const BOOKING_MODELS = ["staff", "table", "stay"] as const;
-export const BookingModel = z.enum(BOOKING_MODELS);
-export type BookingModel = z.infer<typeof BookingModel>;
 
 const LabelPair = z.object({ one: z.string().trim().min(1, "Escribe el nombre").max(40), other: z.string().trim().min(1, "Escribe el nombre").max(40) }).strict();
 

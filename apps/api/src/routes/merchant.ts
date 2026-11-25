@@ -24,6 +24,8 @@ import {
   TablePatch,
   StaffReply,
   StaffStatus,
+  formatMoney,
+  type CurrencyCode,
   type ErrorReason,
   type WebChatInfo,
 } from "@hablahora/contracts";
@@ -314,12 +316,24 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
     if (!result.ok) return failure(reply, result.reason);
     const booking = await run(req, (tx) => read.getBooking(tx, result.booking.id));
     if (notice && opts.email) {
+      const currency = result.booking.currency as CurrencyCode;
       const message = bookingNoticeEmail(notice, result.notice, {
         serviceName: booking.service.name,
         date: booking.date,
         time: booking.time,
         staffName: booking.staff?.name,
         partySize: booking.partySize,
+        // alojamiento: salida, noches y total, tal como los calculó el servidor al reservar
+        ...(booking.endDate
+          ? {
+              endDate: booking.endDate,
+              endTime: booking.endTime,
+              nights: booking.nights ?? undefined,
+              guests: booking.partySize,
+              pricePerNight: result.booking.unitPrice != null ? formatMoney(result.booking.unitPrice, currency) : null,
+              total: booking.totalPrice != null ? formatMoney(booking.totalPrice, currency) : null,
+            }
+          : {}),
       });
       // si el correo falla, la reserva ya quedó hecha: solo se registra
       if (message) await opts.email.send(message).catch((err) => req.log.warn({ err }, "no se pudo avisar al cliente"));

@@ -37,7 +37,7 @@ export type {
   CustomerNotice,
   BookingChange,
 } from "./booking/service.js";
-export { bookingAlertEmail, bookingNoticeEmail, type BookingAlert, type BookingNoticeKind } from "./email/booking-notice.js";
+export { bookingAlertEmail, bookingNoticeEmail, type BookingAlert, type BookingNoticeKind, type StayNoticeFields } from "./email/booking-notice.js";
 export { bookingTools, saveCustomerContactTool, emailCodeTools, handleBookingTool, dateContextLine } from "./agent/tools.js";
 export { AgentRunner, requestHumanTool, errorReplyText, type LlmClient, type AgentEvent, type Effort } from "./agent/runner.js";
 export {

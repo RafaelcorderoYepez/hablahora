@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { PaletteId } from "./chat.js";
-import { BookingModel, PoliciesBase, StayTime, StaffLabel, stayTimesIssue, stayTimesOk } from "./config.js";
+import { BookingModel } from "./common.js";
+import { PoliciesBase, StayTime, StaffLabel, stayTimesIssue, stayTimesOk } from "./config.js";
 import { Country, Currency, Id, LocalTime, Locale, Slug, TimeZone, Weekday } from "./common.js";
 
 // ---------- Consola del owner (plataforma) ----------

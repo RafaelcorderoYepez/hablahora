@@ -248,6 +248,15 @@ export interface StaffStayAvailability {
   alternatives: StayDates[];
 }
 
+/** Un tipo de habitación tal como lo ve el agente. */
+export interface StayCatalogItem {
+  service: ServiceRow;
+  /** la mayor capacidad entre sus habitaciones activas (0 si no tiene) */
+  maxGuests: number;
+  checkInTime: string;
+  checkOutTime: string;
+}
+
 export class BookingError extends Error {
   constructor(
     public code: "service_not_found" | "location_not_found" | "invalid_input",
@@ -312,6 +321,29 @@ export class BookingService {
 
   async listServices(ctx: ConversationContext): Promise<ServiceRow[]> {
     return withTenant(this.db, ctx.tenantId, (tx) => listServices(tx, ctx.locationId));
+  }
+
+  /**
+   * Catálogo de habitaciones para el agente: cada tipo con su capacidad máxima (la mayor entre sus
+   * habitaciones activas) y las horas de entrada y salida de su política. Solo tipos de habitación.
+   */
+  async listStayCatalog(ctx: ConversationContext): Promise<StayCatalogItem[]> {
+    return withTenant(this.db, ctx.tenantId, async (tx) => {
+      const services = (await listServices(tx, ctx.locationId)).filter((s) => s.resourceKind === "room");
+      const resources = await getResources(tx, ctx.locationId);
+      const items: StayCatalogItem[] = [];
+      for (const service of services) {
+        const policy = await getPolicy(tx, ctx.locationId, service.id);
+        const caps = resources.filter((r) => r.isActive && service.resourceIds.includes(r.id)).map((r) => r.capacityMax);
+        items.push({
+          service,
+          maxGuests: caps.length ? Math.max(...caps) : 0,
+          checkInTime: policy.checkInTime,
+          checkOutTime: policy.checkOutTime,
+        });
+      }
+      return items;
+    });
   }
 
   async checkAvailability(ctx: ConversationContext, input: AvailabilityInput) {

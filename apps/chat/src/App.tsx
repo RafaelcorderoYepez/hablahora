@@ -57,7 +57,7 @@ export function App({ slug, embedded = false }: { slug: string; embedded?: boole
   }
 
   const { info } = chat.state;
-  const welcome = info.welcome[chat.locale] ?? t.welcome(info.name);
+  const welcome = info.welcome[chat.locale] ?? t.welcome(info.name, info.bookingModel ?? "staff");
   return (
     <Shell tint={info.tint} texture={info.texture}>
       <Header
