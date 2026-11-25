@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { PaletteId } from "./chat.js";
-import { BookingModel, Policies, StaffLabel } from "./config.js";
+import { BookingModel, PoliciesBase, StayTime, StaffLabel, stayTimesIssue, stayTimesOk } from "./config.js";
 import { Country, Currency, Id, LocalTime, Locale, Slug, TimeZone, Weekday } from "./common.js";
 
 // ---------- Consola del owner (plataforma) ----------
@@ -46,6 +46,9 @@ export type PlanInput = z.infer<typeof PlanInput>;
 
 const Minutes = z.number().int().min(5).max(720);
 
+/** en la unidad mínima de cada moneda (pesos y centavos) */
+const TypePrice = z.object({ CLP: z.number().int().min(0).max(10_000_000), USD: z.number().int().min(0).max(10_000_000) }).strict();
+
 const TypeService = z
   .object({
     name: z.string().trim().min(1, "Escribe el nombre").max(120),
@@ -55,10 +58,7 @@ const TypeService = z
     durationMin: Minutes,
     bufferAfterMin: z.number().int().min(0).max(240).optional(),
     /** en la unidad mínima de cada moneda (pesos y centavos); null = sin precio */
-    price: z
-      .object({ CLP: z.number().int().min(0).max(10_000_000), USD: z.number().int().min(0).max(10_000_000) })
-      .strict()
-      .nullable(),
+    price: TypePrice.nullable(),
     /** mesas: duración según el tamaño del grupo (de menor a mayor) */
     durationRules: z
       .array(z.object({ partyMax: z.number().int().min(1).max(500), minutes: Minutes }).strict())
@@ -79,9 +79,33 @@ const TypeTable = z
   .strict()
   .refine((t) => t.capacityMin <= t.capacityMax, { message: "El mínimo no puede superar al máximo", path: ["capacityMax"] });
 
-/** Lo que recibe un negocio nuevo del rubro: horario, políticas, estilo del chat, servicios y mesas. */
+/** Alojamiento: un tipo de habitación y cuántas habitaciones iguales se crean ("Doble 1", "Doble 2"…). */
+const TypeRoomType = z
+  .object({
+    name: z.string().trim().min(1, "Escribe el nombre").max(120),
+    nameEn: z.string().trim().min(1, "Escribe el nombre").max(120),
+    description: z.string().trim().max(1000).optional(),
+    descriptionEn: z.string().trim().max(1000).optional(),
+    /** huéspedes que caben en cada habitación */
+    capacity: z.number().int().min(1).max(20),
+    count: z.number().int().min(1).max(50),
+    /** las habitaciones se llaman "<prefijo> <n>" (solo el prefijo si es una) */
+    roomPrefix: z.string().trim().min(1, "Escribe el nombre").max(40),
+    /** por noche; null = sin precio */
+    pricePerNight: TypePrice.nullable(),
+    minNights: z.number().int().min(1).max(60).default(1),
+    maxNights: z.number().int().min(1).max(60).nullable().default(null),
+  })
+  .strict()
+  .refine((r) => r.maxNights === null || r.minNights <= r.maxNights, {
+    message: "Las noches mínimas no pueden superar a las máximas",
+    path: ["minNights"],
+  });
+
+/** Lo que recibe un negocio nuevo del rubro: horario, políticas, estilo del chat, servicios y mesas (o habitaciones). */
 export const BusinessTypeDefaults = z
   .object({
+    /** staff y mesas; no aplica al alojamiento */
     hours: z
       .object({
         weekdays: z
@@ -93,19 +117,68 @@ export const BusinessTypeDefaults = z
         end: LocalTime,
       })
       .strict()
-      .refine((h) => h.start < h.end, { message: "La apertura debe ser antes del cierre", path: ["end"] }),
+      .refine((h) => h.start < h.end, { message: "La apertura debe ser antes del cierre", path: ["end"] })
+      .optional(),
     // los mismos topes que las políticas del negocio (opcionales aquí): un rubro no puede sembrar
     // un valor que después el negocio no pueda guardar desde su consola
-    policies: Policies.extend({
-      maxPartySize: Policies.shape.maxPartySize.optional(),
-      pacingMaxCovers: Policies.shape.pacingMaxCovers.optional(),
+    // (las horas de entrada y salida van en `stay`, no aquí)
+    policies: PoliciesBase.omit({ checkInTime: true, checkOutTime: true }).extend({
+      maxPartySize: PoliciesBase.shape.maxPartySize.optional(),
+      pacingMaxCovers: PoliciesBase.shape.pacingMaxCovers.optional(),
     }),
     chat: z.object({ palette: PaletteId.exclude(["custom"]) }).strict(),
-    services: z.array(TypeService).max(30),
+    /** staff y mesas */
+    services: z.array(TypeService).max(30).optional(),
     tables: z.array(TypeTable).max(100).optional(),
+    /** alojamiento: horas de entrada y salida */
+    stay: z
+      .object({ checkInTime: StayTime, checkOutTime: StayTime })
+      .strict()
+      .refine(stayTimesOk, stayTimesIssue)
+      .optional(),
+    /** alojamiento: tipos de habitación */
+    roomTypes: z.array(TypeRoomType).max(30).optional(),
   })
   .strict();
 export type BusinessTypeDefaults = z.infer<typeof BusinessTypeDefaults>;
+
+/** Cuántas habitaciones crea el rubro (la suma de los `count`). */
+export function roomTotal(roomTypes: BusinessTypeDefaults["roomTypes"]): number {
+  return (roomTypes ?? []).reduce((n, t) => n + t.count, 0);
+}
+
+export const MAX_TYPE_ROOMS = 200;
+
+/**
+ * Lo que un rubro debe (y no debe) traer según su modelo de reserva. Un solo lugar para la
+ * entrada de la consola (`BusinessTypeInput`) y para aplicar el rubro a un negocio: un rubro
+ * dañado en la base falla igual por los dos caminos.
+ */
+export function validateDefaultsForModel(
+  model: BookingModel,
+  d: BusinessTypeDefaults,
+): { path: (string | number)[]; message: string }[] {
+  const issues: { path: (string | number)[]; message: string }[] = [];
+  const bad = (key: keyof BusinessTypeDefaults, message: string) => issues.push({ path: ["defaults", key], message });
+  const tables = d.tables ?? [];
+  if (model === "stay") {
+    if (!d.stay) bad("stay", "Indica las horas de entrada y salida");
+    if (!d.roomTypes?.length) bad("roomTypes", "Agrega al menos un tipo de habitación");
+    if (d.hours) bad("hours", "Un rubro de alojamiento no lleva horario diario");
+    if (d.services) bad("services", "Un rubro de alojamiento no lleva servicios: usa tipos de habitación");
+    if (tables.length) bad("tables", "Un rubro de alojamiento no lleva mesas");
+    if (roomTotal(d.roomTypes) > MAX_TYPE_ROOMS) bad("roomTypes", `Máximo ${MAX_TYPE_ROOMS} habitaciones`);
+    return issues;
+  }
+  if (!d.hours) bad("hours", "Indica el horario");
+  if (!d.services) bad("services", "Agrega los servicios");
+  if (d.stay) bad("stay", "Solo los rubros de alojamiento llevan horas de entrada y salida");
+  if (d.roomTypes) bad("roomTypes", "Solo los rubros de alojamiento llevan habitaciones");
+  if (model === "staff" && tables.length) bad("tables", "Un rubro con profesionales no lleva mesas");
+  if (model === "table" && !tables.length) bad("tables", "Agrega al menos una mesa");
+  if (tableTotal(tables) > 100) bad("tables", "Máximo 100 mesas");
+  return issues;
+}
 
 /** Cuántas mesas crea el rubro (la suma de los `count`). */
 export function tableTotal(tables: BusinessTypeDefaults["tables"]): number {
@@ -134,16 +207,7 @@ export const BusinessTypeInput = z
   })
   .strict()
   .superRefine((t, ctx) => {
-    const tables = t.defaults.tables ?? [];
-    if (t.bookingModel === "staff" && tables.length) {
-      ctx.addIssue({ code: "custom", path: ["defaults", "tables"], message: "Un rubro con profesionales no lleva mesas" });
-    }
-    if (t.bookingModel === "table" && !tables.length) {
-      ctx.addIssue({ code: "custom", path: ["defaults", "tables"], message: "Agrega al menos una mesa" });
-    }
-    if (tableTotal(tables) > 100) {
-      ctx.addIssue({ code: "custom", path: ["defaults", "tables"], message: "Máximo 100 mesas" });
-    }
+    for (const issue of validateDefaultsForModel(t.bookingModel, t.defaults)) ctx.addIssue({ code: "custom", ...issue });
   });
 export type BusinessTypeInput = z.infer<typeof BusinessTypeInput>;
 

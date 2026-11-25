@@ -1,5 +1,20 @@
 export { findAvailableSlots, serviceDurationMin, dayWindows } from "./slots.js";
 export * from "./types.js";
+export {
+  findAvailableRooms,
+  stayNights,
+  stayInstants,
+  maxBufferMinutes,
+  addDays,
+  isCalendarDate,
+  MIN_STAY_NIGHTS,
+  MAX_STAY_NIGHTS,
+  MAX_STAY_GUESTS,
+  type StayQuery,
+  type StayResult,
+  type StayDates,
+  type NoStayReason,
+} from "./stays.js";
 export { withTenant, type Db } from "./db/tenant.js";
 export { BookingService, BookingError, normalizePhone, normalizeEmail } from "./booking/service.js";
 export type {
@@ -10,6 +25,13 @@ export type {
   SaveContactResult,
   StaffContext,
   ManualBookingInput,
+  ManualStayInput,
+  StayAvailability,
+  StayAvailabilityInput,
+  StayHoldInput,
+  StayHoldResult,
+  StayRescheduleResult,
+  StaffStayAvailability,
   StaffActionFailure,
   StaffActionResult,
   CustomerNotice,

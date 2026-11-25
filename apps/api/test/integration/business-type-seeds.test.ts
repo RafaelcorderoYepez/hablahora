@@ -1,4 +1,4 @@
-import { BusinessTypeDefaults, tableTotal } from "@hablahora/contracts";
+import { BusinessTypeDefaults, roomTotal, tableTotal, validateDefaultsForModel } from "@hablahora/contracts";
 import { createBusinessRecords } from "@hablahora/core";
 import { randomUUID } from "node:crypto";
 import pg from "pg";
@@ -77,8 +77,11 @@ describe("rubros sembrados", () => {
         expect(t.staff_label[lang].one, `${t.key} staff_label ${lang}`).toBeTruthy();
         expect(t.staff_label[lang].other, `${t.key} staff_label ${lang}`).toBeTruthy();
       }
-      expect(["staff", "table"]).toContain(t.booking_model);
-      if (t.booking_model === "table") expect(tableTotal(parsed.data.tables), t.key).toBeGreaterThan(0);
+      expect(["staff", "table", "stay"]).toContain(t.booking_model);
+      // lo que pide su modelo (horario y servicios, mesas o habitaciones)
+      expect(validateDefaultsForModel(t.booking_model, parsed.data), t.key).toEqual([]);
+      if (t.booking_model === "stay") expect(roomTotal(parsed.data.roomTypes), t.key).toBeGreaterThan(0);
+      else if (t.booking_model === "table") expect(tableTotal(parsed.data.tables), t.key).toBeGreaterThan(0);
       else expect(parsed.data.tables ?? [], t.key).toHaveLength(0);
     }
   });
@@ -92,9 +95,16 @@ describe("rubros sembrados", () => {
           const tenant = (await q.query("SELECT currency FROM tenants WHERE id = $1", [tenantId])).rows[0];
           expect(tenant.currency, `${t.key} ${c.country}`).toBe(c.currency);
 
-          const svc = (await q.query("SELECT name, price FROM services WHERE tenant_id = $1 ORDER BY name", [tenantId])).rows;
-          expect(svc, `${t.key} ${c.country}: servicios`).toHaveLength(defaults.services.length);
-          for (const d of defaults.services) {
+          const svc = (await q.query("SELECT name, price, resource_kind FROM services WHERE tenant_id = $1 ORDER BY name", [tenantId])).rows;
+          // alojamiento: los "servicios" son los tipos de habitación (precio por noche)
+          const offered =
+            t.booking_model === "stay"
+              ? (defaults.roomTypes ?? []).map((r) => ({ name: r.name, price: r.pricePerNight }))
+              : (defaults.services ?? []);
+          expect(svc, `${t.key} ${c.country}: servicios`).toHaveLength(offered.length);
+          const kindOf = { staff: "staff", table: "table", stay: "room" } as const;
+          for (const s of svc) expect(s.resource_kind, `${t.key}: tipo de servicio`).toBe(kindOf[t.booking_model as keyof typeof kindOf]);
+          for (const d of offered) {
             const row = svc.find((s) => s.name === d.name);
             expect(row, `${t.key}: ${d.name}`).toBeTruthy();
             // el precio se toma de la moneda del negocio; sin precio en el rubro, queda vacío
@@ -106,9 +116,13 @@ describe("rubros sembrados", () => {
             expect(res.filter((r) => r.kind === "staff"), `${t.key}: profesional`).toHaveLength(1);
             const rules = await q.query("SELECT weekday FROM availability_rules WHERE tenant_id = $1", [tenantId]);
             expect(rules.rowCount, `${t.key}: horario`).toBeGreaterThan(0);
+          } else if (t.booking_model === "stay") {
+            expect(res.filter((r) => r.kind === "room"), `${t.key}: habitaciones`).toHaveLength(roomTotal(defaults.roomTypes));
+            const rules = await q.query("SELECT 1 FROM availability_rules WHERE tenant_id = $1", [tenantId]);
+            expect(rules.rowCount, `${t.key}: sin horario diario`).toBe(0);
           } else {
             const tables = res.filter((r) => r.kind === "table");
-            expect(tables, `${t.key}: mesas`).toHaveLength(tableTotal(defaults.tables));
+            expect(tables, `${t.key} ${c.country}: mesas`).toHaveLength(tableTotal(defaults.tables));
           }
         });
       }
@@ -120,7 +134,7 @@ describe("rubros sembrados", () => {
     expect(t).toBeTruthy();
     expect(t.is_active).toBe(true);
     expect(t.booking_model).toBe("staff");
-    expect(BusinessTypeDefaults.parse(t.defaults).hours.weekdays).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    expect(BusinessTypeDefaults.parse(t.defaults).hours?.weekdays).toEqual([0, 1, 2, 3, 4, 5, 6]);
     const { tenantId } = await create(t.id, t.key, COUNTRIES[0]);
     await inTenant(tenantId, async (q) => {
       expect((await q.query("SELECT 1 FROM services WHERE tenant_id = $1", [tenantId])).rowCount).toBe(4);

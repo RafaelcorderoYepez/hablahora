@@ -22,8 +22,8 @@ import { businessTimezone, listLocationRefs, localDate, localTime, MerchantError
 // ---------------------------------------------------------------------
 
 const BOOKING_SELECT = `
-  SELECT b.id, b.starts_at, b.ends_at, b.status, b.source, b.conversation_id, b.notes, b.guest_name, b.party_size, b.created_at,
-         s.id AS service_id, s.name AS service_name,
+  SELECT b.id, b.starts_at, b.ends_at, b.status, b.source, b.conversation_id, b.notes, b.guest_name, b.party_size, b.created_at, b.nights, b.unit_price,
+         s.id AS service_id, s.name AS service_name, s.resource_kind,
          l.id AS location_id, l.name AS location_name,
          r.id AS staff_id, r.name AS staff_name,
          c.id AS customer_id, c.name AS customer_name, c.phone_e164, c.email
@@ -156,6 +156,8 @@ export async function getBooking(tx: Tx, id: string): Promise<MerchantBooking> {
 }
 
 function mapBooking(r: any, zone: string): MerchantBooking {
+  // alojamiento: la salida es otra fecha y el total sale del precio por noche congelado al reservar
+  const stay = r.resource_kind === "room";
   return {
     id: r.id,
     date: localDate(r.starts_at, zone),
@@ -171,6 +173,10 @@ function mapBooking(r: any, zone: string): MerchantBooking {
     partySize: r.party_size,
     conversationId: r.conversation_id,
     notes: r.notes,
+    endDate: stay ? localDate(r.ends_at, zone) : null,
+    nights: stay ? r.nights : null,
+    unitPrice: stay ? r.unit_price : null,
+    totalPrice: stay && r.unit_price != null && r.nights != null ? r.unit_price * r.nights : null,
     createdAt: r.created_at.toISOString(),
   };
 }

@@ -1,6 +1,7 @@
 import {
   BusinessTypeDefaults,
   ChatSettings,
+  validateDefaultsForModel,
   type BusinessType,
   type BusinessTypeInput,
   type CurrencyCode,
@@ -35,6 +36,12 @@ function mapType(r: any, defaults: BusinessTypeDefaults): BusinessType {
 /** Lo guardado no se arregla en silencio: un rubro dañado se ve y se corrige desde la consola. */
 function invalid(r: any): MerchantError {
   return new MerchantError("unprocessable", `El rubro "${r.key}" tiene datos inválidos: corrígelo en la consola de la plataforma`, "type_invalid");
+}
+
+/** Los datos del rubro: bien formados y con lo que pide su modelo de reserva; si no, null. */
+function parseDefaults(model: BusinessType["bookingModel"], raw: unknown): BusinessTypeDefaults | null {
+  const parsed = BusinessTypeDefaults.safeParse(raw);
+  return parsed.success && !validateDefaultsForModel(model, parsed.data).length ? parsed.data : null;
 }
 
 /** Para el listado: un rubro dañado se muestra igual (con los datos tal cual) para poder corregirlo. */
@@ -115,9 +122,9 @@ export async function deleteBusinessType(db: Db, id: string): Promise<void> {
 export async function loadApplicableType(db: Db | Tx, id: string): Promise<BusinessType> {
   const { rows } = await db.query(`${TYPE_SQL} WHERE b.id = $1`, [id]);
   if (!rows[0]) throw new MerchantError("not_found", "Rubro no encontrado", "type_not_found");
-  const parsed = BusinessTypeDefaults.safeParse(rows[0].defaults);
-  if (!parsed.success) throw invalid(rows[0]);
-  return mapType(rows[0], parsed.data);
+  const defaults = parseDefaults(rows[0].booking_model, rows[0].defaults);
+  if (!defaults) throw invalid(rows[0]);
+  return mapType(rows[0], defaults);
 }
 
 /**
@@ -132,15 +139,16 @@ export async function applyBusinessType(
   a: { tenantId: string; locationId: string; type: BusinessType; ownerName: string; currency: CurrencyCode },
 ): Promise<void> {
   const { tenantId, locationId, type, currency } = a;
-  const d = BusinessTypeDefaults.safeParse(type.defaults);
-  if (!d.success) throw invalid({ key: type.key });
-  const { hours, policies, services, tables } = d.data;
+  const d = parseDefaults(type.bookingModel, type.defaults);
+  if (!d) throw invalid({ key: type.key });
+  const { hours, policies, services, tables, stay, roomTypes } = d;
 
-  for (const weekday of hours.weekdays) {
+  // alojamiento: sin horario diario (la estadía va de una fecha a otra)
+  for (const weekday of hours?.weekdays ?? []) {
     await tx.query(
       `INSERT INTO availability_rules (tenant_id, location_id, resource_id, weekday, start_time, end_time)
        VALUES ($1, $2, NULL, $3, $4, $5)`,
-      [tenantId, locationId, weekday, hours.start, hours.end],
+      [tenantId, locationId, weekday, hours!.start, hours!.end],
     );
   }
 
@@ -148,7 +156,8 @@ export async function applyBusinessType(
   await tx.query(
     `UPDATE booking_policies
         SET slot_interval_min = $3, min_lead_time_min = $4, max_advance_days = $5, cancel_cutoff_min = $6,
-            auto_confirm = $7, max_party_size = $8, pacing_max_covers = $9
+            auto_confirm = $7, max_party_size = $8, pacing_max_covers = $9,
+            check_in_time = coalesce($10::time, check_in_time), check_out_time = coalesce($11::time, check_out_time)
       WHERE tenant_id = $1 AND location_id = $2 AND service_id IS NULL`,
     [
       tenantId,
@@ -160,6 +169,8 @@ export async function applyBusinessType(
       policies.autoConfirm,
       policies.maxPartySize ?? null,
       policies.pacingMaxCovers ?? null,
+      stay?.checkInTime ?? null,
+      stay?.checkOutTime ?? null,
     ],
   );
 
@@ -167,8 +178,13 @@ export async function applyBusinessType(
     `UPDATE locations SET chat_settings = $2::jsonb,
             agent_instructions = coalesce($3, agent_instructions), agent_instructions_en = coalesce($4, agent_instructions_en)
       WHERE id = $1`,
-    [locationId, JSON.stringify(ChatSettings.parse({ palette: d.data.chat.palette })), type.agentInstructionsEs || null, type.agentInstructionsEn || null],
+    [locationId, JSON.stringify(ChatSettings.parse({ palette: d.chat.palette })), type.agentInstructionsEs || null, type.agentInstructionsEn || null],
   );
+
+  if (type.bookingModel === "stay") {
+    await applyRoomTypes(tx, { tenantId, locationId, currency }, roomTypes ?? []);
+    return;
+  }
 
   const kind = type.bookingModel === "table" ? "table" : "staff";
   const resourceIds: string[] = [];
@@ -193,7 +209,7 @@ export async function applyBusinessType(
     }
   }
 
-  for (const s of services) {
+  for (const s of services ?? []) {
     const svc = await tx.query(
       `INSERT INTO services (tenant_id, location_id, name, name_en, description, description_en, resource_kind,
                              duration_min, buffer_after_min, duration_rules, price)
@@ -222,3 +238,45 @@ export async function applyBusinessType(
   }
 }
 
+/**
+ * Alojamiento: cada tipo de habitación es un servicio (kind 'room') y cada habitación un recurso
+ * (kind 'room'), ligada solo a su propio tipo. La duración (1440 min) es un relleno: la columna es
+ * obligatoria pero una estadía se mide en noches.
+ */
+async function applyRoomTypes(
+  tx: Tx,
+  a: { tenantId: string; locationId: string; currency: CurrencyCode },
+  roomTypes: NonNullable<BusinessTypeDefaults["roomTypes"]>,
+): Promise<void> {
+  let order = 1;
+  for (const t of roomTypes) {
+    const svc = await tx.query(
+      `INSERT INTO services (tenant_id, location_id, name, name_en, description, description_en, resource_kind,
+                             duration_min, buffer_after_min, price, min_nights, max_nights)
+       VALUES ($1, $2, $3, $4, $5, $6, 'room', 1440, 0, $7, $8, $9) RETURNING id`,
+      [
+        a.tenantId,
+        a.locationId,
+        t.name,
+        t.nameEn,
+        t.description || null,
+        t.descriptionEn || null,
+        t.pricePerNight ? t.pricePerNight[a.currency] : null,
+        t.minNights,
+        t.maxNights,
+      ],
+    );
+    for (let n = 1; n <= t.count; n++) {
+      const room = await tx.query(
+        `INSERT INTO resources (tenant_id, location_id, kind, name, capacity_min, capacity_max, sort_order)
+         VALUES ($1, $2, 'room', $3, 1, $4, $5) RETURNING id`,
+        [a.tenantId, a.locationId, t.count > 1 ? `${t.roomPrefix} ${n}` : t.roomPrefix, t.capacity, order++],
+      );
+      await tx.query("INSERT INTO service_resources (service_id, resource_id, tenant_id) VALUES ($1, $2, $3)", [
+        svc.rows[0].id,
+        room.rows[0].id,
+        a.tenantId,
+      ]);
+    }
+  }
+}

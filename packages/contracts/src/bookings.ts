@@ -83,3 +83,62 @@ export const StaffAvailability = z.object({
   times: z.array(z.object({ time: LocalTime, staffIds: z.array(Id) })),
 });
 export type StaffAvailability = z.infer<typeof StaffAvailability>;
+
+// ---------- Alojamiento (modelo "stay"): habitaciones por noche ----------
+
+/** Huéspedes de una estadía. */
+const Guests = z.number().int().min(1).max(20);
+
+/** Noches: entre 1 y 60 (el servidor lo vuelve a comprobar). */
+const stayDatesOk = (d: { checkIn: string; checkOut: string }) => {
+  const nights = (Date.parse(`${d.checkOut}T00:00:00Z`) - Date.parse(`${d.checkIn}T00:00:00Z`)) / 86_400_000;
+  return nights >= 1 && nights <= 60;
+};
+const stayDatesIssue = { message: "La salida debe ser entre 1 y 60 noches después de la entrada", path: ["checkOut"] };
+
+/** POST /api/merchant/stays: reserva de una habitación creada por el equipo (queda confirmada). */
+export const StayBookingCreate = z
+  .object({
+    serviceId: Id,
+    checkIn: LocalDate,
+    checkOut: LocalDate,
+    guests: Guests,
+    /** habitación concreta; sin indicar, la más ajustada que esté libre */
+    roomId: Id.nullish(),
+    /** sitio donde se atiende; sin indicar, el elegido en la consola */
+    locationId: Id.optional(),
+    customer: BookingCustomerInput,
+    notes: Notes.nullish(),
+  })
+  .strict()
+  .refine(stayDatesOk, stayDatesIssue);
+export type StayBookingCreate = z.infer<typeof StayBookingCreate>;
+
+/** POST /api/merchant/stays/:id/reschedule */
+export const StayReschedule = z
+  .object({
+    checkIn: LocalDate,
+    checkOut: LocalDate,
+    roomId: Id.nullish(),
+    /** sin indicar: los huéspedes que ya tenía la reserva */
+    guests: Guests.optional(),
+  })
+  .strict()
+  .refine(stayDatesOk, stayDatesIssue);
+export type StayReschedule = z.infer<typeof StayReschedule>;
+
+/** Querystring: GET /api/merchant/stay-availability?serviceId=…&checkIn=…&checkOut=…&guests=… */
+export const StayAvailabilityQuery = z
+  .object({
+    serviceId: Id,
+    checkIn: LocalDate,
+    checkOut: LocalDate,
+    /** querystring: llega como texto */
+    guests: z.coerce.number().int().min(1).max(20).default(1),
+    locationId: Id.optional(),
+    /** al mover una reserva: sus noches actuales cuentan como libres */
+    bookingId: Id.optional(),
+  })
+  .strict()
+  .refine(stayDatesOk, stayDatesIssue);
+export type StayAvailabilityQuery = z.infer<typeof StayAvailabilityQuery>;

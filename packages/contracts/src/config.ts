@@ -1,10 +1,11 @@
 import { z } from "zod";
 import { ChatSettings } from "./chat.js";
-import { Country, Currency, Id, LocalDate, Locale, Slug, TimeZone, WeeklySchedule } from "./common.js";
+import { Country, Currency, Id, LocalDate, LocalTime, Locale, Slug, TimeZone, WeeklySchedule } from "./common.js";
 
 // ---------- Negocio ----------
 
-export const BOOKING_MODELS = ["staff", "table"] as const;
+/** 'staff': citas con una persona; 'table': mesas; 'stay': habitaciones por noche (alojamiento). */
+export const BOOKING_MODELS = ["staff", "table", "stay"] as const;
 export const BookingModel = z.enum(BOOKING_MODELS);
 export type BookingModel = z.infer<typeof BookingModel>;
 
@@ -127,6 +128,9 @@ export const Service = z.object({
   staffIds: z.array(Id),
   /** duración según el grupo; vacío = siempre `durationMin` */
   durationRules: z.array(DurationRule),
+  /** alojamiento: noches mínimas y máximas por reserva de este tipo de habitación (null = sin tope) */
+  minNights: z.number().int().nullable(),
+  maxNights: z.number().int().nullable(),
 });
 export type Service = z.infer<typeof Service>;
 
@@ -141,8 +145,18 @@ const serviceFields = {
   active: z.boolean(),
   staffIds: z.array(Id).max(200),
   durationRules: DurationRules,
+  minNights: z.number().int().min(1).max(60).nullable(),
+  maxNights: z.number().int().min(1).max(60).nullable(),
 };
 
+const nightsOk = (s: { minNights?: number | null; maxNights?: number | null }) =>
+  s.minNights == null || s.maxNights == null || s.minNights <= s.maxNights;
+const nightsIssue = { message: "Las noches mínimas no pueden superar a las máximas", path: ["minNights"] };
+
+/**
+ * En un negocio de alojamiento el servicio es un tipo de habitación y su precio es por noche;
+ * `durationMin` no se usa (el servidor lo fija; se pide por compatibilidad con los otros modelos).
+ */
 export const ServiceCreate = z
   .object({
     ...serviceFields,
@@ -153,11 +167,14 @@ export const ServiceCreate = z
     price: serviceFields.price.default(null),
     active: serviceFields.active.default(true),
     durationRules: serviceFields.durationRules.default([]),
+    minNights: serviceFields.minNights.default(null),
+    maxNights: serviceFields.maxNights.default(null),
   })
-  .strict();
+  .strict()
+  .refine(nightsOk, nightsIssue);
 export type ServiceCreate = z.infer<typeof ServiceCreate>;
 
-export const ServicePatch = z.object(serviceFields).partial().strict();
+export const ServicePatch = z.object(serviceFields).partial().strict().refine(nightsOk, nightsIssue);
 export type ServicePatch = z.infer<typeof ServicePatch>;
 
 // ---------- Equipo ----------
@@ -265,6 +282,49 @@ export const TablePatch = z
   .refine(capacityOk, capacityIssue);
 export type TablePatch = z.infer<typeof TablePatch>;
 
+// ---------- Habitaciones (modelo de alojamiento) ----------
+
+/** Una habitación del negocio: un recurso de tipo 'room'; sus "servicios" son los tipos de habitación. */
+export const Room = z.object({
+  id: Id,
+  name: z.string(),
+  /** huéspedes que caben */
+  capacity: z.number().int(),
+  active: z.boolean(),
+  /** tipos de habitación a los que pertenece en el sitio elegido */
+  serviceIds: z.array(Id),
+  locationIds: z.array(Id),
+});
+export type Room = z.infer<typeof Room>;
+
+const RoomCapacity = z.number().int().min(1).max(20);
+
+export const RoomCreate = z
+  .object({
+    name: z.string().trim().min(1).max(120),
+    capacity: RoomCapacity,
+    active: z.boolean().default(true),
+    /** tipos de habitación del sitio elegido */
+    serviceIds: z.array(Id).max(200).default([]),
+    /** sin indicar: el sitio elegido */
+    locationIds: LocationIds.optional(),
+  })
+  .strict();
+export type RoomCreate = z.infer<typeof RoomCreate>;
+
+export const RoomPatch = z
+  .object({
+    name: z.string().trim().min(1).max(120),
+    capacity: RoomCapacity,
+    active: z.boolean(),
+    /** reemplaza los tipos del sitio elegido (los de otros sitios no cambian) */
+    serviceIds: z.array(Id).max(200),
+    locationIds: LocationIds,
+  })
+  .partial()
+  .strict();
+export type RoomPatch = z.infer<typeof RoomPatch>;
+
 // ---------- Horario del local y cierres ----------
 
 export const Hours = z.object({ schedule: WeeklySchedule }).strict();
@@ -298,24 +358,37 @@ export type ClosureCreate = z.infer<typeof ClosureCreate>;
 
 // ---------- Políticas ----------
 
-export const Policies = z
+/** Hora de entrada o salida ("HH:mm"); las 00:00 no se permiten (caen en un salto de horario de verano). */
+export const StayTime = LocalTime.refine((t) => t !== "00:00", "Las 00:00 no se permiten");
+
+/** La salida es antes que la entrada: el mismo día se puede limpiar y recibir a otro huésped. */
+export const stayTimesOk = (t: { checkInTime?: string; checkOutTime?: string }) =>
+  t.checkInTime === undefined || t.checkOutTime === undefined || t.checkOutTime < t.checkInTime;
+export const stayTimesIssue = { message: "La hora de salida debe ser antes que la de entrada", path: ["checkOutTime"] };
+
+/** Sin refinamientos: los rubros reutilizan esta forma (`extend`/`omit`). */
+export const PoliciesBase = z
   .object({
     /** cada cuánto se ofrecen horarios (minutos) */
     slotIntervalMin: z.union([z.literal(5), z.literal(10), z.literal(15), z.literal(20), z.literal(30), z.literal(60)]),
     /** anticipación mínima para reservar (minutos) */
     minLeadTimeMin: z.number().int().min(0).max(10_080),
     /** hasta cuántos días hacia adelante se puede reservar */
-    maxAdvanceDays: z.number().int().min(1).max(365),
+    maxAdvanceDays: z.number().int().min(1).max(730),
     /** hasta cuántos minutos antes se puede cancelar o mover */
-    cancelCutoffMin: z.number().int().min(0).max(10_080),
+    cancelCutoffMin: z.number().int().min(0).max(20_160),
     /** true: la reserva queda confirmada; false: queda pendiente hasta que el negocio la confirme */
     autoConfirm: z.boolean(),
     /** modelo de mesas: personas máximas por reserva (null = sin límite) */
     maxPartySize: z.number().int().min(1).max(50).nullable(),
     /** modelo de mesas: comensales que pueden empezar en un mismo intervalo (null = sin límite) */
     pacingMaxCovers: z.number().int().min(1).max(500).nullable(),
+    /** alojamiento: hora de entrada y de salida del sitio (sin indicar, no cambian). No mueven reservas ya hechas. */
+    checkInTime: StayTime.optional(),
+    checkOutTime: StayTime.optional(),
   })
   .strict();
+export const Policies = PoliciesBase.refine(stayTimesOk, stayTimesIssue);
 export type Policies = z.infer<typeof Policies>;
 
 // ---------- Canal web ----------

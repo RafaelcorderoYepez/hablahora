@@ -81,6 +81,12 @@ export const ErrorReason = z.enum([
   "in_past",
   "booking_not_allowed",
   "invalid_customer",
+  // alojamiento
+  "min_nights",
+  "max_nights",
+  "invalid_dates",
+  "outside_booking_window",
+  "buffer_too_long",
   // bandeja de paso a humano
   "not_in_handoff",
   "channel_not_supported",

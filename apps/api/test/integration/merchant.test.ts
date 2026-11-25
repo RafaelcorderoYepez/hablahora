@@ -383,6 +383,9 @@ describe("horario, cierres y políticas", () => {
       autoConfirm: true,
       maxPartySize: null,
       pacingMaxCovers: null,
+      // alojamiento: valores por defecto del sitio (el PUT sin ellos no los cambia)
+      checkInTime: "15:00",
+      checkOutTime: "11:00",
     });
     const put = await send(v, "PUT", "/api/merchant/policies", {
       slotIntervalMin: 30,

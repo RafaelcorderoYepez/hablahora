@@ -16,7 +16,10 @@ export async function getReadiness(tx: Tx): Promise<Readiness> {
                  JOIN service_resources sr ON sr.service_id = s.id
                  JOIN resources r ON r.id = sr.resource_id
                 WHERE s.location_id = $1 AND s.is_active AND r.is_active) AS services,
-       EXISTS (SELECT 1 FROM availability_rules WHERE location_id = $1 AND resource_id IS NULL) AS hours,
+       -- un negocio de alojamiento no tiene horario diario: las horas de entrada y salida ya están en sus políticas
+       (EXISTS (SELECT 1 FROM availability_rules WHERE location_id = $1 AND resource_id IS NULL)
+        OR coalesce((SELECT bt.booking_model = 'stay' FROM tenants t JOIN business_types bt ON bt.id = t.business_type_id
+                      WHERE t.id = current_setting('app.tenant_id')::uuid), false)) AS hours,
        (SELECT web_chat_slug IS NOT NULL FROM locations WHERE id = $1) AS web_chat_slug,
        (SELECT coalesce(btrim(agent_instructions), '') <> '' FROM locations WHERE id = $1) AS agent_knowledge`,
     [loc.id],

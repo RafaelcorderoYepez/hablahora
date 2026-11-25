@@ -497,6 +497,9 @@ function failure(reply: FastifyReply, reason: StaffActionFailure) {
     in_past: [422, "in_past", "El horario ya pasó"],
     staff_not_found: [422, "staff_not_found", "Ese profesional no hace este servicio"],
     invalid_customer: [422, "invalid_customer", "Indica el nombre y un teléfono o email válidos"],
+    min_nights: [422, "min_nights", "La estadía es más corta que el mínimo de noches de esta habitación"],
+    max_nights: [422, "max_nights", "La estadía supera el máximo de noches de esta habitación"],
+    invalid_dates: [422, "invalid_dates", "Las fechas de entrada y salida no son válidas"],
   };
   const [status, r, message] = map[reason];
   const error = status === 404 ? "not_found" : status === 409 ? "conflict" : "unprocessable";

@@ -56,6 +56,11 @@ export const MerchantBooking = z.object({
   notes: z.string().nullable(),
   /** personas de la reserva (mesas); 1 en el modelo de profesionales */
   partySize: z.number().int(),
+  /** alojamiento: fecha local de salida, noches, precio por noche y total (null en los otros modelos o sin precio) */
+  endDate: LocalDate.nullable(),
+  nights: z.number().int().nullable(),
+  unitPrice: z.number().int().nullable(),
+  totalPrice: z.number().int().nullable(),
   createdAt: z.string(),
 });
 export type MerchantBooking = z.infer<typeof MerchantBooking>;
