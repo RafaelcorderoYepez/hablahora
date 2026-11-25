@@ -115,7 +115,7 @@ describe("API de rubros", () => {
     const p = await as("platformAdmin");
     const list = (await p.get("/api/platform/business-types")).json().map((t: unknown) => BusinessType.parse(t));
     expect(list.map((t: BusinessType) => t.key)).toEqual(
-      expect.arrayContaining(["salon", "barberia", "clinica", "estetica", "tecnologia", "restaurante"]),
+      expect.arrayContaining(["salon", "barberia", "clinica", "estetica", "tecnologia", "restaurante", "hotel-servicios"]),
     );
     // otros archivos de tests comparten la base: se compara con el conteo real (incluye al Salón Aurora)
     const salon = await admin.query("SELECT count(*)::int AS n FROM tenants WHERE business_type_id = $1", [await typeId("salon")]);
