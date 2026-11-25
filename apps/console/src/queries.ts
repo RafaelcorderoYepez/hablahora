@@ -23,7 +23,10 @@ import type {
   LocationList,
   Policies,
   Readiness,
+  Room,
   Service,
+  StayAvailability,
+  StaysCalendar,
   Staff,
   Table,
   WebChatInfo,
@@ -103,6 +106,8 @@ export const servicesAtQuery = (locationId: string | null) =>
 export const staffQuery = queryOptions({ queryKey: ["staff"], queryFn: () => api<Staff[]>("/api/merchant/staff") });
 /** Mesas (solo negocios del modelo de mesas: en los demás la API responde 409). */
 export const tablesQuery = queryOptions({ queryKey: ["tables"], queryFn: () => api<Table[]>("/api/merchant/tables") });
+/** Habitaciones (solo negocios de alojamiento: en los demás la API responde 409). */
+export const roomsQuery = queryOptions({ queryKey: ["rooms"], queryFn: () => api<Room[]>("/api/merchant/rooms") });
 export const hoursQuery = queryOptions({ queryKey: ["hours"], queryFn: () => api<Hours>("/api/merchant/hours") });
 export const closuresQuery = queryOptions({ queryKey: ["closures"], queryFn: () => api<Closure[]>("/api/merchant/closures") });
 export const policiesQuery = queryOptions({ queryKey: ["policies"], queryFn: () => api<Policies>("/api/merchant/policies") });
@@ -137,6 +142,28 @@ export const availabilityQuery = (q: { serviceId: string; date: string; staffId?
   queryOptions({
     queryKey: ["availability", q],
     queryFn: () => api<StaffAvailability>(`/api/merchant/availability?${params({ ...q, partySize: q.partySize ? String(q.partySize) : undefined })}`),
+    staleTime: 0,
+  });
+
+/** El calendario de habitaciones (alojamiento): ventana de fechas, de un sitio o de toda la empresa. */
+export const staysCalendarQuery = (from: string, to: string, locationId?: string) =>
+  queryOptions({
+    queryKey: ["stays-calendar", from, to, locationId ?? null],
+    queryFn: () => api<StaysCalendar>(`/api/merchant/stays/calendar?${params({ from, to, locationId })}`),
+  });
+
+/** Habitaciones libres entre dos fechas (al mover, `bookingId` cuenta sus noches actuales como libres). */
+export const stayAvailabilityQuery = (q: {
+  serviceId: string;
+  checkIn: string;
+  checkOut: string;
+  guests: number;
+  bookingId?: string;
+  locationId?: string;
+}) =>
+  queryOptions({
+    queryKey: ["availability", "stay", q],
+    queryFn: () => api<StayAvailability>(`/api/merchant/stay-availability?${params({ ...q, guests: String(q.guests) })}`),
     staleTime: 0,
   });
 

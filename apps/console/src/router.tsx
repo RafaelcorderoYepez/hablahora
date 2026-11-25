@@ -10,6 +10,7 @@ import {
 } from "@tanstack/react-router";
 import { ApiError } from "./api.js";
 import { AppShell } from "./components/AppShell.js";
+import { ByModel, ModelOnly } from "./components/ModelGuard.js";
 import { meQuery } from "./queries.js";
 import { ChooseBusinessPage } from "./routes/ChooseBusiness.js";
 import { ForgotPage } from "./routes/Forgot.js";
@@ -18,6 +19,8 @@ import { InvitationPage } from "./routes/Invitation.js";
 import { LoginPage } from "./routes/Login.js";
 import { ResetPage } from "./routes/Reset.js";
 import { AgendaPage } from "./routes/Agenda.js";
+import { RoomsPage } from "./routes/Rooms.js";
+import { StayCalendarPage } from "./routes/StayCalendar.js";
 import { AgentPage } from "./routes/Agent.js";
 import { BookingsPage, type BookingsSearch } from "./routes/Bookings.js";
 import { ConversationPage } from "./routes/Conversation.js";
@@ -186,13 +189,15 @@ const text = (v: unknown, re?: RegExp) => (typeof v === "string" && v && (!re ||
 const agendaRoute = createRoute({
   getParentRoute: parent,
   path: "/agenda",
-  validateSearch: (s: Record<string, unknown>): { date?: string } => {
+  // `date`: el día de la agenda por horas; `from`: el primer día del calendario de habitaciones
+  validateSearch: (s: Record<string, unknown>): { date?: string; from?: string } => {
     const date = text(s.date, DATE);
-    return date ? { date } : {};
+    const from = text(s.from, DATE);
+    return { ...(date ? { date } : {}), ...(from ? { from } : {}) };
   },
   component: function Agenda() {
-    const { date } = agendaRoute.useSearch();
-    return <AgendaPage date={date} />;
+    const { date, from } = agendaRoute.useSearch();
+    return <ByModel stay={<StayCalendarPage from={from} />} other={<AgendaPage date={date} />} />;
   },
 });
 
@@ -261,8 +266,9 @@ const appRoutes = [
   createRoute({ getParentRoute: parent, path: "/usuarios", component: UsersPage }),
   createRoute({ getParentRoute: parent, path: "/negocio", component: BusinessPage }),
   createRoute({ getParentRoute: parent, path: "/servicios", component: ServicesPage }),
-  createRoute({ getParentRoute: parent, path: "/equipo", component: StaffPage }),
-  createRoute({ getParentRoute: parent, path: "/mesas", component: TablesPage }),
+  createRoute({ getParentRoute: parent, path: "/equipo", component: () => <ModelOnly model="staff"><StaffPage /></ModelOnly> }),
+  createRoute({ getParentRoute: parent, path: "/mesas", component: () => <ModelOnly model="table"><TablesPage /></ModelOnly> }),
+  createRoute({ getParentRoute: parent, path: "/habitaciones", component: () => <ModelOnly model="stay"><RoomsPage /></ModelOnly> }),
   createRoute({ getParentRoute: parent, path: "/horario", component: HoursPage }),
   createRoute({ getParentRoute: parent, path: "/politicas", component: PoliciesPage }),
   createRoute({ getParentRoute: parent, path: "/agente", component: AgentPage }),

@@ -1,13 +1,30 @@
-import { useQuery } from "@tanstack/react-query";
 import type { BookingModel } from "@hablahora/contracts";
-import { businessQuery, staffQuery, tablesQuery } from "./queries.js";
+import { useQuery } from "@tanstack/react-query";
+import { businessQuery, roomsQuery, staffQuery, tablesQuery } from "./queries.js";
 
-/** Cómo reserva este negocio: con profesionales ("staff") o con mesas ("table"). Sin cargar, profesionales. */
-export function useBookingModel(enabled = true): BookingModel {
-  return useQuery({ ...businessQuery, enabled }).data?.businessType?.bookingModel ?? "staff";
+const MODELS = ["staff", "table", "stay"] as const satisfies readonly BookingModel[];
+
+/** Un modelo que la consola conoce; cualquier otro valor es un error, no "profesionales". */
+export function asBookingModel(value: unknown): BookingModel {
+  if ((MODELS as readonly unknown[]).includes(value)) return value as BookingModel;
+  throw new Error(`Modelo de reserva desconocido: ${String(value)}`);
 }
 
-/** Quien atiende, sin importar si es un profesional o una mesa (lo que la agenda y los servicios eligen). */
+/**
+ * Cómo reserva este negocio: con profesionales ("staff"), mesas ("table") o habitaciones por noche
+ * ("stay"); `undefined` mientras el negocio no carga (lo que la consola decide según el modelo espera).
+ */
+export function useBookingModelState(enabled = true): BookingModel | undefined {
+  const model = useQuery({ ...businessQuery, enabled }).data?.businessType?.bookingModel;
+  return model === undefined ? undefined : asBookingModel(model);
+}
+
+/** El modelo del negocio; sin cargar todavía, profesionales (el comportamiento de siempre). */
+export function useBookingModel(enabled = true): BookingModel {
+  return useBookingModelState(enabled) ?? "staff";
+}
+
+/** Quien atiende, sin importar si es un profesional, una mesa o una habitación (lo que la agenda y los servicios eligen). */
 export interface Resource {
   id: string;
   name: string;
@@ -16,13 +33,14 @@ export interface Resource {
 }
 
 /**
- * Los recursos del negocio según su modelo: mesas o equipo. Solo se pide la lista que corresponde
- * (la API de mesas responde 409 en un negocio de profesionales). Mientras el negocio no carga,
- * se asume el equipo, como siempre.
+ * Los recursos del negocio según su modelo: equipo, mesas o habitaciones. Solo se pide la lista que
+ * corresponde (la API de los otros modelos responde 409). Mientras el negocio no carga, se asume
+ * el equipo, como siempre.
  */
 export function useResources(): Resource[] {
   const model = useBookingModel();
   const staff = useQuery({ ...staffQuery, enabled: model === "staff" }).data;
   const tables = useQuery({ ...tablesQuery, enabled: model === "table" }).data;
-  return (model === "table" ? tables : staff) ?? [];
+  const rooms = useQuery({ ...roomsQuery, enabled: model === "stay" }).data;
+  return (model === "stay" ? rooms : model === "table" ? tables : staff) ?? [];
 }

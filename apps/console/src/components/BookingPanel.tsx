@@ -1,73 +1,24 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { CustomerSearchResult, MerchantBooking, Service } from "@hablahora/contracts";
-import { Badge, Button, cn, Field, Input, Select, Textarea } from "@hablahora/ui";
+import { useQuery } from "@tanstack/react-query";
+import type { MerchantBooking, Service } from "@hablahora/contracts";
+import { Button, cn, Field, Input, Select, Textarea } from "@hablahora/ui";
 import { Link } from "@tanstack/react-router";
-import { useState, type ReactNode } from "react";
-import { toast } from "sonner";
+import { useState } from "react";
 import { hasStarted } from "../agenda.js";
-import { ApiError, errorText } from "../api.js";
-import { useI18n, type Locale } from "../i18n.js";
+import { hasEnded } from "../stay-calendar.js";
+import { ApiError } from "../api.js";
+import { useI18n } from "../i18n.js";
 import { useBookingModel, useResources } from "../booking-model.js";
-import { availabilityQuery, customersQuery, locationsQuery, servicesAtQuery, write } from "../queries.js";
+import { availabilityQuery, locationsQuery, servicesAtQuery, write } from "../queries.js";
 import { useStaffLabel } from "../staff-label.js";
+import { bookingName, formatDay, Row, StatusBadge, useBookingAction } from "./booking-ui.js";
+import { CustomerFields, useCustomerChoice } from "./CustomerFields.js";
+import { MoveStayForm, StayRows } from "./StayPanel.js";
 
 // ---------------------------------------------------------------------
-// Apoyo
+// Lo que comparten el detalle y los formularios está en booking-ui.tsx
 // ---------------------------------------------------------------------
 
-type Tone = "neutral" | "success" | "warning" | "info" | "danger";
-
-export const STATUS_TONE: Record<string, Tone> = {
-  hold: "warning",
-  pending: "warning",
-  confirmed: "success",
-  seated: "info",
-  completed: "info",
-  no_show: "danger",
-  cancelled: "neutral",
-  expired: "neutral",
-};
-
-/** A nombre de quién es: la persona para la que se reservó o, si no se indicó, el cliente. */
-export function bookingName(b: Pick<MerchantBooking, "guestName" | "customer">): string | null {
-  return b.guestName ?? b.customer?.name ?? null;
-}
-
-export function StatusBadge({ status }: { status: string }) {
-  const { t } = useI18n();
-  return <Badge tone={STATUS_TONE[status] ?? "neutral"}>{t.agenda.status[status] ?? status}</Badge>;
-}
-
-/** "miércoles, 14 de octubre" en el idioma de la consola (la fecha ya es la local del negocio). */
-export function formatDay(date: string, locale: Locale, opts: Intl.DateTimeFormatOptions = { weekday: "long", day: "numeric", month: "long" }) {
-  return new Intl.DateTimeFormat(locale === "en" ? "en-US" : "es", { ...opts, timeZone: "UTC" }).format(new Date(`${date}T12:00:00Z`));
-}
-
-/** Acción sobre una reserva: aviso, errores en el idioma de la consola y la agenda y el listado al día. */
-export function useBookingAction<TInput>(fn: (input: TInput) => Promise<MerchantBooking>, successText: string, onDone?: (b: MerchantBooking) => void) {
-  const { t } = useI18n();
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: fn,
-    onSuccess: async (booking) => {
-      await Promise.all(
-        [["agenda"], ["bookings"], ["availability"]].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
-      );
-      toast.success(successText);
-      onDone?.(booking);
-    },
-    onError: (err) => toast.error(errorText(err, t.agenda.errors, t.common.genericError)),
-  });
-}
-
-function Row({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="grid grid-cols-[7rem_1fr] gap-3 py-2.5">
-      <dt className="text-sm text-muted">{label}</dt>
-      <dd className="min-w-0 break-words">{children}</dd>
-    </div>
-  );
-}
+export { BLOCK_TONE, bookingName, formatDay, Row, STATUS_TONE, StatusBadge, useBookingAction } from "./booking-ui.js";
 
 // ---------------------------------------------------------------------
 // Detalle de una reserva
@@ -92,6 +43,7 @@ export function BookingDetails({
   const [mode, setMode] = useState<"view" | "move" | "cancel">("view");
   const [reason, setReason] = useState("");
   const multiSite = (useQuery(locationsQuery).data?.items.length ?? 0) > 1;
+  const stay = useBookingModel() === "stay";
   const id = booking.id;
 
   const confirm = useBookingAction(() => write<MerchantBooking>("POST", `/api/merchant/bookings/${id}/confirm`), a.confirmed, onChange);
@@ -106,10 +58,18 @@ export function BookingDetails({
     onClose,
   );
 
-  if (mode === "move") return <MoveForm booking={booking} onDone={onClose} onBack={() => setMode("view")} />;
+  if (mode === "move") {
+    return stay ? (
+      <MoveStayForm booking={booking} onDone={onClose} onBack={() => setMode("view")} />
+    ) : (
+      <MoveForm booking={booking} onDone={onClose} onBack={() => setMode("view")} />
+    );
+  }
 
   const active = ["hold", "pending", "confirmed"].includes(booking.status);
+  // las horas de una reserva son su inicio; en una estadía, la entrada (y la salida es `endDate` + `endTime`)
   const started = hasStarted(booking, timezone);
+  const ended = stay && hasEnded(booking, timezone);
   const busy = confirm.isPending || status.isPending || cancel.isPending;
   const c = booking.customer;
 
@@ -124,16 +84,22 @@ export function BookingDetails({
         {booking.guestName && c?.name ? <p className="text-sm text-muted">{a.bookedBy(c.name)}</p> : null}
       </div>
       <dl className="flex flex-col divide-y divide-line">
-        <Row label={a.when}>
-          <span className="block first-letter:uppercase">{formatDay(booking.date, locale)}</span>
-          <span className="block tabular-nums">
-            {booking.time}–{booking.endTime}
-          </span>
-        </Row>
-        <Row label={a.service}>{booking.service.name}</Row>
-        {multiSite ? <Row label={t.sites.where}>{booking.location.name}</Row> : null}
-        {booking.partySize > 1 ? <Row label={a.people}>{booking.partySize}</Row> : null}
-        <Row label={staffLabel.one}>{booking.staff?.name ?? "—"}</Row>
+        {stay ? (
+          <StayRows booking={booking} multiSite={multiSite} />
+        ) : (
+          <>
+            <Row label={a.when}>
+              <span className="block first-letter:uppercase">{formatDay(booking.date, locale)}</span>
+              <span className="block tabular-nums">
+                {booking.time}–{booking.endTime}
+              </span>
+            </Row>
+            <Row label={a.service}>{booking.service.name}</Row>
+            {multiSite ? <Row label={t.sites.where}>{booking.location.name}</Row> : null}
+            {booking.partySize > 1 ? <Row label={a.people}>{booking.partySize}</Row> : null}
+            <Row label={staffLabel.one}>{booking.staff?.name ?? "—"}</Row>
+          </>
+        )}
         <Row label={a.contact}>
           {c?.phone || c?.email ? (
             <span className="flex flex-col">
@@ -185,15 +151,16 @@ export function BookingDetails({
               {a.confirm}
             </Button>
           ) : null}
+          {/* en una estadía, atendida solo cuando termina (la salida) y no llegó desde la entrada */}
+          {(stay ? ended : started) && ["pending", "confirmed", "completed", "no_show"].includes(booking.status) ? (
+            <Button variant="outline" disabled={busy || booking.status === "completed"} onClick={() => status.mutate("completed")}>
+              {a.markCompleted}
+            </Button>
+          ) : null}
           {started && ["pending", "confirmed", "completed", "no_show"].includes(booking.status) ? (
-            <>
-              <Button variant="outline" disabled={busy || booking.status === "completed"} onClick={() => status.mutate("completed")}>
-                {a.markCompleted}
-              </Button>
-              <Button variant="outline" disabled={busy || booking.status === "no_show"} onClick={() => status.mutate("no_show")}>
-                {a.markNoShow}
-              </Button>
-            </>
+            <Button variant="outline" disabled={busy || booking.status === "no_show"} onClick={() => status.mutate("no_show")}>
+              {stay ? t.stay.panel.noShow : a.markNoShow}
+            </Button>
           ) : null}
           {booking.status === "pending" || booking.status === "confirmed" ? (
             <Button variant="outline" disabled={busy} onClick={() => setMode("move")}>
@@ -408,8 +375,6 @@ function MoveForm({ booking, onDone, onBack }: { booking: MerchantBooking; onDon
 // Nueva reserva
 // ---------------------------------------------------------------------
 
-type CustomerChoice = CustomerSearchResult["items"][number];
-
 /** Reserva hecha por el equipo: servicio, profesional, hora y cliente (existente o nuevo). */
 export function NewBookingForm({
   initial,
@@ -435,13 +400,9 @@ export function NewBookingForm({
     // una mesa se reserva para un grupo: de a dos por defecto
     party: table ? "2" : "1",
   });
-  const [customerMode, setCustomerMode] = useState<"search" | "new">("search");
-  const [query, setQuery] = useState("");
-  const [picked, setPicked] = useState<CustomerChoice | null>(null);
-  const [contact, setContact] = useState({ name: "", phone: "", email: "" });
+  const customer = useCustomerChoice();
   const [notes, setNotes] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const found = useQuery(customersQuery(query.trim()));
 
   const create = useBookingAction(
     () =>
@@ -454,10 +415,7 @@ export function NewBookingForm({
         outsideHours: slot.outsideHours,
         ...(table ? { partySize: partyNumber(slot.party) } : {}),
         notes: notes.trim() || null,
-        customer:
-          customerMode === "search" && picked
-            ? { id: picked.id }
-            : { name: contact.name.trim(), phone: contact.phone.trim() || null, email: contact.email.trim() || null },
+        customer: customer.body(),
       }),
     a.created,
     onDone,
@@ -467,11 +425,7 @@ export function NewBookingForm({
     e.preventDefault();
     const next: Record<string, string> = {};
     if (!slot.time || (table && partyNumber(slot.party) === undefined)) next.time = a.pickTime;
-    if (customerMode === "search" && !picked) next.customer = a.pickCustomer;
-    if (customerMode === "new") {
-      if (!contact.name.trim()) next.name = a.nameRequired;
-      if (!contact.phone.trim() && !contact.email.trim()) next.phone = a.contactRequired;
-    }
+    Object.assign(next, customer.problems());
     setErrors(next);
     if (Object.keys(next).length === 0 && service) {
       create.mutate(undefined, {
@@ -528,68 +482,7 @@ export function NewBookingForm({
         error={errors.time}
       />
 
-      <fieldset className="flex flex-col gap-3">
-        <legend className="mb-1 text-sm font-semibold">{a.customer}</legend>
-        {customerMode === "search" ? (
-          picked ? (
-            <div className="flex items-center gap-3 rounded-lg border border-line px-3 py-2">
-              <span className="min-w-0 flex-1">
-                <span className="block font-semibold">{picked.name ?? "—"}</span>
-                <span className="block truncate text-sm text-muted">{[picked.phone, picked.email].filter(Boolean).join(" · ")}</span>
-              </span>
-              <Button variant="outline" size="sm" onClick={() => setPicked(null)}>
-                {a.change}
-              </Button>
-            </div>
-          ) : (
-            <>
-              <Field id="new-customer-search" label={a.searchCustomer} hint={a.searchHint} error={errors.customer}>
-                <Input id="new-customer-search" type="search" autoComplete="off" value={query} onChange={(e) => setQuery(e.target.value)} />
-              </Field>
-              {query.trim().length >= 2 && found.data ? (
-                found.data.items.length ? (
-                  <ul className="flex flex-col divide-y divide-line rounded-lg border border-line">
-                    {found.data.items.map((c) => (
-                      <li key={c.id}>
-                        <button
-                          type="button"
-                          className="w-full px-3 py-2 text-left hover:bg-bg focus-visible:outline-2 focus-visible:outline-accent"
-                          onClick={() => setPicked(c)}
-                        >
-                          <span className="block font-semibold">{c.name ?? "—"}</span>
-                          <span className="block truncate text-sm text-muted">{[c.phone, c.email].filter(Boolean).join(" · ")}</span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="text-sm text-muted">{a.noMatches}</p>
-                )
-              ) : null}
-              <Button variant="outline" size="sm" className="self-start" onClick={() => setCustomerMode("new")}>
-                {a.newCustomer}
-              </Button>
-            </>
-          )
-        ) : (
-          <>
-            <Field id="new-name" label={a.name} error={errors.name}>
-              <Input id="new-name" autoComplete="off" value={contact.name} onChange={(e) => setContact({ ...contact, name: e.target.value })} />
-            </Field>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field id="new-phone" label={a.phone} error={errors.phone}>
-                <Input id="new-phone" type="tel" autoComplete="off" value={contact.phone} onChange={(e) => setContact({ ...contact, phone: e.target.value })} />
-              </Field>
-              <Field id="new-email" label={a.email}>
-                <Input id="new-email" type="email" autoComplete="off" value={contact.email} onChange={(e) => setContact({ ...contact, email: e.target.value })} />
-              </Field>
-            </div>
-            <Button variant="outline" size="sm" className="self-start" onClick={() => setCustomerMode("search")}>
-              {a.existingCustomer}
-            </Button>
-          </>
-        )}
-      </fieldset>
+      <CustomerFields choice={customer} errors={errors} />
 
       <Field id="new-notes" label={a.notes} hint={t.cfg.common.optional}>
         <Textarea id="new-notes" rows={2} maxLength={500} value={notes} onChange={(e) => setNotes(e.target.value)} />

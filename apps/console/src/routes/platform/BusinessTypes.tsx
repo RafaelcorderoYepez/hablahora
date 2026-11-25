@@ -82,6 +82,20 @@ interface TableDraft {
   capacityMax: string;
   count: string;
 }
+interface RoomTypeDraft {
+  name: string;
+  nameEn: string;
+  description: string;
+  descriptionEn: string;
+  capacity: string;
+  count: string;
+  roomPrefix: string;
+  noPrice: boolean;
+  clp: string;
+  usd: string;
+  minNights: string;
+  maxNights: string;
+}
 interface Draft {
   key: string;
   nameEs: string;
@@ -108,6 +122,9 @@ interface Draft {
   agentEn: string;
   services: ServiceDraft[];
   tables: TableDraft[];
+  checkInTime: string;
+  checkOutTime: string;
+  roomTypes: RoomTypeDraft[];
 }
 
 const SLOT_INTERVALS = [5, 10, 15, 20, 30, 60];
@@ -122,6 +139,21 @@ const EMPTY_SERVICE: ServiceDraft = {
   clp: "",
   usd: "",
   rules: [],
+};
+
+const EMPTY_ROOM_TYPE: RoomTypeDraft = {
+  name: "",
+  nameEn: "",
+  description: "",
+  descriptionEn: "",
+  capacity: "2",
+  count: "1",
+  roomPrefix: "",
+  noPrice: false,
+  clp: "",
+  usd: "",
+  minNights: "1",
+  maxNights: "",
 };
 
 function toDraft(bt: BusinessType | null): Draft {
@@ -168,6 +200,22 @@ function toDraft(bt: BusinessType | null): Draft {
       capacityMax: String(x.capacityMax),
       count: x.count ? String(x.count) : "",
     })),
+    checkInTime: d?.stay?.checkInTime ?? "15:00",
+    checkOutTime: d?.stay?.checkOutTime ?? "11:00",
+    roomTypes: (d?.roomTypes ?? []).map((r) => ({
+      name: r.name,
+      nameEn: r.nameEn,
+      description: r.description ?? "",
+      descriptionEn: r.descriptionEn ?? "",
+      capacity: String(r.capacity),
+      count: String(r.count),
+      roomPrefix: r.roomPrefix,
+      noPrice: r.pricePerNight === null,
+      clp: r.pricePerNight ? formatMoneyInput(r.pricePerNight.CLP, "CLP") : "",
+      usd: r.pricePerNight ? formatMoneyInput(r.pricePerNight.USD, "USD") : "",
+      minNights: String(r.minNights),
+      maxNights: r.maxNights === null ? "" : String(r.maxNights),
+    })),
   };
 }
 
@@ -176,12 +224,70 @@ const int = (s: string): number | null => (s.trim() === "" ? null : /^\d+$/.test
 
 function toInput(f: Draft): unknown {
   const money = (s: string, c: "CLP" | "USD") => parseMoney(s, c) ?? Number.NaN;
-  const table = f.bookingModel === "table";
+  const model = f.bookingModel;
+  const table = model === "table";
+  const stay = model === "stay";
+  const policies = {
+    slotIntervalMin: Number(f.slotIntervalMin),
+    minLeadTimeMin: int(f.minLeadTimeMin) ?? Number.NaN,
+    maxAdvanceDays: int(f.maxAdvanceDays) ?? Number.NaN,
+    cancelCutoffMin: int(f.cancelCutoffMin) ?? Number.NaN,
+    autoConfirm: f.autoConfirm,
+    maxPartySize: int(f.maxPartySize),
+    // el ritmo de comensales es de las mesas
+    ...(stay ? {} : { pacingMaxCovers: int(f.pacingMaxCovers) }),
+  };
+  // cada modelo lleva lo suyo: horario y servicios (profesionales y mesas) o entrada, salida y habitaciones
+  const defaults = stay
+    ? {
+        policies,
+        chat: { palette: f.palette },
+        stay: { checkInTime: f.checkInTime, checkOutTime: f.checkOutTime },
+        roomTypes: f.roomTypes.map((r) => ({
+          name: r.name,
+          nameEn: r.nameEn,
+          ...(r.description.trim() ? { description: r.description } : {}),
+          ...(r.descriptionEn.trim() ? { descriptionEn: r.descriptionEn } : {}),
+          capacity: int(r.capacity) ?? Number.NaN,
+          count: int(r.count) ?? Number.NaN,
+          roomPrefix: r.roomPrefix,
+          pricePerNight: r.noPrice ? null : { CLP: money(r.clp, "CLP"), USD: money(r.usd, "USD") },
+          minNights: int(r.minNights) ?? 1,
+          maxNights: int(r.maxNights),
+        })),
+      }
+    : {
+        hours: { weekdays: f.weekdays, start: f.start, end: f.end },
+        policies,
+        chat: { palette: f.palette },
+        services: f.services.map((s) => ({
+          name: s.name,
+          nameEn: s.nameEn,
+          description: s.description,
+          descriptionEn: s.descriptionEn,
+          durationMin: int(s.durationMin) ?? Number.NaN,
+          ...(int(s.bufferAfterMin) ? { bufferAfterMin: int(s.bufferAfterMin) } : {}),
+          price: s.noPrice ? null : { CLP: money(s.clp, "CLP"), USD: money(s.usd, "USD") },
+          ...(table && s.rules.length
+            ? { durationRules: s.rules.map((r) => ({ partyMax: int(r.partyMax) ?? Number.NaN, minutes: int(r.minutes) ?? Number.NaN })) }
+            : {}),
+        })),
+        ...(table
+          ? {
+              tables: f.tables.map((x) => ({
+                name: x.name,
+                capacityMin: int(x.capacityMin) ?? Number.NaN,
+                capacityMax: int(x.capacityMax) ?? Number.NaN,
+                ...(int(x.count) ? { count: int(x.count) } : {}),
+              })),
+            }
+          : {}),
+      };
   return {
     key: f.key.trim(),
     nameEs: f.nameEs,
     nameEn: f.nameEn,
-    bookingModel: f.bookingModel,
+    bookingModel: model,
     staffLabel: {
       es: { one: f.labelEsOne, other: f.labelEsOther },
       en: { one: f.labelEnOne, other: f.labelEnOther },
@@ -190,41 +296,7 @@ function toInput(f: Draft): unknown {
     agentInstructionsEn: f.agentEn.trim() || null,
     isActive: f.isActive,
     sortOrder: int(f.sortOrder) ?? 0,
-    defaults: {
-      hours: { weekdays: f.weekdays, start: f.start, end: f.end },
-      policies: {
-        slotIntervalMin: Number(f.slotIntervalMin),
-        minLeadTimeMin: int(f.minLeadTimeMin) ?? Number.NaN,
-        maxAdvanceDays: int(f.maxAdvanceDays) ?? Number.NaN,
-        cancelCutoffMin: int(f.cancelCutoffMin) ?? Number.NaN,
-        autoConfirm: f.autoConfirm,
-        maxPartySize: int(f.maxPartySize),
-        pacingMaxCovers: int(f.pacingMaxCovers),
-      },
-      chat: { palette: f.palette },
-      services: f.services.map((s) => ({
-        name: s.name,
-        nameEn: s.nameEn,
-        description: s.description,
-        descriptionEn: s.descriptionEn,
-        durationMin: int(s.durationMin) ?? Number.NaN,
-        ...(int(s.bufferAfterMin) ? { bufferAfterMin: int(s.bufferAfterMin) } : {}),
-        price: s.noPrice ? null : { CLP: money(s.clp, "CLP"), USD: money(s.usd, "USD") },
-        ...(table && s.rules.length
-          ? { durationRules: s.rules.map((r) => ({ partyMax: int(r.partyMax) ?? Number.NaN, minutes: int(r.minutes) ?? Number.NaN })) }
-          : {}),
-      })),
-      ...(table
-        ? {
-            tables: f.tables.map((x) => ({
-              name: x.name,
-              capacityMin: int(x.capacityMin) ?? Number.NaN,
-              capacityMax: int(x.capacityMax) ?? Number.NaN,
-              ...(int(x.count) ? { count: int(x.count) } : {}),
-            })),
-          }
-        : {}),
-    },
+    defaults,
   };
 }
 
@@ -237,6 +309,8 @@ function TypeForm({ type, onDone }: { type: BusinessType | null; onDone: () => v
   const set = (patch: Partial<Draft>) => setF((d) => ({ ...d, ...patch }));
   const setService = (i: number, patch: Partial<ServiceDraft>) =>
     set({ services: f.services.map((s, j) => (j === i ? { ...s, ...patch } : s)) });
+  const setRoomType = (i: number, patch: Partial<RoomTypeDraft>) =>
+    set({ roomTypes: f.roomTypes.map((r, j) => (j === i ? { ...r, ...patch } : r)) });
   const setTable = (i: number, patch: Partial<TableDraft>) => set({ tables: f.tables.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
   const save = usePlatformSave(
     (body: BusinessTypeInput) =>
@@ -258,6 +332,7 @@ function TypeForm({ type, onDone }: { type: BusinessType | null; onDone: () => v
   };
 
   const table = f.bookingModel === "table";
+  const stay = f.bookingModel === "stay";
   return (
     <form className="flex flex-col gap-8" onSubmit={submit} noValidate>
       {issues.length ? (
@@ -287,6 +362,7 @@ function TypeForm({ type, onDone }: { type: BusinessType | null; onDone: () => v
           <Select id="bt-model" value={f.bookingModel} onChange={(e) => set({ bookingModel: e.target.value as BookingModel })}>
             <option value="staff">{p.bookingModels.staff}</option>
             <option value="table">{p.bookingModels.table}</option>
+            <option value="stay">{p.bookingModels.stay}</option>
           </Select>
         </Field>
         <p className="text-sm font-semibold">{p.staffLabelTitle}</p>
@@ -310,106 +386,179 @@ function TypeForm({ type, onDone }: { type: BusinessType | null; onDone: () => v
         </Field>
       </Section>
 
-      <Section title={p.typeHours}>
-        <div className="flex flex-wrap gap-x-4 gap-y-2">
-          {p.weekdays.map((name, day) => (
-            <label key={day} className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={f.weekdays.includes(day)}
-                onChange={(e) => set({ weekdays: e.target.checked ? [...f.weekdays, day].sort() : f.weekdays.filter((d) => d !== day) })}
-              />
-              {name}
-            </label>
-          ))}
-        </div>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field id="bt-start" label={p.opens}>
-            <Input id="bt-start" type="time" value={f.start} onChange={(e) => set({ start: e.target.value })} />
-          </Field>
-          <Field id="bt-end" label={p.closes}>
-            <Input id="bt-end" type="time" value={f.end} onChange={(e) => set({ end: e.target.value })} />
-          </Field>
-        </div>
-      </Section>
+      {stay ? (
+        <Section title={p.typeStay}>
+          <p className="text-sm text-muted">{p.stayTimesHint}</p>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field id="bt-check-in" label={p.stayCheckIn}>
+              <Input id="bt-check-in" type="time" value={f.checkInTime} onChange={(e) => set({ checkInTime: e.target.value })} />
+            </Field>
+            <Field id="bt-check-out" label={p.stayCheckOut}>
+              <Input id="bt-check-out" type="time" value={f.checkOutTime} onChange={(e) => set({ checkOutTime: e.target.value })} />
+            </Field>
+          </div>
+        </Section>
+      ) : (
+        <Section title={p.typeHours}>
+          <div className="flex flex-wrap gap-x-4 gap-y-2">
+            {p.weekdays.map((name, day) => (
+              <label key={day} className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={f.weekdays.includes(day)}
+                  onChange={(e) => set({ weekdays: e.target.checked ? [...f.weekdays, day].sort() : f.weekdays.filter((d) => d !== day) })}
+                />
+                {name}
+              </label>
+            ))}
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field id="bt-start" label={p.opens}>
+              <Input id="bt-start" type="time" value={f.start} onChange={(e) => set({ start: e.target.value })} />
+            </Field>
+            <Field id="bt-end" label={p.closes}>
+              <Input id="bt-end" type="time" value={f.end} onChange={(e) => set({ end: e.target.value })} />
+            </Field>
+          </div>
+        </Section>
+      )}
 
-      <Section title={p.typeServices}>
-        {f.services.map((s, i) => (
-          <fieldset key={i} className="flex flex-col gap-3 rounded-xl border border-line p-3">
-            <legend className="px-1 text-sm font-semibold">{s.name || `${p.typeServices} ${i + 1}`}</legend>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field id={`bt-s${i}-name`} label={p.svcName}>
-                <Input id={`bt-s${i}-name`} value={s.name} onChange={(e) => setService(i, { name: e.target.value })} />
-              </Field>
-              <Field id={`bt-s${i}-name-en`} label={p.svcNameEn}>
-                <Input id={`bt-s${i}-name-en`} value={s.nameEn} onChange={(e) => setService(i, { nameEn: e.target.value })} />
-              </Field>
-              <Field id={`bt-s${i}-desc`} label={p.svcDescription}>
-                <Input id={`bt-s${i}-desc`} value={s.description} onChange={(e) => setService(i, { description: e.target.value })} />
-              </Field>
-              <Field id={`bt-s${i}-desc-en`} label={p.svcDescriptionEn}>
-                <Input id={`bt-s${i}-desc-en`} value={s.descriptionEn} onChange={(e) => setService(i, { descriptionEn: e.target.value })} />
-              </Field>
-              <Field id={`bt-s${i}-min`} label={p.svcDuration}>
-                <Input id={`bt-s${i}-min`} inputMode="numeric" value={s.durationMin} onChange={(e) => setService(i, { durationMin: e.target.value })} />
-              </Field>
-              <Field id={`bt-s${i}-buffer`} label={p.svcBuffer}>
-                <Input id={`bt-s${i}-buffer`} inputMode="numeric" value={s.bufferAfterMin} onChange={(e) => setService(i, { bufferAfterMin: e.target.value })} />
-              </Field>
-              <Field id={`bt-s${i}-clp`} label={p.svcPriceClp}>
-                <Input id={`bt-s${i}-clp`} inputMode="numeric" value={s.clp} disabled={s.noPrice} onChange={(e) => setService(i, { clp: e.target.value })} />
-              </Field>
-              <Field id={`bt-s${i}-usd`} label={p.svcPriceUsd}>
-                <Input id={`bt-s${i}-usd`} inputMode="decimal" value={s.usd} disabled={s.noPrice} onChange={(e) => setService(i, { usd: e.target.value })} />
-              </Field>
-            </div>
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={s.noPrice} onChange={(e) => setService(i, { noPrice: e.target.checked })} />
-              {p.svcNoPrice}
-            </label>
-            {table ? (
-              <div className="flex flex-col gap-2">
-                <p className="text-sm font-semibold">{p.durationRules}</p>
-                <p className="text-sm text-muted">{p.durationRulesHint}</p>
-                {s.rules.map((r, k) => (
-                  <div key={k} className="flex flex-wrap items-end gap-3">
-                    <Field id={`bt-s${i}-r${k}-party`} label={p.partyMax} className="w-36">
-                      <Input
-                        id={`bt-s${i}-r${k}-party`}
-                        inputMode="numeric"
-                        value={r.partyMax}
-                        onChange={(e) => setService(i, { rules: s.rules.map((x, j) => (j === k ? { ...x, partyMax: e.target.value } : x)) })}
-                      />
-                    </Field>
-                    <Field id={`bt-s${i}-r${k}-min`} label={p.ruleMinutes} className="w-36">
-                      <Input
-                        id={`bt-s${i}-r${k}-min`}
-                        inputMode="numeric"
-                        value={r.minutes}
-                        onChange={(e) => setService(i, { rules: s.rules.map((x, j) => (j === k ? { ...x, minutes: e.target.value } : x)) })}
-                      />
-                    </Field>
-                    <Button type="button" variant="ghost" size="sm" aria-label={p.removeRule} onClick={() => setService(i, { rules: s.rules.filter((_, j) => j !== k) })}>
-                      <Trash2 className="h-4 w-4" aria-hidden="true" />
-                    </Button>
-                  </div>
-                ))}
-                <Button type="button" variant="outline" size="sm" className="self-start" onClick={() => setService(i, { rules: [...s.rules, { partyMax: "", minutes: "" }] })}>
-                  {p.addRule}
-                </Button>
+      {stay ? null : (
+        <Section title={p.typeServices}>
+          {f.services.map((s, i) => (
+            <fieldset key={i} className="flex flex-col gap-3 rounded-xl border border-line p-3">
+              <legend className="px-1 text-sm font-semibold">{s.name || `${p.typeServices} ${i + 1}`}</legend>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field id={`bt-s${i}-name`} label={p.svcName}>
+                  <Input id={`bt-s${i}-name`} value={s.name} onChange={(e) => setService(i, { name: e.target.value })} />
+                </Field>
+                <Field id={`bt-s${i}-name-en`} label={p.svcNameEn}>
+                  <Input id={`bt-s${i}-name-en`} value={s.nameEn} onChange={(e) => setService(i, { nameEn: e.target.value })} />
+                </Field>
+                <Field id={`bt-s${i}-desc`} label={p.svcDescription}>
+                  <Input id={`bt-s${i}-desc`} value={s.description} onChange={(e) => setService(i, { description: e.target.value })} />
+                </Field>
+                <Field id={`bt-s${i}-desc-en`} label={p.svcDescriptionEn}>
+                  <Input id={`bt-s${i}-desc-en`} value={s.descriptionEn} onChange={(e) => setService(i, { descriptionEn: e.target.value })} />
+                </Field>
+                <Field id={`bt-s${i}-min`} label={p.svcDuration}>
+                  <Input id={`bt-s${i}-min`} inputMode="numeric" value={s.durationMin} onChange={(e) => setService(i, { durationMin: e.target.value })} />
+                </Field>
+                <Field id={`bt-s${i}-buffer`} label={p.svcBuffer}>
+                  <Input id={`bt-s${i}-buffer`} inputMode="numeric" value={s.bufferAfterMin} onChange={(e) => setService(i, { bufferAfterMin: e.target.value })} />
+                </Field>
+                <Field id={`bt-s${i}-clp`} label={p.svcPriceClp}>
+                  <Input id={`bt-s${i}-clp`} inputMode="numeric" value={s.clp} disabled={s.noPrice} onChange={(e) => setService(i, { clp: e.target.value })} />
+                </Field>
+                <Field id={`bt-s${i}-usd`} label={p.svcPriceUsd}>
+                  <Input id={`bt-s${i}-usd`} inputMode="decimal" value={s.usd} disabled={s.noPrice} onChange={(e) => setService(i, { usd: e.target.value })} />
+                </Field>
               </div>
-            ) : null}
-            <Button type="button" variant="ghost" size="sm" className="self-start text-danger" onClick={() => set({ services: f.services.filter((_, j) => j !== i) })}>
-              <Trash2 className="h-4 w-4" aria-hidden="true" />
-              {p.removeService}
-            </Button>
-          </fieldset>
-        ))}
-        <Button type="button" variant="outline" className="self-start" onClick={() => set({ services: [...f.services, { ...EMPTY_SERVICE, rules: [] }] })}>
-          <Plus className="h-4 w-4" aria-hidden="true" />
-          {p.addService}
-        </Button>
-      </Section>
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={s.noPrice} onChange={(e) => setService(i, { noPrice: e.target.checked })} />
+                {p.svcNoPrice}
+              </label>
+              {table ? (
+                <div className="flex flex-col gap-2">
+                  <p className="text-sm font-semibold">{p.durationRules}</p>
+                  <p className="text-sm text-muted">{p.durationRulesHint}</p>
+                  {s.rules.map((r, k) => (
+                    <div key={k} className="flex flex-wrap items-end gap-3">
+                      <Field id={`bt-s${i}-r${k}-party`} label={p.partyMax} className="w-36">
+                        <Input
+                          id={`bt-s${i}-r${k}-party`}
+                          inputMode="numeric"
+                          value={r.partyMax}
+                          onChange={(e) => setService(i, { rules: s.rules.map((x, j) => (j === k ? { ...x, partyMax: e.target.value } : x)) })}
+                        />
+                      </Field>
+                      <Field id={`bt-s${i}-r${k}-min`} label={p.ruleMinutes} className="w-36">
+                        <Input
+                          id={`bt-s${i}-r${k}-min`}
+                          inputMode="numeric"
+                          value={r.minutes}
+                          onChange={(e) => setService(i, { rules: s.rules.map((x, j) => (j === k ? { ...x, minutes: e.target.value } : x)) })}
+                        />
+                      </Field>
+                      <Button type="button" variant="ghost" size="sm" aria-label={p.removeRule} onClick={() => setService(i, { rules: s.rules.filter((_, j) => j !== k) })}>
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      </Button>
+                    </div>
+                  ))}
+                  <Button type="button" variant="outline" size="sm" className="self-start" onClick={() => setService(i, { rules: [...s.rules, { partyMax: "", minutes: "" }] })}>
+                    {p.addRule}
+                  </Button>
+                </div>
+              ) : null}
+              <Button type="button" variant="ghost" size="sm" className="self-start text-danger" onClick={() => set({ services: f.services.filter((_, j) => j !== i) })}>
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
+                {p.removeService}
+              </Button>
+            </fieldset>
+          ))}
+          <Button type="button" variant="outline" className="self-start" onClick={() => set({ services: [...f.services, { ...EMPTY_SERVICE, rules: [] }] })}>
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            {p.addService}
+          </Button>
+        </Section>
+      )}
+
+      {stay ? (
+        <Section title={p.typeRoomTypes}>
+          {f.roomTypes.map((r, i) => (
+            <fieldset key={i} className="flex flex-col gap-3 rounded-xl border border-line p-3">
+              <legend className="px-1 text-sm font-semibold">{r.name || `${p.typeRoomTypes} ${i + 1}`}</legend>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field id={`bt-r${i}-name`} label={p.rtName}>
+                  <Input id={`bt-r${i}-name`} value={r.name} onChange={(e) => setRoomType(i, { name: e.target.value })} />
+                </Field>
+                <Field id={`bt-r${i}-name-en`} label={p.rtNameEn}>
+                  <Input id={`bt-r${i}-name-en`} value={r.nameEn} onChange={(e) => setRoomType(i, { nameEn: e.target.value })} />
+                </Field>
+                <Field id={`bt-r${i}-desc`} label={p.rtDescription}>
+                  <Input id={`bt-r${i}-desc`} value={r.description} onChange={(e) => setRoomType(i, { description: e.target.value })} />
+                </Field>
+                <Field id={`bt-r${i}-desc-en`} label={p.rtDescriptionEn}>
+                  <Input id={`bt-r${i}-desc-en`} value={r.descriptionEn} onChange={(e) => setRoomType(i, { descriptionEn: e.target.value })} />
+                </Field>
+                <Field id={`bt-r${i}-capacity`} label={p.rtCapacity}>
+                  <Input id={`bt-r${i}-capacity`} inputMode="numeric" value={r.capacity} onChange={(e) => setRoomType(i, { capacity: e.target.value })} />
+                </Field>
+                <Field id={`bt-r${i}-count`} label={p.rtCount}>
+                  <Input id={`bt-r${i}-count`} inputMode="numeric" value={r.count} onChange={(e) => setRoomType(i, { count: e.target.value })} />
+                </Field>
+                <Field id={`bt-r${i}-prefix`} label={p.rtPrefix} hint={p.rtPrefixHint} className="sm:col-span-2">
+                  <Input id={`bt-r${i}-prefix`} value={r.roomPrefix} onChange={(e) => setRoomType(i, { roomPrefix: e.target.value })} />
+                </Field>
+                <Field id={`bt-r${i}-clp`} label={p.rtPriceClp}>
+                  <Input id={`bt-r${i}-clp`} inputMode="numeric" value={r.clp} disabled={r.noPrice} onChange={(e) => setRoomType(i, { clp: e.target.value })} />
+                </Field>
+                <Field id={`bt-r${i}-usd`} label={p.rtPriceUsd}>
+                  <Input id={`bt-r${i}-usd`} inputMode="decimal" value={r.usd} disabled={r.noPrice} onChange={(e) => setRoomType(i, { usd: e.target.value })} />
+                </Field>
+                <Field id={`bt-r${i}-min`} label={p.rtMinNights}>
+                  <Input id={`bt-r${i}-min`} inputMode="numeric" value={r.minNights} onChange={(e) => setRoomType(i, { minNights: e.target.value })} />
+                </Field>
+                <Field id={`bt-r${i}-max`} label={p.rtMaxNights} hint={p.rtMaxHint}>
+                  <Input id={`bt-r${i}-max`} inputMode="numeric" value={r.maxNights} onChange={(e) => setRoomType(i, { maxNights: e.target.value })} />
+                </Field>
+              </div>
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={r.noPrice} onChange={(e) => setRoomType(i, { noPrice: e.target.checked })} />
+                {p.rtNoPrice}
+              </label>
+              <Button type="button" variant="ghost" size="sm" className="self-start text-danger" onClick={() => set({ roomTypes: f.roomTypes.filter((_, j) => j !== i) })}>
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
+                {p.removeRoomType}
+              </Button>
+            </fieldset>
+          ))}
+          <Button type="button" variant="outline" className="self-start" onClick={() => set({ roomTypes: [...f.roomTypes, { ...EMPTY_ROOM_TYPE }] })}>
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            {p.addRoomType}
+          </Button>
+        </Section>
+      ) : null}
 
       {table ? (
         <Section title={p.typeTables}>
@@ -446,15 +595,17 @@ function TypeForm({ type, onDone }: { type: BusinessType | null; onDone: () => v
 
       <Section title={p.typePolicies}>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field id="bt-slot" label={p.slotInterval}>
-            <Select id="bt-slot" value={f.slotIntervalMin} onChange={(e) => set({ slotIntervalMin: e.target.value })}>
-              {SLOT_INTERVALS.map((n) => (
-                <option key={n} value={n}>
-                  {n}
-                </option>
-              ))}
-            </Select>
-          </Field>
+          {stay ? null : (
+            <Field id="bt-slot" label={p.slotInterval}>
+              <Select id="bt-slot" value={f.slotIntervalMin} onChange={(e) => set({ slotIntervalMin: e.target.value })}>
+                {SLOT_INTERVALS.map((n) => (
+                  <option key={n} value={n}>
+                    {n}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          )}
           <Field id="bt-lead" label={p.minLeadTime}>
             <Input id="bt-lead" inputMode="numeric" value={f.minLeadTimeMin} onChange={(e) => set({ minLeadTimeMin: e.target.value })} />
           </Field>
@@ -464,14 +615,16 @@ function TypeForm({ type, onDone }: { type: BusinessType | null; onDone: () => v
           <Field id="bt-cutoff" label={p.cancelCutoff}>
             <Input id="bt-cutoff" inputMode="numeric" value={f.cancelCutoffMin} onChange={(e) => set({ cancelCutoffMin: e.target.value })} />
           </Field>
-          {table ? (
+          {table || stay ? (
             <>
               <Field id="bt-party" label={p.maxPartySize} hint={p.optionalHint}>
                 <Input id="bt-party" inputMode="numeric" value={f.maxPartySize} onChange={(e) => set({ maxPartySize: e.target.value })} />
               </Field>
-              <Field id="bt-pacing" label={p.pacingMaxCovers} hint={p.optionalHint}>
-                <Input id="bt-pacing" inputMode="numeric" value={f.pacingMaxCovers} onChange={(e) => set({ pacingMaxCovers: e.target.value })} />
-              </Field>
+              {stay ? null : (
+                <Field id="bt-pacing" label={p.pacingMaxCovers} hint={p.optionalHint}>
+                  <Input id="bt-pacing" inputMode="numeric" value={f.pacingMaxCovers} onChange={(e) => set({ pacingMaxCovers: e.target.value })} />
+                </Field>
+              )}
             </>
           ) : null}
         </div>

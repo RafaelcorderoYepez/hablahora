@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, Outlet, useNavigate } from "@tanstack/react-router";
 import { Button, Drawer, Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger, BrandWordmark, Select } from "@hablahora/ui";
 import {
+  BedDouble,
   Bot,
   Building2,
   CalendarClock,
@@ -31,8 +32,9 @@ import {
   Users,
 } from "lucide-react";
 import { Fragment, useEffect, useState, useSyncExternalStore } from "react";
+import type { BookingModel } from "@hablahora/contracts";
 import { authClient } from "../auth-client.js";
-import { useBookingModel } from "../booking-model.js";
+import { useBookingModelState } from "../booking-model.js";
 import { useI18n, type Locale, type Messages } from "../i18n.js";
 import { handoffCountQuery, locationsQuery, meQuery, organizationsQuery } from "../queries.js";
 import { chooseSite, currentSite, loadSite, siteColor, subscribeSite } from "../site.js";
@@ -47,12 +49,16 @@ const NAV = [
   { to: "/servicios", key: "services", icon: Scissors },
   { to: "/equipo", key: "staff", icon: UserRound },
   { to: "/mesas", key: "tables", icon: Utensils },
+  { to: "/habitaciones", key: "rooms", icon: BedDouble },
   { to: "/horario", key: "hours", icon: CalendarClock },
   { to: "/politicas", key: "policies", icon: Scale },
   { to: "/agente", key: "agent", icon: Bot },
   { to: "/chat-web", key: "webChat", icon: MessageCircle },
   { to: "/usuarios", key: "users", icon: Users },
 ] as const satisfies readonly { to: string; key: keyof Messages["nav"]; icon: unknown }[];
+
+/** Las páginas de quien atiende: cada una es de un solo modelo de reserva. */
+const RESOURCE_PAGE: Record<string, BookingModel> = { "/equipo": "staff", "/mesas": "table", "/habitaciones": "stay" };
 
 const PLATFORM_NAV = [
   { to: "/plataforma", key: "overview", icon: LayoutDashboard },
@@ -71,13 +77,17 @@ export type ShellVariant = "business" | "platform";
 function NavLinks({ variant, onNavigate }: { variant: ShellVariant; onNavigate?: () => void }) {
   const { t } = useI18n();
   // conversaciones que esperan al equipo (se actualiza cada 30 s; la plataforma no tiene negocio)
-  const tables = useBookingModel(variant === "business") === "table";
+  // sin cargar el negocio todavía se ve el menú de siempre (profesionales)
+  const model = useBookingModelState(variant === "business") ?? "staff";
   const waiting = useQuery({ ...handoffCountQuery, enabled: variant === "business" }).data?.count ?? 0;
   const items =
     variant === "platform"
       ? PLATFORM_NAV.map((n) => ({ ...n, label: t.platform.nav[n.key] }))
-      : // un negocio de mesas ve "Mesas" donde otro ve "Equipo"
-        NAV.filter((n) => (n.to === "/mesas" ? tables : n.to !== "/equipo" || !tables)).map((n) => ({ ...n, label: t.nav[n.key] }));
+      : // quien atiende se llama distinto según el modelo: Equipo, Mesas o Habitaciones; en alojamiento, la agenda es el calendario y los servicios son tipos de habitación
+        NAV.filter((n) => RESOURCE_PAGE[n.to] === undefined || RESOURCE_PAGE[n.to] === model).map((n) => ({
+          ...n,
+          label: t.nav[model === "stay" && n.to === "/agenda" ? "calendar" : model === "stay" && n.to === "/servicios" ? "roomTypes" : n.key],
+        }));
   return (
     <nav aria-label={t.common.menu} className="flex flex-col gap-0.5 px-3">
       {items.map(({ to, key, label, icon: Icon }) => (
@@ -175,6 +185,7 @@ const SITE_INDEPENDENT = new Set([
   "organization",
   "invitation",
   "agenda",
+  "stays-calendar",
   "bookings",
   "conversations",
   "conversation",

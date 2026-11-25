@@ -6,9 +6,10 @@ import { useEffect, useState } from "react";
 import { addDays, todayIn } from "../agenda.js";
 import { PageHeader } from "../components/AppShell.js";
 import { BookingDetails, bookingName, formatDay, StatusBadge } from "../components/BookingPanel.js";
+import { useMoney } from "../components/StayPanel.js";
 import { Loaded } from "../components/common.js";
 import { useI18n } from "../i18n.js";
-import { useResources } from "../booking-model.js";
+import { useBookingModel, useResources } from "../booking-model.js";
 import { bookingsQuery, businessQuery, locationsQuery, type BookingFilters } from "../queries.js";
 import { useStaffLabel } from "../staff-label.js";
 
@@ -32,6 +33,8 @@ export function BookingsPage({ search }: { search: BookingsSearch }) {
   const navigate = useNavigate();
   const timezone = useQuery(businessQuery).data?.timezone;
   const staff = useResources();
+  const stay = useBookingModel() === "stay";
+  const money = useMoney();
   const sites = useQuery(locationsQuery).data?.items ?? [];
   const multiSite = sites.length > 1;
   const today = timezone ? todayIn(timezone) : undefined;
@@ -58,6 +61,13 @@ export function BookingsPage({ search }: { search: BookingsSearch }) {
     void navigate({ to: "/reservas", search: (prev: BookingsSearch) => ({ ...prev, from, to, ...patch }), replace: true });
   }
 
+  // "3 dic → 5 dic · 2 noches · 2 huéspedes · total"
+  const stayLine = (b: MerchantBooking) => {
+    const day = (d: string) => formatDay(d, locale, { day: "numeric", month: "short" });
+    const line = t.stay.panel.list(day(b.date), b.endDate ? day(b.endDate) : "—", t.stay.nights(b.nights ?? 1), t.stay.guests(b.partySize));
+    return b.totalPrice == null ? line : `${line} · ${money(b.totalPrice)}`;
+  };
+
   return (
     <>
       <PageHeader title={a.listTitle} subtitle={a.listSubtitle} />
@@ -80,7 +90,7 @@ export function BookingsPage({ search }: { search: BookingsSearch }) {
         </Field>
         <Field id="list-staff" label={staffLabel.one}>
           <Select id="list-staff" value={search.staffId ?? ""} onChange={(e) => set({ staffId: e.target.value || undefined })}>
-            <option value="">{a.allStaff}</option>
+            <option value="">{stay ? t.stay.allRooms : a.allStaff}</option>
             {staff.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name}
@@ -129,9 +139,9 @@ export function BookingsPage({ search }: { search: BookingsSearch }) {
                         </span>
                         <span className="min-w-0">
                           <span className="block truncate font-semibold">{bookingName(b) ?? "—"}</span>
-                          <span className="block truncate text-sm text-muted">
+                          <span className={`block text-sm text-muted ${stay ? "" : "truncate"}`}>
                             {b.service.name}
-                            {b.partySize > 1 ? ` · ${a.partyShort(b.partySize)}` : ""}
+                            {stay ? ` · ${stayLine(b)}` : b.partySize > 1 ? ` · ${a.partyShort(b.partySize)}` : ""}
                             <span className="sm:hidden"> · {b.staff?.name}</span>
                             {multiSite ? <span className="sm:hidden"> · {b.location.name}</span> : null}
                           </span>

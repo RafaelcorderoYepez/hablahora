@@ -7,6 +7,7 @@ import { addDays, todayIn } from "../agenda.js";
 import { PageHeader } from "../components/AppShell.js";
 import { formatDay } from "../components/BookingPanel.js";
 import { Card, Loaded } from "../components/common.js";
+import { useBookingModel } from "../booking-model.js";
 import { useI18n } from "../i18n.js";
 import { PERIODS, type Period } from "../metrics-periods.js";
 import { businessQuery, metricsQuery } from "../queries.js";
@@ -68,6 +69,8 @@ function Dashboard({ data }: { data: Metrics }) {
   const { t, locale } = useI18n();
   const m = t.metrics;
   const { totals, chat } = data;
+  // en alojamiento la ocupación son noches (el servidor manda noches × 1440 como "minutos")
+  const stay = useBookingModel() === "stay";
   const all = totals.booked + totals.cancelled;
 
   return (
@@ -126,17 +129,19 @@ function Dashboard({ data }: { data: Metrics }) {
         <Card title={m.bySource}>
           <Bars rows={data.bySource.map((s) => ({ key: s.source, label: m.source[s.source] ?? s.source, value: s.count }))} empty={m.none} />
         </Card>
-        <Card title={m.topServices}>
+        <Card title={stay ? t.stay.metrics.topServices : m.topServices}>
           <Bars rows={data.topServices.map((s) => ({ key: s.id, label: s.name, value: s.count }))} empty={m.none} />
         </Card>
-        <Card title={m.occupancy} hint={m.occupancyHint}>
+        <Card title={stay ? t.stay.metrics.occupancy : m.occupancy} hint={stay ? t.stay.metrics.occupancyHint : m.occupancyHint}>
           <ul className="flex flex-col gap-3">
             {data.occupancy.map((o) => (
               <li key={o.staffId} className="flex flex-col gap-1.5">
                 <div className="flex items-baseline justify-between gap-3 text-sm">
                   <span className="font-semibold">{o.name}</span>
                   <span className="text-muted tabular-nums">
-                    {o.ratio == null ? m.notWorking : `${Math.round(o.ratio * 100)} % · ${m.hours(o.bookedMin, o.availableMin)}`}
+                    {o.ratio == null
+                      ? m.notWorking
+                      : `${Math.round(o.ratio * 100)} % · ${stay ? t.stay.metrics.nights(Math.round(o.bookedMin / 1440), Math.round(o.availableMin / 1440)) : m.hours(o.bookedMin, o.availableMin)}`}
                   </span>
                 </div>
                 <Meter value={o.ratio ?? 0} />
