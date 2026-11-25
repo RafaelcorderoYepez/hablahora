@@ -204,7 +204,10 @@ Con `admin@hablahora.test`, la consola abre en **/plataforma**:
   llama a quien atiende (singular y plural, en español e inglés: Estilista, Barbero, Mesa…), las
   instrucciones base del agente, el horario, las políticas, la paleta del chat, los servicios de
   ejemplo (con precio en pesos y dólares, y duración según el grupo si es de mesas) y, si es de mesas,
-  las mesas. Vienen sembrados salón, barbería, clínica, estética, tecnología y restaurante (mesas).
+  las mesas. Vienen sembrados salón, barbería, clínica, estética, tecnología, restaurante (mesas) y
+  `hotel-servicios` (hotel con servicios con cita: spa, tours, traslados y sala de reuniones; sin
+  habitaciones por noche, eso se gestiona con recepción y el agente deriva a una persona). Limitación:
+  un negocio tiene un solo modelo de reserva, así que un hotel con habitaciones Y servicios serían hoy dos negocios.
   Al dar de alta un negocio con un rubro, se **copian** esos valores como punto de partida (el dueño
   queda como primer profesional, o se crean las mesas); después el negocio los edita y cambiar el
   rubro no toca a los negocios existentes. **Desactivar** un rubro lo saca de las altas nuevas y no

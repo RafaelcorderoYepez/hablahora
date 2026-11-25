@@ -120,6 +120,13 @@
       "when": 1795555712645,
       "tag": "0016_rubros",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1795623675005,
+      "tag": "0017_rubro_hotel_servicios",
+      "breakpoints": true
     }
   ]
 }
