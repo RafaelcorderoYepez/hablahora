@@ -7,6 +7,8 @@ import type {
   ConversationsQuery,
   ConversationSummary,
   MerchantBooking,
+  StaysCalendar,
+  StaysCalendarQuery,
 } from "@hablahora/contracts";
 import { DateTime } from "luxon";
 import { getConversationTrace } from "../agent/trace.js";
@@ -14,7 +16,7 @@ import { getExceptions, getResources, getRules, serviceDayRange } from "../db/re
 import type { Tx } from "../db/tenant.js";
 import { normalize, type Interval } from "../intervals.js";
 import { dayWindows } from "../slots.js";
-import { businessResourceKind } from "./config.js";
+import { assertBookingModel, businessBookingModel, businessResourceKind } from "./config.js";
 import { businessTimezone, listLocationRefs, localDate, localTime, MerchantError, nextLocalDay, startOfLocalDay } from "./common.js";
 
 // ---------------------------------------------------------------------
@@ -37,12 +39,17 @@ const BOOKING_SELECT = `
     LEFT JOIN resources r ON r.id = br.resource_id
     LEFT JOIN customers c ON c.id = b.customer_id`;
 
-/** Reservas de la empresa (o de un sitio) entre dos fechas locales (por hora de inicio), con filtros. */
+/**
+ * Reservas de la empresa (o de un sitio) entre dos fechas locales, con filtros. Por hora de inicio; en
+ * alojamiento, las estadías que se solapan con el rango (una que empezó antes y sigue en curso también sale).
+ */
 export async function listBookings(tx: Tx, q: BookingsQuery): Promise<{ items: MerchantBooking[] }> {
   const timezone = await businessTimezone(tx);
+  const stay = (await businessBookingModel(tx)) === "stay";
   const { rows } = await tx.query(
     `${BOOKING_SELECT}
-      WHERE ($1::uuid IS NULL OR b.location_id = $1) AND b.starts_at >= $2 AND b.starts_at < $3
+      WHERE ($1::uuid IS NULL OR b.location_id = $1)
+        AND (CASE WHEN $8::boolean THEN b.starts_at < $3 AND b.ends_at > $2 ELSE b.starts_at >= $2 AND b.starts_at < $3 END)
         -- sin filtro de estado, los apartados vencidos no salen: nunca fueron reservas
         AND (CASE WHEN $4::booking_status[] IS NULL THEN b.status <> 'expired' ELSE b.status = ANY($4) END)
         AND ($5::uuid IS NULL OR EXISTS (SELECT 1 FROM booking_resources x WHERE x.booking_id = b.id AND x.resource_id = $5))
@@ -58,6 +65,7 @@ export async function listBookings(tx: Tx, q: BookingsQuery): Promise<{ items: M
       q.staffId ?? null,
       q.source ?? null,
       q.q ? likePattern(q.q) : null,
+      stay,
     ],
   );
   return { items: rows.map((r) => mapBooking(r, timezone)) };
@@ -71,6 +79,10 @@ export async function listBookings(tx: Tx, q: BookingsQuery): Promise<{ items: M
  * sola columna: su horario es el de todos sus sitios juntos.
  */
 export async function dayAgenda(tx: Tx, date: string, now: Date, locationId: string | null = null): Promise<DayAgenda> {
+  // la agenda por horas no sirve para habitaciones: la consola usa el calendario de estadías
+  if ((await businessBookingModel(tx)) === "stay") {
+    throw new MerchantError("conflict", "Un negocio de alojamiento usa el calendario de estadías, no la agenda por horas", "wrong_booking_model");
+  }
   const timezone = await businessTimezone(tx);
   const locations = await listLocationRefs(tx);
   if (locationId && !locations.some((l) => l.id === locationId)) throw new MerchantError("not_found", "Sitio no encontrado", "location_not_found");
@@ -121,6 +133,87 @@ export async function dayAgenda(tx: Tx, date: string, now: Date, locationId: str
       startMin: Math.round((r.starts_at.getTime() - dayStart) / 60_000),
       endMin: Math.round((r.ends_at.getTime() - dayStart) / 60_000),
     })),
+  };
+}
+
+/**
+ * Calendario de estadías: una fila por habitación y las estadías que tocan la ventana [from, to]
+ * (fechas locales, inclusive). Una estadía ocupa las noches entrada <= d < salida. Sin canceladas ni
+ * apartados vencidos. Las habitaciones inactivas solo salen si tienen estadías en la ventana. Con un
+ * sitio filtrado, las habitaciones de ese sitio y las estadías de ese sitio (con la habitación en que estén).
+ */
+export async function staysCalendar(tx: Tx, q: StaysCalendarQuery, now: Date): Promise<StaysCalendar> {
+  await assertBookingModel(tx, "stay");
+  const timezone = await businessTimezone(tx);
+  const locations = await listLocationRefs(tx);
+  if (q.locationId && !locations.some((l) => l.id === q.locationId)) {
+    throw new MerchantError("not_found", "Sitio no encontrado", "location_not_found");
+  }
+  const { rows: cur } = await tx.query("SELECT currency FROM tenants WHERE id = current_setting('app.tenant_id')::uuid");
+  const currency: string = cur[0].currency;
+
+  const bookingRows = await tx.query(
+    `${BOOKING_SELECT}
+      WHERE b.starts_at < $3 AND b.ends_at > $2
+        AND b.status NOT IN ('cancelled', 'expired')
+        AND NOT (b.status = 'hold' AND b.hold_expires_at < $4)
+        AND ($1::uuid IS NULL OR b.location_id = $1)
+        AND s.resource_kind = 'room'
+      ORDER BY b.starts_at, b.created_at`,
+    [q.locationId ?? null, startOfLocalDay(q.from, timezone), nextLocalDay(q.to, timezone), now],
+  );
+  const withBookings = new Set<string>(bookingRows.rows.map((r) => r.staff_id).filter(Boolean));
+
+  const roomRows = await tx.query(
+    `SELECT r.id, r.name, r.is_active, r.capacity_max,
+            (SELECT coalesce(array_agg(sr.service_id ORDER BY sr.service_id), '{}') FROM service_resources sr WHERE sr.resource_id = r.id) AS service_ids,
+            (SELECT coalesce(array_agg(rl.location_id ORDER BY l.created_at, l.id), '{}')
+               FROM resource_locations rl JOIN locations l ON l.id = rl.location_id WHERE rl.resource_id = r.id) AS location_ids
+       FROM resources r
+      WHERE r.kind = 'room'
+      ORDER BY r.sort_order, r.name, r.id`,
+  );
+  const rooms = roomRows.rows
+    .filter((r) => withBookings.has(r.id) || (r.is_active && (!q.locationId || r.location_ids.includes(q.locationId))))
+    .map((r) => ({
+      id: r.id as string,
+      name: r.name as string,
+      capacityMax: r.capacity_max as number,
+      active: r.is_active as boolean,
+      locationIds: r.location_ids as string[],
+      serviceIds: r.service_ids as string[],
+    }));
+
+  return {
+    timezone,
+    from: q.from,
+    to: q.to,
+    locations,
+    rooms,
+    bookings: bookingRows.rows.map((r) => {
+      const checkIn = localDate(r.starts_at, timezone);
+      const checkOut = localDate(r.ends_at, timezone);
+      const nights = r.nights ?? Math.round((Date.parse(`${checkOut}T00:00:00Z`) - Date.parse(`${checkIn}T00:00:00Z`)) / 86_400_000);
+      return {
+        id: r.id,
+        roomId: r.staff_id ?? null,
+        serviceId: r.service_id,
+        serviceName: r.service_name,
+        checkIn,
+        checkOut,
+        nights,
+        guests: r.party_size,
+        status: r.status,
+        source: r.source,
+        customerName: r.customer_name ?? null,
+        guestName: r.guest_name ?? null,
+        totalPrice: r.unit_price != null ? r.unit_price * nights : null,
+        currency,
+        locationId: r.location_id,
+        locationName: r.location_name,
+        conversationId: r.conversation_id,
+      };
+    }),
   };
 }
 

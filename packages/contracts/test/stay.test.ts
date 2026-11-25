@@ -7,6 +7,8 @@ import {
   ServiceCreate,
   StayAvailabilityQuery,
   StayBookingCreate,
+  StaysCalendarQuery,
+  RoomPatch,
   validateDefaultsForModel,
   type BusinessTypeDefaults,
 } from "../src/index.js";
@@ -145,5 +147,25 @@ describe("reservas de alojamiento", () => {
     expect(StayAvailabilityQuery.parse(q).guests).toBe(3);
     expect(StayAvailabilityQuery.parse({ ...q, guests: undefined }).guests).toBe(1);
     expect(StayAvailabilityQuery.safeParse({ ...q, guests: "99" }).success).toBe(false);
+  });
+});
+
+describe("calendario de estadías y habitaciones", () => {
+  it("la ventana del calendario es de hasta 62 días, estricta y con fechas reales", () => {
+    const ok = StaysCalendarQuery.safeParse({ from: "2026-12-01", to: "2027-02-01" });
+    expect(ok.success).toBe(true);
+    expect(StaysCalendarQuery.safeParse({ from: "2026-12-01", to: "2027-02-02" }).success).toBe(false);
+    expect(StaysCalendarQuery.safeParse({ from: "2026-12-02", to: "2026-12-01" }).success).toBe(false);
+    expect(StaysCalendarQuery.safeParse({ from: "2026-12-01", to: "2026-12-01" }).success).toBe(true);
+    expect(StaysCalendarQuery.safeParse({ from: "2026-02-30", to: "2026-03-01" }).success).toBe(false);
+    expect(StaysCalendarQuery.safeParse({ from: "2026-12-01", to: "2026-12-02", extra: 1 }).success).toBe(false);
+    expect(StaysCalendarQuery.safeParse({ from: "2026-12-01", to: "2026-12-02", locationId: "no" }).success).toBe(false);
+  });
+
+  it("la capacidad de una habitación va de 1 a 20 y el parche no admite campos de otro modelo", () => {
+    expect(RoomPatch.safeParse({ capacity: 20 }).success).toBe(true);
+    expect(RoomPatch.safeParse({ capacity: 21 }).success).toBe(false);
+    expect(RoomPatch.safeParse({ capacityMax: 4 }).success).toBe(false);
+    expect(StayAvailabilityQuery.safeParse({ serviceId: ID, checkIn: "2026-12-10", checkOut: "2026-12-12", roomId: ID }).success).toBe(true);
   });
 });

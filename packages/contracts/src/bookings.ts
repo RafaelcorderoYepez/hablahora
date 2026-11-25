@@ -136,9 +136,34 @@ export const StayAvailabilityQuery = z
     /** querystring: llega como texto */
     guests: z.coerce.number().int().min(1).max(20).default(1),
     locationId: Id.optional(),
+    /** mirar solo esta habitación */
+    roomId: Id.optional(),
     /** al mover una reserva: sus noches actuales cuentan como libres */
     bookingId: Id.optional(),
   })
   .strict()
   .refine(stayDatesOk, stayDatesIssue);
 export type StayAvailabilityQuery = z.infer<typeof StayAvailabilityQuery>;
+
+/** Una entrada alternativa (mismas noches) cuando no hay lugar en las fechas pedidas. */
+const StayDatesAlternative = z.object({ checkIn: LocalDate, checkOut: LocalDate, nights: z.number().int() });
+
+/**
+ * Respuesta de GET /api/merchant/stay-availability: habitaciones libres para las fechas, con el precio y el
+ * total que calcula el servidor. Sin lugar (o fechas que no cumplen las reglas), `rooms` va vacío y viene `reason`.
+ */
+export const StayAvailability = z.object({
+  /** habitaciones libres, la más ajustada primero */
+  rooms: z.array(z.object({ id: Id, name: z.string(), capacityMax: z.number().int() })),
+  nights: z.number().int(),
+  /** por noche, en la unidad mínima de `currency`; null = el tipo no tiene precio */
+  unitPrice: z.number().int().nullable(),
+  totalPrice: z.number().int().nullable(),
+  currency: z.string(),
+  checkInTime: LocalTime,
+  checkOutTime: LocalTime,
+  /** por qué no hay lugar (min_nights, max_nights, fully_booked, closed, party_too_large, outside_booking_window…) */
+  reason: z.string().optional(),
+  alternatives: z.array(StayDatesAlternative),
+});
+export type StayAvailability = z.infer<typeof StayAvailability>;

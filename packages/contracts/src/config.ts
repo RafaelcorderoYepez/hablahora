@@ -320,6 +320,15 @@ export const RoomPatch = z
   .strict();
 export type RoomPatch = z.infer<typeof RoomPatch>;
 
+/** Respuesta al modificar una habitación: aviso si se desactivó (no se cancela nada). */
+export const RoomPatchResult = Room.extend({
+  /** estadías pendientes o confirmadas que aún no terminan (futuras o en curso) en esta habitación */
+  futureBookings: z.number().int(),
+  /** tipos de habitación activos que quedaron sin ninguna habitación activa */
+  servicesWithoutRooms: z.array(z.string()),
+});
+export type RoomPatchResult = z.infer<typeof RoomPatchResult>;
+
 // ---------- Horario del local y cierres ----------
 
 export const Hours = z.object({ schedule: WeeklySchedule }).strict();

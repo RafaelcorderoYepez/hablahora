@@ -86,6 +86,8 @@ export const ErrorReason = z.enum([
   "max_nights",
   "invalid_dates",
   "outside_booking_window",
+  "party_too_large",
+  "closed",
   "buffer_too_long",
   // bandeja de paso a humano
   "not_in_handoff",

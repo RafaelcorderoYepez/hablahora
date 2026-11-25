@@ -10,6 +10,10 @@ import type {
   ClosureCreate,
   Hours,
   Policies,
+  Room,
+  RoomCreate,
+  RoomPatch,
+  RoomPatchResult,
   Service,
   ServiceCreate,
   ServicePatch,
@@ -380,7 +384,15 @@ function mapService(r: any): Service {
 // sitio elegido en la consola).
 // ---------------------------------------------------------------------
 
+/** El equipo y sus horarios no existen en alojamiento (ahí son habitaciones): 409 en vez de una lista vacía. */
+async function assertNotStay(tx: Tx) {
+  if ((await businessBookingModel(tx)) === "stay") {
+    throw new MerchantError("conflict", "Un negocio de alojamiento no trabaja con profesionales", "wrong_booking_model");
+  }
+}
+
 export async function listStaff(tx: Tx): Promise<Staff[]> {
+  await assertNotStay(tx);
   const loc = await currentLocation(tx);
   const { rows } = await tx.query(
     `SELECT r.id, r.name, r.is_active,
@@ -457,6 +469,7 @@ export async function createStaff(tx: Tx, input: StaffCreate): Promise<Staff> {
  * avisa cuántas futuras tiene y qué servicios activos quedaron sin nadie.
  */
 export async function updateStaff(tx: Tx, id: string, patch: StaffPatch, now: Date): Promise<StaffPatchResult> {
+  await assertNotStay(tx);
   const loc = await currentLocation(tx);
   const current = await getStaff(tx, id);
   if (patch.locationIds) await checkLocations(tx, patch.locationIds);
@@ -501,6 +514,7 @@ export async function updateStaff(tx: Tx, id: string, patch: StaffPatch, now: Da
 
 /** Horario propio del profesional (el mismo en todos sus sitios); null = el de cada sitio. */
 export async function setStaffSchedule(tx: Tx, id: string, schedule: WeeklySchedule | null): Promise<Staff> {
+  await assertNotStay(tx);
   const loc = await currentLocation(tx);
   await getStaff(tx, id);
   const { rows } = await tx.query(`SELECT ${CURRENT_TENANT} AS tenant_id`);
@@ -508,11 +522,11 @@ export async function setStaffSchedule(tx: Tx, id: string, schedule: WeeklySched
   return getStaff(tx, id);
 }
 
-async function checkServices(tx: Tx, locationId: string, serviceIds: string[]) {
-  const { rows } = await tx.query("SELECT id FROM services WHERE location_id = $1 AND id = ANY($2)", [
-    locationId,
-    serviceIds,
-  ]);
+async function checkServices(tx: Tx, locationId: string, serviceIds: string[], kind?: ResourceKind) {
+  const { rows } = await tx.query(
+    "SELECT id FROM services WHERE location_id = $1 AND id = ANY($2) AND ($3::text IS NULL OR resource_kind = $3)",
+    [locationId, serviceIds, kind ?? null],
+  );
   if (rows.length !== new Set(serviceIds).size) throw new MerchantError("unprocessable", "Servicio no encontrado", "service_not_found");
 }
 
@@ -651,6 +665,107 @@ export async function updateTable(tx: Tx, id: string, patch: TablePatch): Promis
   if (patch.locationIds) await setStaffLocations(tx, id, patch.locationIds);
   if (patch.serviceIds) await setStaffServices(tx, id, loc.id, patch.serviceIds);
   return getTable(tx, id);
+}
+
+// ---------------------------------------------------------------------
+// Habitaciones (modelo de alojamiento): como las mesas, son de la empresa y cada una está en uno o
+// más sitios; los tipos de habitación (servicios de tipo 'room') que integra se ven y cambian por sitio.
+// Una habitación aloja a 1..capacidad huéspedes (capacity_min 1, capacity_max = capacidad).
+// ---------------------------------------------------------------------
+
+export async function listRooms(tx: Tx): Promise<Room[]> {
+  await assertBookingModel(tx, "stay");
+  const loc = await currentLocation(tx);
+  const { rows } = await tx.query(
+    `SELECT r.id, r.name, r.is_active, r.capacity_max,
+            (SELECT coalesce(array_agg(sr.service_id ORDER BY sr.service_id), '{}')
+               FROM service_resources sr JOIN services s ON s.id = sr.service_id
+              WHERE sr.resource_id = r.id AND s.location_id = $1) AS service_ids,
+            (SELECT coalesce(array_agg(rl.location_id ORDER BY l.created_at, l.id), '{}')
+               FROM resource_locations rl JOIN locations l ON l.id = rl.location_id
+              WHERE rl.resource_id = r.id) AS location_ids
+       FROM resources r
+      WHERE r.kind = 'room'
+      ORDER BY r.is_active DESC, r.sort_order, r.name`,
+    [loc.id],
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    capacity: r.capacity_max,
+    active: r.is_active,
+    serviceIds: r.service_ids,
+    locationIds: r.location_ids,
+  }));
+}
+
+async function getRoom(tx: Tx, id: string): Promise<Room> {
+  const found = (await listRooms(tx)).find((r) => r.id === id);
+  if (!found) throw new MerchantError("not_found", "Habitación no encontrada");
+  return found;
+}
+
+const ROOM_TYPES_MESSAGE = "Los tipos de habitación de este sitio son para las habitaciones que están en él";
+
+export async function createRoom(tx: Tx, input: RoomCreate): Promise<Room> {
+  await assertBookingModel(tx, "stay");
+  const loc = await currentLocation(tx);
+  const locationIds = input.locationIds?.length ? input.locationIds : [loc.id];
+  await checkLocations(tx, locationIds);
+  await checkServices(tx, loc.id, input.serviceIds, "room");
+  if (input.serviceIds.length && !locationIds.includes(loc.id)) {
+    throw new MerchantError("unprocessable", ROOM_TYPES_MESSAGE, "service_not_found");
+  }
+  const home = locationIds.includes(loc.id) ? loc.id : locationIds[0];
+  const { rows } = await tx.query(
+    `INSERT INTO resources (tenant_id, location_id, kind, name, is_active, capacity_min, capacity_max, sort_order)
+     VALUES (${CURRENT_TENANT}, $1, 'room', $2, $3, 1, $4,
+             (SELECT coalesce(max(sort_order), 0) + 1 FROM resources WHERE kind = 'room'))
+     RETURNING id`,
+    [home, input.name, input.active, input.capacity],
+  );
+  await setStaffLocations(tx, rows[0].id, locationIds);
+  await setStaffServices(tx, rows[0].id, loc.id, input.serviceIds);
+  return getRoom(tx, rows[0].id);
+}
+
+/**
+ * Modifica una habitación. Desactivarla o bajarle la capacidad no cancela nada: la respuesta avisa
+ * cuántas estadías vigentes (futuras o en curso) tiene y qué tipos activos quedaron sin habitaciones.
+ */
+export async function updateRoom(tx: Tx, id: string, patch: RoomPatch, now: Date): Promise<RoomPatchResult> {
+  const loc = await currentLocation(tx);
+  const current = await getRoom(tx, id);
+  if (patch.locationIds) await checkLocations(tx, patch.locationIds);
+  if (patch.serviceIds) {
+    await checkServices(tx, loc.id, patch.serviceIds, "room");
+    const sites = patch.locationIds ?? current.locationIds;
+    if (patch.serviceIds.length && !sites.includes(loc.id)) {
+      throw new MerchantError("unprocessable", ROOM_TYPES_MESSAGE, "service_not_found");
+    }
+  }
+  await tx.query(
+    `UPDATE resources SET name = coalesce($2, name), is_active = coalesce($3, is_active), capacity_max = coalesce($4, capacity_max)
+      WHERE id = $1`,
+    [id, patch.name ?? null, patch.active ?? null, patch.capacity ?? null],
+  );
+  if (patch.locationIds) await setStaffLocations(tx, id, patch.locationIds);
+  if (patch.serviceIds) await setStaffServices(tx, id, loc.id, patch.serviceIds);
+
+  const future = await tx.query(
+    `SELECT count(DISTINCT b.id)::int AS n
+       FROM bookings b JOIN booking_resources br ON br.booking_id = b.id
+      WHERE br.resource_id = $1 AND br.is_active AND b.status IN ('pending', 'confirmed') AND b.ends_at > $2`,
+    [id, now],
+  );
+  const orphans = await tx.query(
+    `SELECT s.name FROM services s
+      WHERE s.is_active AND s.resource_kind = 'room'
+        AND NOT EXISTS (SELECT 1 FROM service_resources sr JOIN resources r ON r.id = sr.resource_id
+                         WHERE sr.service_id = s.id AND r.is_active)
+      ORDER BY s.name`,
+  );
+  return { ...(await getRoom(tx, id)), futureBookings: future.rows[0].n, servicesWithoutRooms: orphans.rows.map((r) => r.name) };
 }
 
 // ---------------------------------------------------------------------

@@ -88,7 +88,10 @@ export type StaffActionFailure =
   // alojamiento
   | "min_nights"
   | "max_nights"
-  | "invalid_dates";
+  | "invalid_dates"
+  | "outside_booking_window"
+  | "party_too_large"
+  | "closed";
 
 /** Para avisarle al cliente por email (si tiene) en su idioma. */
 export interface CustomerNotice {
@@ -1254,6 +1257,8 @@ export class BookingService {
     if (input.checkIn < today) return { ok: false, reason: "in_past" };
     const doers = loaded.query.resources.filter((r) => r.isActive && loaded.service.resourceIds.includes(r.id));
     if (input.roomId && !doers.some((r) => r.id === input.roomId)) return { ok: false, reason: "staff_not_found" };
+    const chosen = input.roomId ? doers.find((r) => r.id === input.roomId) : undefined;
+    if (chosen && (input.guests < chosen.capacityMin || input.guests > chosen.capacityMax)) return { ok: false, reason: "party_too_large" };
 
     const result = findAvailableRooms({
       ...loaded.query,
@@ -1266,7 +1271,9 @@ export class BookingService {
     const stay = result.stay;
     if (!stay) {
       const r = result.reason;
-      return { ok: false, reason: r === "min_nights" || r === "max_nights" || r === "invalid_dates" ? r : "slot_unavailable" };
+      // las reglas de fechas y de grupo se dicen tal cual; sin lugar (ocupada) es slot_unavailable
+      const known = ["min_nights", "max_nights", "invalid_dates", "outside_booking_window", "party_too_large", "closed"] as const;
+      return { ok: false, reason: known.find((k) => k === r) ?? "slot_unavailable" };
     }
     const candidates = input.roomId ? stay.candidateResourceIds.filter((id) => id === input.roomId) : stay.candidateResourceIds;
     if (!candidates.length) return { ok: false, reason: "slot_unavailable" };
