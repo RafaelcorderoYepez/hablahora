@@ -11,7 +11,7 @@ import { PageHeader, useSite } from "../components/AppShell.js";
 import { LangTabs, Loaded, ReadOnlyNote, useCanEdit } from "../components/common.js";
 import { useI18n } from "../i18n.js";
 import { useBookingModel, useResources, type Resource } from "../booking-model.js";
-import { businessQuery, servicesQuery, staffQuery, tablesQuery, write } from "../queries.js";
+import { businessQuery, roomsQuery, servicesQuery, staffQuery, tablesQuery, write } from "../queries.js";
 import { useSave } from "./save.js";
 import { useStaffLabel } from "../staff-label.js";
 
@@ -21,7 +21,9 @@ export function ServicesPage() {
   const canEdit = useCanEdit();
   const services = useQuery(servicesQuery);
   const staff = useResources();
-  const table = useBookingModel() === "table";
+  const model = useBookingModel();
+  const table = model === "table";
+  const stay = model === "stay";
   const { current } = useSite();
   // los precios van en la moneda del negocio (se fija en el alta)
   const currency = useQuery(businessQuery).data?.currency;
@@ -31,11 +33,11 @@ export function ServicesPage() {
   return (
     <>
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <PageHeader title={t.nav.services} subtitle={s.subtitle} perSite />
+        <PageHeader title={stay ? t.nav.roomTypes : t.nav.services} subtitle={stay ? t.stay.types.subtitle : s.subtitle} perSite />
         {canEdit ? (
           <Button variant="brand" onClick={() => setEditing("new")}>
             <Plus className="h-4 w-4" aria-hidden="true" />
-            {s.add}
+            {stay ? t.stay.types.add : s.add}
           </Button>
         ) : null}
       </div>
@@ -43,7 +45,7 @@ export function ServicesPage() {
       <Loaded query={services}>
         {(list) =>
           list.length === 0 ? (
-            <p className="rounded-2xl border border-dashed border-line p-8 text-muted">{s.empty}</p>
+            <p className="rounded-2xl border border-dashed border-line p-8 text-muted">{stay ? t.stay.types.empty : s.empty}</p>
           ) : (
             <ul className="flex flex-col divide-y divide-line rounded-2xl border border-line bg-surface">
               {list.map((svc) => {
@@ -56,17 +58,24 @@ export function ServicesPage() {
                         {svc.name}
                         {!svc.active ? <Badge>{t.cfg.common.inactive}</Badge> : null}
                       </p>
-                      <p className="text-sm text-muted">
-                        {svc.durationMin} {t.cfg.common.minutes}
-                        {svc.bufferAfterMin ? ` + ${svc.bufferAfterMin}` : ""}
-                        {svc.durationRules.length ? ` (${svc.durationRules.map((r) => s.ruleSummary(r.partyMax, r.minutes)).join("; ")})` : ""} · {svc.price == null ? s.free : currency ? formatMoney(svc.price, currency) : ""} ·{" "}
-                        {who.length ? who.map((m) => m.name).join(", ") : table ? s.noTables : s.noStaff}
-                      </p>
+                      {stay ? (
+                        <p className="text-sm text-muted">
+                          {svc.price == null ? s.free : currency ? t.stay.types.perNight(formatMoney(svc.price, currency)) : ""} · {t.stay.types.nightsRule(svc.minNights, svc.maxNights)} ·{" "}
+                          {who.length ? who.map((m) => m.name).join(", ") : t.stay.types.noRooms}
+                        </p>
+                      ) : (
+                        <p className="text-sm text-muted">
+                          {svc.durationMin} {t.cfg.common.minutes}
+                          {svc.bufferAfterMin ? ` + ${svc.bufferAfterMin}` : ""}
+                          {svc.durationRules.length ? ` (${svc.durationRules.map((r) => s.ruleSummary(r.partyMax, r.minutes)).join("; ")})` : ""} · {svc.price == null ? s.free : currency ? formatMoney(svc.price, currency) : ""} ·{" "}
+                          {who.length ? who.map((m) => m.name).join(", ") : table ? s.noTables : s.noStaff}
+                        </p>
+                      )}
                     </div>
                     {svc.active && !bookable ? (
                       <span className="inline-flex items-center gap-1 text-sm text-warning">
                         <AlertTriangle className="h-4 w-4" aria-hidden="true" />
-                        {table ? s.noTables : s.noStaff}
+                        {stay ? t.stay.types.noRooms : table ? s.noTables : s.noStaff}
                       </span>
                     ) : null}
                     <Button variant="outline" size="sm" onClick={() => setEditing(svc)}>
@@ -79,7 +88,7 @@ export function ServicesPage() {
           )
         }
       </Loaded>
-      <Sheet open={editing !== null} onOpenChange={(open) => !open && setEditing(null)} title={editing === "new" ? s.newTitle : s.editTitle}>
+      <Sheet open={editing !== null} onOpenChange={(open) => !open && setEditing(null)} title={editing === "new" ? (stay ? t.stay.types.newTitle : s.newTitle) : stay ? t.stay.types.editTitle : s.editTitle}>
         {editing && currency ? (
           <ServiceForm
             key={editing === "new" ? "new" : editing.id}
@@ -111,8 +120,11 @@ function ServiceForm({
 }) {
   const { t } = useI18n();
   const staffLabel = useStaffLabel();
-  const table = useBookingModel() === "table";
+  const model = useBookingModel();
+  const table = model === "table";
+  const stay = model === "stay";
   const s = t.cfg.services;
+  const ty = t.stay.types;
   // tramos de duración por grupo (solo mesas): se validan al guardar, antes de llamar a la API
   const [rules, setRules] = useState<{ partyMax: string; minutes: string }[]>(
     (service?.durationRules ?? []).map((r) => ({ partyMax: String(r.partyMax), minutes: String(r.minutes) })),
@@ -122,19 +134,29 @@ function ServiceForm({
   const int = (min: number, max: number, msg: string) =>
     z.string().refine((v) => /^\d+$/.test(v.trim()) && Number(v) >= min && Number(v) <= max, msg);
   const schema = z.object({
-    name: z.string().trim().min(1, s.nameRequired).max(120),
+    name: z.string().trim().min(1, stay ? ty.nameRequired : s.nameRequired).max(120),
     description: z.string().max(1000),
     nameEn: z.string().max(120),
     descriptionEn: z.string().max(1000),
-    durationMin: int(5, 720, s.durationRange),
-    bufferAfterMin: int(0, 240, s.bufferRange),
+    // en un tipo de habitación no se piden (el servidor las fija): sus valores guardados no se validan
+    durationMin: stay ? z.string() : int(5, 720, s.durationRange),
+    bufferAfterMin: stay ? z.string() : int(0, 240, s.bufferRange),
     price: z.string().refine((v) => parseMoney(v, currency) !== undefined, s.priceInvalid(PRICE_EXAMPLE[currency])),
+    minNights: z.string().refine((v) => v.trim() === "" || (/^\d+$/.test(v.trim()) && Number(v) >= 1 && Number(v) <= 60), ty.nightsRange),
+    maxNights: z.string().refine((v) => v.trim() === "" || (/^\d+$/.test(v.trim()) && Number(v) >= 1 && Number(v) <= 60), ty.nightsRange),
     staffIds: z.array(z.string()),
     active: z.boolean(),
   });
   type Values = z.infer<typeof schema>;
   const form = useForm<Values>({
-    resolver: zodResolver(schema),
+    resolver: zodResolver(
+      stay
+        ? schema.refine((v) => v.minNights.trim() === "" || v.maxNights.trim() === "" || Number(v.minNights) <= Number(v.maxNights), {
+            message: ty.nightsOrder,
+            path: ["minNights"],
+          })
+        : schema,
+    ),
     defaultValues: {
       name: service?.name ?? "",
       description: service?.description ?? "",
@@ -143,6 +165,8 @@ function ServiceForm({
       durationMin: String(service?.durationMin ?? 60),
       bufferAfterMin: String(service?.bufferAfterMin ?? 0),
       price: formatMoneyInput(service?.price ?? null, currency),
+      minNights: service?.minNights == null ? "" : String(service.minNights),
+      maxNights: service?.maxNights == null ? "" : String(service.maxNights),
       staffIds: service?.staffIds ?? [],
       active: service?.active ?? true,
     },
@@ -154,18 +178,19 @@ function ServiceForm({
         description: v.description.trim() || null,
         nameEn: v.nameEn.trim() || null,
         descriptionEn: v.descriptionEn.trim() || null,
-        durationMin: Number(v.durationMin),
-        bufferAfterMin: Number(v.bufferAfterMin),
+        // un tipo de habitación no tiene duración ni limpieza propia: el servidor las fija
+        ...(stay ? {} : { durationMin: Number(v.durationMin), bufferAfterMin: Number(v.bufferAfterMin) }),
         price: parseMoney(v.price, currency) ?? null,
         staffIds: v.staffIds,
         active: v.active,
         // solo las mesas tienen tramos; en profesionales no se envía (queda como estaba)
         ...(table ? { durationRules: rules.map((r) => ({ partyMax: Number(r.partyMax), minutes: Number(r.minutes) })) } : {}),
+        ...(stay ? { minNights: v.minNights.trim() ? Number(v.minNights) : null, maxNights: v.maxNights.trim() ? Number(v.maxNights) : null } : {}),
       };
       return service ? write<Service>("PATCH", `/api/merchant/services/${service.id}`, body) : write<Service>("POST", "/api/merchant/services", body);
     },
-    invalidates: [servicesQuery.queryKey, staffQuery.queryKey, tablesQuery.queryKey],
-    successText: service ? undefined : s.created,
+    invalidates: [servicesQuery.queryKey, staffQuery.queryKey, tablesQuery.queryKey, roomsQuery.queryKey, ["stays-calendar"]],
+    successText: service ? undefined : stay ? ty.created : s.created,
   });
   const err = form.formState.errors;
   const active = form.watch("active");
@@ -205,17 +230,35 @@ function ServiceForm({
             </div>
           }
         />
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field id="svc-duration" label={s.duration} error={err.durationMin?.message}>
-            <Input id="svc-duration" inputMode="numeric" aria-invalid={!!err.durationMin} {...form.register("durationMin")} />
-          </Field>
-          <Field id="svc-price" label={s.price(currency)} hint={s.priceHint} error={err.price?.message}>
-            <Input id="svc-price" inputMode="decimal" aria-invalid={!!err.price} {...form.register("price")} />
-          </Field>
-        </div>
-        <Field id="svc-buffer" label={s.buffer} hint={s.bufferHint} error={err.bufferAfterMin?.message}>
-          <Input id="svc-buffer" inputMode="numeric" className="sm:w-40" aria-invalid={!!err.bufferAfterMin} {...form.register("bufferAfterMin")} />
-        </Field>
+        {stay ? (
+          <>
+            <Field id="svc-price" label={ty.pricePerNight(currency)} hint={s.priceHint} error={err.price?.message}>
+              <Input id="svc-price" inputMode="decimal" className="sm:w-56" aria-invalid={!!err.price} {...form.register("price")} />
+            </Field>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field id="svc-min-nights" label={ty.minNights} hint={ty.nightsHint} error={err.minNights?.message}>
+                <Input id="svc-min-nights" inputMode="numeric" aria-invalid={!!err.minNights} {...form.register("minNights")} />
+              </Field>
+              <Field id="svc-max-nights" label={ty.maxNights} hint={ty.nightsHint} error={err.maxNights?.message}>
+                <Input id="svc-max-nights" inputMode="numeric" aria-invalid={!!err.maxNights} {...form.register("maxNights")} />
+              </Field>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field id="svc-duration" label={s.duration} error={err.durationMin?.message}>
+                <Input id="svc-duration" inputMode="numeric" aria-invalid={!!err.durationMin} {...form.register("durationMin")} />
+              </Field>
+              <Field id="svc-price" label={s.price(currency)} hint={s.priceHint} error={err.price?.message}>
+                <Input id="svc-price" inputMode="decimal" aria-invalid={!!err.price} {...form.register("price")} />
+              </Field>
+            </div>
+            <Field id="svc-buffer" label={s.buffer} hint={s.bufferHint} error={err.bufferAfterMin?.message}>
+              <Input id="svc-buffer" inputMode="numeric" className="sm:w-40" aria-invalid={!!err.bufferAfterMin} {...form.register("bufferAfterMin")} />
+            </Field>
+          </>
+        )}
         {table ? (
           <fieldset className="flex flex-col gap-2">
             <legend className="text-sm font-semibold">{s.rules}</legend>
@@ -256,8 +299,8 @@ function ServiceForm({
           </fieldset>
         ) : null}
         <fieldset className="flex flex-col gap-2">
-          <legend className="text-sm font-semibold">{staffLabel.custom ? staffLabel.other : s.staff}</legend>
-          <p className="text-sm text-muted">{table ? s.staffTablesHint : s.staffHint}</p>
+          <legend className="text-sm font-semibold">{stay ? ty.rooms : staffLabel.custom ? staffLabel.other : s.staff}</legend>
+          <p className="text-sm text-muted">{stay ? ty.roomsHint : table ? s.staffTablesHint : s.staffHint}</p>
           <Controller
             control={form.control}
             name="staffIds"
@@ -286,7 +329,7 @@ function ServiceForm({
             <SwitchField id="svc-active" label={s.active} checked={field.value} onCheckedChange={field.onChange} disabled={!canEdit} />
           )}
         />
-        {noActiveStaff ? <p className="rounded-lg bg-warning-bg px-4 py-3 text-sm text-warning">{table ? s.noTablesWarning : s.noStaffWarning}</p> : null}
+        {noActiveStaff ? <p className="rounded-lg bg-warning-bg px-4 py-3 text-sm text-warning">{stay ? ty.noRoomsWarning : table ? s.noTablesWarning : s.noStaffWarning}</p> : null}
         {canEdit ? (
           <div className="flex gap-2">
             <Button type="submit" variant="brand" disabled={save.isPending}>

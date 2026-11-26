@@ -1,3 +1,5 @@
+import type { BookingModel } from "@hablahora/contracts";
+
 export type Locale = "es" | "en";
 
 const es = {
@@ -6,7 +8,12 @@ const es = {
   send: "Enviar",
   newChat: "Nueva conversación",
   language: "Idioma",
-  welcome: (name: string) => `¡Hola! Soy el asistente de ${name}. ¿En qué te ayudo?`,
+  welcome: (name: string, model: BookingModel = "staff") =>
+    model === "table"
+      ? `¡Hola! Soy el asistente de ${name}. Puedo reservarte, cambiar o cancelar una mesa. ¿Qué necesitas?`
+      : model === "stay"
+        ? `¡Hola! Soy el asistente de ${name}. Puedo reservarte, cambiar o cancelar una habitación. ¿Qué necesitas?`
+        : `¡Hola! Soy el asistente de ${name}. ¿En qué te ayudo?`,
   you: "Tú",
   assistant: "Asistente",
   team: "Equipo",
@@ -15,6 +22,9 @@ const es = {
   tools: {
     list_services: "Revisando los servicios…",
     check_availability: "Buscando horarios…",
+    check_stay_availability: "Buscando habitaciones…",
+    hold_stay: "Apartando tu habitación…",
+    reschedule_stay: "Cambiando tus fechas…",
     hold_slot: "Apartando tu hora…",
     confirm_booking: "Confirmando tu reserva…",
     list_my_bookings: "Buscando tus reservas…",
@@ -50,7 +60,12 @@ const en: typeof es = {
   send: "Send",
   newChat: "New conversation",
   language: "Language",
-  welcome: (name: string) => `Hi! I'm ${name}'s assistant. How can I help?`,
+  welcome: (name: string, model: BookingModel = "staff") =>
+    model === "table"
+      ? `Hi! I'm ${name}'s assistant. I can book, change or cancel a table for you. What do you need?`
+      : model === "stay"
+        ? `Hi! I'm ${name}'s assistant. I can book, change or cancel a room for you. What do you need?`
+        : `Hi! I'm ${name}'s assistant. How can I help?`,
   you: "You",
   assistant: "Assistant",
   team: "Team",
@@ -59,6 +74,9 @@ const en: typeof es = {
   tools: {
     list_services: "Checking services…",
     check_availability: "Looking for times…",
+    check_stay_availability: "Looking for rooms…",
+    hold_stay: "Holding your room…",
+    reschedule_stay: "Changing your dates…",
     hold_slot: "Holding your time…",
     confirm_booking: "Confirming your booking…",
     list_my_bookings: "Looking up your bookings…",

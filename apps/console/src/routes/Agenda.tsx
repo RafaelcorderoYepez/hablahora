@@ -23,7 +23,7 @@ import {
   type MinuteRange,
 } from "../agenda.js";
 import { PageHeader, useSite } from "../components/AppShell.js";
-import { BookingDetails, bookingName, formatDay, NewBookingForm, STATUS_TONE, useBookingAction } from "../components/BookingPanel.js";
+import { BookingDetails, BLOCK_TONE, bookingName, formatDay, NewBookingForm, STATUS_TONE, useBookingAction } from "../components/BookingPanel.js";
 import { Loaded } from "../components/common.js";
 import { useI18n } from "../i18n.js";
 import { agendaQuery, businessQuery, write } from "../queries.js";
@@ -33,14 +33,6 @@ import { useStaffLabel } from "../staff-label.js";
 
 /** Alto de una hora en la grilla. */
 const HOUR_PX = 72;
-
-const BLOCK_TONE: Record<string, string> = {
-  success: "bg-success-bg text-success border-success/40",
-  warning: "bg-warning-bg text-warning border-warning/50 border-dashed",
-  info: "bg-info-bg text-info border-info/40",
-  danger: "bg-danger-bg text-danger border-danger/40",
-  neutral: "bg-surface text-muted border-line",
-};
 
 /** Agenda del día: una columna por profesional, reservas por estado, horario sombreado. */
 export function AgendaPage({ date: dateParam }: { date?: string }) {

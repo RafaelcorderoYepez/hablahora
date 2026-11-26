@@ -10,7 +10,8 @@ cada hito se trabaja en una sesión (o en pocas) y se marca al terminar.
 **Entra:**
 - Reserva de **horas individuales**: un cliente, un servicio, un profesional
   (salones, barberías, clínicas, estética, consultas) y, desde los rubros como datos, **mesas de
-  restaurante** (grupo, mesa por capacidad; no se juntan mesas).
+  restaurante** (grupo, mesa por capacidad; no se juntan mesas) y **alojamiento** (hotel: una
+  habitación por noches, precio por noche; sin temporadas, pagos ni varias habitaciones por reserva).
 - **Canal de chat web**: una página pública por negocio donde el cliente escribe
   y el agente le agenda, mueve o cancela horas.
 - **Consola del dueño del SaaS** (owner): configuración y operación de la plataforma.
@@ -72,9 +73,10 @@ Por qué así:
 6. **Migraciones versionadas** en lugar de un único `schema.sql`.
 7. **Regla en las instrucciones del agente**: no afirmar ninguna acción que no
    aparezca en el resultado de una herramienta (aprendido en la demo).
-8. **Horas individuales y mesas**: el rubro del negocio (`business_types.booking_model`) decide si
-   se reserva con profesionales (`resource_kind = 'staff'`, `party_size = 1`) o con mesas
-   (`'table'`, con grupo). Antes solo había horas individuales y las mesas no se exponían.
+8. **Horas individuales, mesas y estadías**: el rubro del negocio (`business_types.booking_model`)
+   decide si se reserva con profesionales (`resource_kind = 'staff'`, `party_size = 1`), con mesas
+   (`'table'`, con grupo) o con habitaciones por noche (`'stay'` / `'room'`, con huéspedes). Antes solo
+   había horas individuales y las mesas no se exponían.
 
 ## Consolas: qué pantallas lleva cada una
 

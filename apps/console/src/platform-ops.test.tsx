@@ -256,6 +256,7 @@ describe("negocio suspendido: usuarios y configuración en solo lectura", () => 
       "GET /api/me": () => ({ ...ME_ADMIN, business: { ...ME_ADMIN.business, status } }),
       "GET /api/merchant/readiness": () => ({ ready: true, checks: [] }),
       "GET /api/merchant/handoff/count": () => ({ count: 0 }),
+      "GET /api/merchant/business": () => ({ businessType: { bookingModel: "staff" } }),
       "GET /api/merchant/staff": () => [],
       "GET /api/merchant/services": () => [],
       "GET /api/merchant/hours": () => ({ schedule: [] }),

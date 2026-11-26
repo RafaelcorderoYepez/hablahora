@@ -9,6 +9,7 @@ import {
   getResources,
   getRules,
   getService,
+  getStayBusy,
   listServices,
   serviceDayRange,
   findVerifiedCustomer,
@@ -18,6 +19,19 @@ import {
 } from "../db/repository.js";
 import { isExclusionViolation, savepoint, withTenant, type Db, type Tx } from "../db/tenant.js";
 import { findAvailableSlots, serviceDurationMin } from "../slots.js";
+import {
+  addDays as addDaysIso,
+  findAvailableRooms,
+  isCalendarDate,
+  MAX_STAY_GUESTS,
+  MAX_STAY_NIGHTS,
+  stayInstants,
+  stayNights,
+  type NoStayReason,
+  type StayDates,
+  type StayQuery,
+  type StayResult,
+} from "../stays.js";
 import type { NoSlotsReason, Slot, SlotQuery } from "../types.js";
 
 /**
@@ -70,7 +84,14 @@ export type StaffActionFailure =
   | "slot_taken"
   | "in_past"
   | "staff_not_found"
-  | "invalid_customer";
+  | "invalid_customer"
+  // alojamiento
+  | "min_nights"
+  | "max_nights"
+  | "invalid_dates"
+  | "outside_booking_window"
+  | "party_too_large"
+  | "closed";
 
 /** Para avisarle al cliente por email (si tiene) en su idioma. */
 export interface CustomerNotice {
@@ -102,6 +123,17 @@ export interface BookingView {
   holdExpiresAt?: string;
   /** a nombre de quién es, si no es el cliente que la pidió */
   guestName?: string | null;
+  // Alojamiento (servicios de tipo habitación): `date`/`time` son la entrada; en `partySize`, los huéspedes.
+  /** fecha local de salida */
+  endDate?: string;
+  /** hora local de salida */
+  endTime?: string;
+  nights?: number;
+  /** precio por noche congelado al apartar (unidad mínima de la moneda); ausente si no tenía precio */
+  unitPrice?: number;
+  /** unitPrice x noches, calculado por el servidor */
+  totalPrice?: number;
+  currency?: string;
 }
 
 export type HoldResult =
@@ -138,6 +170,95 @@ export type RescheduleResult =
       alternatives: OfferedSlot[];
       cutoffMinutes?: number;
     };
+
+// ---------------------------------------------------------------------
+// Alojamiento (modelo "stay")
+// ---------------------------------------------------------------------
+
+export interface StayAvailabilityInput {
+  serviceId: string;
+  checkIn: string;
+  checkOut: string;
+  guests: number;
+}
+
+/** Lo que el agente (o la consola) puede decir: precios y totales los pone el código, nunca el modelo. */
+export interface StayAvailability {
+  timezone: string;
+  checkIn: string;
+  checkOut: string;
+  nights: number;
+  checkInTime: string;
+  checkOutTime: string;
+  /** habitaciones libres, la más ajustada primero */
+  options: { roomId: string; name: string; capacity: number }[];
+  /** por noche, en la unidad mínima de `currency`; null = sin precio */
+  pricePerNight: number | null;
+  totalPrice: number | null;
+  currency: string;
+  reason?: NoStayReason;
+  alternatives: StayDates[];
+}
+
+export interface StayHoldInput {
+  serviceId: string;
+  checkIn: string;
+  checkOut: string;
+  guests: number;
+  customerName?: string;
+  notes?: string;
+}
+
+export type StayHoldResult =
+  | { ok: true; booking: BookingView }
+  | {
+      ok: false;
+      reason: NoStayReason | "slot_taken" | "customer_contact_required" | "too_many_holds";
+      alternatives: StayDates[];
+      missing?: ContactField[];
+    };
+
+export type StayRescheduleResult =
+  | { ok: true; booking: BookingView; previousBookingId: string }
+  | {
+      ok: false;
+      reason: NoStayReason | "slot_taken" | "not_found" | "not_reschedulable" | "too_late";
+      alternatives: StayDates[];
+      cutoffMinutes?: number;
+    };
+
+/** Reserva de una habitación creada por el negocio (consola). */
+export interface ManualStayInput {
+  serviceId: string;
+  checkIn: string;
+  checkOut: string;
+  guests: number;
+  /** null o ausente: la habitación libre más ajustada */
+  roomId?: string | null;
+  customer: ManualBookingInput["customer"];
+  notes?: string | null;
+}
+
+export interface StaffStayAvailability {
+  nights: number;
+  checkInTime: string;
+  checkOutTime: string;
+  rooms: { roomId: string; name: string; capacity: number }[];
+  pricePerNight: number | null;
+  totalPrice: number | null;
+  currency: string;
+  reason?: NoStayReason;
+  alternatives: StayDates[];
+}
+
+/** Un tipo de habitación tal como lo ve el agente. */
+export interface StayCatalogItem {
+  service: ServiceRow;
+  /** la mayor capacidad entre sus habitaciones activas (0 si no tiene) */
+  maxGuests: number;
+  checkInTime: string;
+  checkOutTime: string;
+}
 
 export class BookingError extends Error {
   constructor(
@@ -203,6 +324,29 @@ export class BookingService {
 
   async listServices(ctx: ConversationContext): Promise<ServiceRow[]> {
     return withTenant(this.db, ctx.tenantId, (tx) => listServices(tx, ctx.locationId));
+  }
+
+  /**
+   * Catálogo de habitaciones para el agente: cada tipo con su capacidad máxima (la mayor entre sus
+   * habitaciones activas) y las horas de entrada y salida de su política. Solo tipos de habitación.
+   */
+  async listStayCatalog(ctx: ConversationContext): Promise<StayCatalogItem[]> {
+    return withTenant(this.db, ctx.tenantId, async (tx) => {
+      const services = (await listServices(tx, ctx.locationId)).filter((s) => s.resourceKind === "room");
+      const resources = await getResources(tx, ctx.locationId);
+      const items: StayCatalogItem[] = [];
+      for (const service of services) {
+        const policy = await getPolicy(tx, ctx.locationId, service.id);
+        const caps = resources.filter((r) => r.isActive && service.resourceIds.includes(r.id)).map((r) => r.capacityMax);
+        items.push({
+          service,
+          maxGuests: caps.length ? Math.max(...caps) : 0,
+          checkInTime: policy.checkInTime,
+          checkOutTime: policy.checkOutTime,
+        });
+      }
+      return items;
+    });
   }
 
   async checkAvailability(ctx: ConversationContext, input: AvailabilityInput) {
@@ -623,6 +767,10 @@ export class BookingService {
       if (!["pending", "confirmed", "completed", "no_show"].includes(b.status) || b.starts_at > now) {
         return { ok: false, reason: "not_allowed" };
       }
+      // una estadía se da por atendida cuando termina (la salida), no cuando empieza
+      if (status === "completed" && b.ends_at > now && (await isStay(tx, b.service_id))) {
+        return { ok: false, reason: "not_allowed" };
+      }
       await tx.query("UPDATE bookings SET status = $2, updated_at = $3 WHERE id = $1", [b.id, status, now]);
       await logEvent(tx, ctx, b.id, status);
       return { ok: true, booking: await this.view(tx, b.id), notice: await customerNotice(tx, b.id) };
@@ -777,6 +925,426 @@ export class BookingService {
   }
 
   // -------------------------------------------------------------------
+  // Alojamiento: habitaciones por noche. Mismo motor de reservas (hold →
+  // confirmar, EXCLUDE por habitación), pero la unidad son las fechas de
+  // entrada y salida, no una hora del día.
+  // -------------------------------------------------------------------
+
+  /** Disponibilidad para el cliente, con precio y total calculados por el código. */
+  async checkStayAvailability(ctx: ConversationContext, input: StayAvailabilityInput): Promise<StayAvailability> {
+    validateStayInput(input.checkIn, input.checkOut, input.guests);
+    return withTenant(this.db, ctx.tenantId, async (tx) => {
+      const now = this.clock();
+      const loaded = await this.loadStay(tx, ctx.locationId, input.serviceId, input.checkIn, input.checkOut, now);
+      const result = findAvailableRooms({ ...loaded.query, checkIn: input.checkIn, checkOut: input.checkOut, guests: input.guests });
+      return this.stayAvailability(loaded, input, result);
+    });
+  }
+
+  /**
+   * Aparta una habitación mientras el cliente confirma. Revalida dentro de la transacción y, si otro
+   * cliente ganó la habitación, prueba con la siguiente libre (la EXCLUDE manda).
+   */
+  async holdStay(ctx: ConversationContext, input: StayHoldInput): Promise<StayHoldResult> {
+    validateStayInput(input.checkIn, input.checkOut, input.guests);
+    return withTenant(this.db, ctx.tenantId, async (tx) => {
+      const now = this.clock();
+      await expireStaleHoldsAt(tx, now);
+      const customerId = await resolveCustomer(tx, ctx, { create: true, name: input.customerName });
+      if (!customerId) {
+        return { ok: false, reason: "customer_contact_required", alternatives: [], missing: ["name", "phone", "email"] };
+      }
+      if (ctx.channel === "web") {
+        const missing = await missingContact(tx, customerId);
+        if (missing.length) return { ok: false, reason: "customer_contact_required", alternatives: [], missing };
+      }
+      if (ctx.conversationId && (await liveConversationHolds(tx, ctx.conversationId, now)) >= MAX_HOLDS_PER_CONVERSATION) {
+        return { ok: false, reason: "too_many_holds", alternatives: [] };
+      }
+      const guestName = await guestNameFor(tx, customerId, input.customerName);
+
+      const loaded = await this.loadStay(tx, ctx.locationId, input.serviceId, input.checkIn, input.checkOut, now);
+      const baseQuery: StayQuery = { ...loaded.query, checkIn: input.checkIn, checkOut: input.checkOut, guests: input.guests };
+      const result = findAvailableRooms(baseQuery);
+      if (!result.stay) return { ok: false, reason: result.reason ?? "fully_booked", alternatives: result.alternatives };
+
+      const expiresAt = new Date(now.getTime() + loaded.policy.holdTtlSec * 1000);
+      for (const resourceId of result.stay.candidateResourceIds) {
+        try {
+          const bookingId = await savepoint(tx, () =>
+            insertHold(tx, {
+              ctx,
+              customerId,
+              serviceId: input.serviceId,
+              slot: result.stay!,
+              resourceId,
+              bufferMin: loaded.service.bufferAfterMin,
+              partySize: input.guests,
+              notes: input.notes,
+              guestName,
+              expiresAt,
+              nights: result.stay!.nights,
+              unitPrice: loaded.service.price,
+            }),
+          );
+          return { ok: true, booking: await this.view(tx, bookingId) };
+        } catch (err) {
+          if (!isExclusionViolation(err)) throw err;
+          // otro cliente tomó esta habitación en esas noches: probar la siguiente
+        }
+      }
+      // todas se ocuparon mientras tanto: recalcular con datos frescos
+      const fresh = findAvailableRooms({ ...baseQuery, busy: await getStayBusy(tx, ctx.locationId, loaded.stayRange, now) });
+      return { ok: false, reason: "slot_taken", alternatives: fresh.alternatives };
+    });
+  }
+
+  /**
+   * Mueve una estadía confirmada o pendiente a otras fechas, de forma atómica (como `rescheduleBooking`).
+   * Sigue en el mismo tipo de habitación, así que conserva el precio por noche con que se reservó
+   * (un cambio de precio posterior no la toca); las noches se recalculan con las fechas nuevas.
+   */
+  async rescheduleStay(
+    ctx: ConversationContext,
+    bookingId: string,
+    input: { checkIn: string; checkOut: string; guests?: number },
+  ): Promise<StayRescheduleResult> {
+    if (!UUID.test(bookingId)) return { ok: false, reason: "not_found", alternatives: [] };
+    validateStayInput(input.checkIn, input.checkOut, input.guests);
+    const result = await withTenant<StayRescheduleResult>(this.db, ctx.tenantId, async (tx) => {
+      const now = this.clock();
+      const old = await lockOwnBooking(tx, bookingId, await ownedCustomerIds(tx, ctx));
+      if (!old) return { ok: false, reason: "not_found", alternatives: [] };
+      if (!["pending", "confirmed"].includes(old.status) || !(await isStay(tx, old.service_id))) {
+        return { ok: false, reason: "not_reschedulable", alternatives: [] };
+      }
+      const policy = await getPolicy(tx, old.location_id, old.service_id);
+      if (now.getTime() > old.starts_at.getTime() - policy.cancelCutoffMin * 60_000) {
+        return { ok: false, reason: "too_late", alternatives: [], cutoffMinutes: policy.cancelCutoffMin };
+      }
+      await expireStaleHoldsAt(tx, now);
+
+      const guests: number = input.guests ?? old.party_size;
+      // se libera la habitación actual para que las fechas nuevas puedan solaparse con las viejas
+      await tx.query("SAVEPOINT reschedule");
+      await tx.query("UPDATE booking_resources SET is_active = false WHERE booking_id = $1", [old.id]);
+      const giveUp = async (reason: NoStayReason | "slot_taken", alternatives: StayDates[]) => {
+        await tx.query("ROLLBACK TO SAVEPOINT reschedule"); // la reserva original queda intacta
+        return { ok: false as const, reason, alternatives };
+      };
+
+      const loaded = await this.loadStay(tx, old.location_id, old.service_id, input.checkIn, input.checkOut, now);
+      const baseQuery: StayQuery = { ...loaded.query, checkIn: input.checkIn, checkOut: input.checkOut, guests };
+      const found = findAvailableRooms(baseQuery);
+      if (!found.stay) return giveUp(found.reason ?? "fully_booked", found.alternatives);
+
+      for (const resourceId of found.stay.candidateResourceIds) {
+        try {
+          const newId = await savepoint(tx, async () => {
+            const id = await insertHold(tx, {
+              ctx,
+              customerId: old.customer_id,
+              serviceId: old.service_id,
+              slot: found.stay!,
+              resourceId,
+              bufferMin: loaded.service.bufferAfterMin,
+              partySize: guests,
+              notes: old.notes ?? undefined,
+              guestName: old.guest_name,
+              expiresAt: now,
+              nights: found.stay!.nights,
+              unitPrice: old.unit_price,
+            });
+            await tx.query(
+              "UPDATE bookings SET status = $2, hold_expires_at = NULL, external_ref = $3 WHERE id = $1",
+              [id, old.status, old.external_ref],
+            );
+            return id;
+          });
+          await tx.query("UPDATE bookings SET status = 'cancelled', updated_at = $2 WHERE id = $1", [old.id, now]);
+          await logEvent(tx, ctx, old.id, "rescheduled", { new_booking_id: newId });
+          await logEvent(tx, ctx, newId, "rescheduled_from", { old_booking_id: old.id });
+          return { ok: true, booking: await this.view(tx, newId), previousBookingId: old.id };
+        } catch (err) {
+          if (!isExclusionViolation(err)) throw err;
+        }
+      }
+      const fresh = findAvailableRooms({ ...baseQuery, busy: await getStayBusy(tx, old.location_id, loaded.stayRange, now) });
+      return giveUp("slot_taken", fresh.alternatives);
+    });
+    if (result.ok) {
+      await this.changed({
+        tenantId: ctx.tenantId,
+        bookingId: result.booking.id,
+        kind: "rescheduled",
+        previousBookingId: result.previousBookingId,
+      });
+    }
+    return result;
+  }
+
+  /** Reserva de una habitación creada por el negocio: queda confirmada. */
+  async staffCreateStay(s: StaffContext, input: ManualStayInput): Promise<StaffActionResult> {
+    validateStayInput(input.checkIn, input.checkOut, input.guests);
+    const ctx = staffCtx(s);
+    return withTenant(this.db, s.tenantId, async (tx) => {
+      const now = this.clock();
+      await expireStaleHoldsAt(tx, now);
+      const customerId = await staffCustomer(tx, s.tenantId, input.customer);
+      if (!customerId) return { ok: false, reason: "invalid_customer" };
+
+      const loaded = await this.loadStay(tx, s.locationId, input.serviceId, input.checkIn, input.checkOut, now);
+      const placed = this.placeStayForStaff(loaded, input, now);
+      if (!placed.ok) return placed;
+
+      for (const resourceId of placed.candidates) {
+        try {
+          const id = await savepoint(tx, async () => {
+            const bookingId = await insertHold(tx, {
+              ctx,
+              customerId,
+              serviceId: input.serviceId,
+              slot: placed.stay,
+              resourceId,
+              bufferMin: loaded.service.bufferAfterMin,
+              partySize: input.guests,
+              notes: input.notes ?? undefined,
+              expiresAt: now,
+              nights: placed.stay.nights,
+              unitPrice: loaded.service.price,
+            });
+            await tx.query("UPDATE bookings SET status = 'confirmed', hold_expires_at = NULL WHERE id = $1", [bookingId]);
+            await logEvent(tx, ctx, bookingId, "confirmed");
+            return bookingId;
+          });
+          return { ok: true, booking: await this.view(tx, id), notice: await customerNotice(tx, id) };
+        } catch (err) {
+          if (!isExclusionViolation(err)) throw err;
+        }
+      }
+      return { ok: false, reason: "slot_taken" };
+    });
+  }
+
+  /** Mueve una estadía a otras fechas y/o habitación, en un solo paso (o nada). Conserva el precio por noche original. */
+  async staffRescheduleStay(
+    s: StaffContext,
+    bookingId: string,
+    input: { checkIn: string; checkOut: string; roomId?: string | null; guests?: number },
+  ): Promise<StaffActionResult> {
+    if (!UUID.test(bookingId)) return { ok: false, reason: "not_found" };
+    validateStayInput(input.checkIn, input.checkOut, input.guests);
+    return withTenant(this.db, s.tenantId, async (tx) => {
+      const now = this.clock();
+      const old = await lockForStaff(tx, bookingId);
+      if (!old) return { ok: false, reason: "not_found" };
+      const ctx = staffCtx({ ...s, locationId: old.location_id });
+      if (!["pending", "confirmed"].includes(old.status) || !(await isStay(tx, old.service_id))) {
+        return { ok: false, reason: "not_allowed" };
+      }
+      await expireStaleHoldsAt(tx, now);
+
+      await tx.query("SAVEPOINT staff_move");
+      await tx.query("UPDATE booking_resources SET is_active = false WHERE booking_id = $1", [old.id]);
+      const giveUp = async (reason: StaffActionFailure) => {
+        await tx.query("ROLLBACK TO SAVEPOINT staff_move"); // la reserva original queda intacta
+        return { ok: false as const, reason };
+      };
+      const loaded = await this.loadStay(tx, old.location_id, old.service_id, input.checkIn, input.checkOut, now);
+      const guests: number = input.guests ?? old.party_size;
+      const placed = this.placeStayForStaff(loaded, { ...input, guests }, now);
+      if (!placed.ok) return giveUp(placed.reason);
+
+      for (const resourceId of placed.candidates) {
+        try {
+          const newId = await savepoint(tx, async () => {
+            const id = await insertHold(tx, {
+              ctx,
+              customerId: old.customer_id,
+              serviceId: old.service_id,
+              slot: placed.stay,
+              resourceId,
+              bufferMin: loaded.service.bufferAfterMin,
+              partySize: guests,
+              notes: old.notes ?? undefined,
+              guestName: old.guest_name,
+              expiresAt: now,
+              nights: placed.stay.nights,
+              unitPrice: old.unit_price,
+            });
+            await tx.query(
+              "UPDATE bookings SET status = $2, hold_expires_at = NULL, external_ref = $3, conversation_id = $4 WHERE id = $1",
+              [id, old.status, old.external_ref, old.conversation_id],
+            );
+            return id;
+          });
+          await tx.query("UPDATE bookings SET status = 'cancelled', updated_at = $2 WHERE id = $1", [old.id, now]);
+          await logEvent(tx, ctx, old.id, "rescheduled", { new_booking_id: newId });
+          await logEvent(tx, ctx, newId, "rescheduled_from", { old_booking_id: old.id });
+          return { ok: true, booking: await this.view(tx, newId), notice: await customerNotice(tx, newId) };
+        } catch (err) {
+          if (!isExclusionViolation(err)) throw err;
+        }
+      }
+      return giveUp("slot_taken");
+    });
+  }
+
+  /**
+   * Habitaciones libres para el equipo (sin anticipación mínima ni límite de días). Con `roomId` se
+   * mira una habitación concreta; con `excludeBookingId`, las noches de esa reserva cuentan como libres.
+   */
+  async staffStayAvailability(
+    s: StaffContext,
+    input: {
+      serviceId: string;
+      checkIn: string;
+      checkOut: string;
+      guests?: number;
+      roomId?: string | null;
+      excludeBookingId?: string | null;
+    },
+  ): Promise<StaffStayAvailability> {
+    validateStayInput(input.checkIn, input.checkOut, input.guests);
+    return withTenant(this.db, s.tenantId, async (tx) => {
+      const now = this.clock();
+      await tx.query("SAVEPOINT staff_stay_availability");
+      try {
+        if (input.excludeBookingId && UUID.test(input.excludeBookingId)) {
+          await tx.query("UPDATE booking_resources SET is_active = false WHERE booking_id = $1 AND tenant_id = $2", [
+            input.excludeBookingId,
+            s.tenantId,
+          ]);
+        }
+        const loaded = await this.loadStay(tx, s.locationId, input.serviceId, input.checkIn, input.checkOut, now);
+        const result = findAvailableRooms({
+          ...loaded.query,
+          checkIn: input.checkIn,
+          checkOut: input.checkOut,
+          guests: input.guests ?? 1,
+          now: startOfLocalToday(now, loaded.query.timezone),
+          policy: { ...loaded.query.policy, minLeadTimeMin: 0, maxAdvanceDays: 3650 },
+        });
+        const view = this.stayAvailability(loaded, input, result);
+        return {
+          nights: view.nights,
+          checkInTime: view.checkInTime,
+          checkOutTime: view.checkOutTime,
+          rooms: view.options.filter((o) => !input.roomId || o.roomId === input.roomId),
+          pricePerNight: view.pricePerNight,
+          totalPrice: view.totalPrice,
+          currency: view.currency,
+          reason: view.reason,
+          alternatives: view.alternatives,
+        };
+      } finally {
+        await tx.query("ROLLBACK TO SAVEPOINT staff_stay_availability"); // solo se leyó
+      }
+    });
+  }
+
+  /**
+   * Dónde cabe una estadía del equipo: sin anticipación mínima ni límite de días, pero nunca con la
+   * entrada en un día ya pasado (la de hoy sí, aunque la hora de entrada ya haya pasado).
+   */
+  private placeStayForStaff(
+    loaded: Awaited<ReturnType<BookingService["loadStay"]>>,
+    input: { checkIn: string; checkOut: string; guests: number; roomId?: string | null },
+    now: Date,
+  ): { ok: true; stay: NonNullable<StayResult["stay"]>; candidates: string[] } | { ok: false; reason: StaffActionFailure } {
+    const tz = loaded.query.timezone;
+    const today = DateTime.fromJSDate(now, { zone: tz }).toISODate()!;
+    if (input.checkIn < today) return { ok: false, reason: "in_past" };
+    const doers = loaded.query.resources.filter((r) => r.isActive && loaded.service.resourceIds.includes(r.id));
+    if (input.roomId && !doers.some((r) => r.id === input.roomId)) return { ok: false, reason: "staff_not_found" };
+    const chosen = input.roomId ? doers.find((r) => r.id === input.roomId) : undefined;
+    if (chosen && (input.guests < chosen.capacityMin || input.guests > chosen.capacityMax)) return { ok: false, reason: "party_too_large" };
+
+    const result = findAvailableRooms({
+      ...loaded.query,
+      checkIn: input.checkIn,
+      checkOut: input.checkOut,
+      guests: input.guests,
+      now: startOfLocalToday(now, tz),
+      policy: { ...loaded.query.policy, minLeadTimeMin: 0, maxAdvanceDays: 3650 },
+    });
+    const stay = result.stay;
+    if (!stay) {
+      const r = result.reason;
+      // las reglas de fechas y de grupo se dicen tal cual; sin lugar (ocupada) es slot_unavailable
+      const known = ["min_nights", "max_nights", "invalid_dates", "outside_booking_window", "party_too_large", "closed"] as const;
+      return { ok: false, reason: known.find((k) => k === r) ?? "slot_unavailable" };
+    }
+    const candidates = input.roomId ? stay.candidateResourceIds.filter((id) => id === input.roomId) : stay.candidateResourceIds;
+    if (!candidates.length) return { ok: false, reason: "slot_unavailable" };
+    return { ok: true, stay, candidates };
+  }
+
+  /** Precio por noche y total (unitario x noches) a partir del servicio: siempre calculados aquí. */
+  private stayAvailability(
+    loaded: Awaited<ReturnType<BookingService["loadStay"]>>,
+    input: { checkIn: string; checkOut: string },
+    result: StayResult,
+  ): StayAvailability {
+    const nights = stayNights(input.checkIn, input.checkOut);
+    const price = loaded.service.price;
+    return {
+      timezone: loaded.query.timezone,
+      checkIn: input.checkIn,
+      checkOut: input.checkOut,
+      nights,
+      checkInTime: loaded.policy.checkInTime,
+      checkOutTime: loaded.policy.checkOutTime,
+      options: (result.stay?.candidateResourceIds ?? []).map((id) => ({
+        roomId: id,
+        name: loaded.resourceNames.get(id) ?? "",
+        capacity: loaded.query.resources.find((r) => r.id === id)!.capacityMax,
+      })),
+      pricePerNight: price,
+      totalPrice: price == null ? null : price * nights,
+      currency: loaded.service.currency,
+      reason: result.reason,
+      alternatives: result.alternatives,
+    };
+  }
+
+  /**
+   * Lo que el motor de estadías necesita: servicio de tipo habitación, política (horas de entrada y
+   * salida), habitaciones, cierres y ocupación. El rango cubre las fechas pedidas y las
+   * alternativas (una semana más).
+   */
+  private async loadStay(tx: Tx, locationId: string, serviceId: string, checkIn: string, checkOut: string, now: Date) {
+    const timezone = await getLocationTimezone(tx, locationId);
+    if (!timezone) throw new BookingError("location_not_found", "Sucursal no encontrada");
+    if (!UUID.test(serviceId)) throw new BookingError("service_not_found", "Servicio no encontrado");
+    const service = await getService(tx, locationId, serviceId);
+    if (!service) throw new BookingError("service_not_found", "Servicio no encontrado");
+    if (service.resourceKind !== "room") throw new BookingError("invalid_input", "Este servicio no se reserva por noches");
+
+    const policy = await getPolicy(tx, locationId, serviceId);
+    const first = stayInstants(timezone, checkIn, checkOut, policy.checkInTime, policy.checkOutTime);
+    const last = stayInstants(timezone, checkIn, addDaysIso(checkOut, 8), policy.checkInTime, policy.checkOutTime);
+    const stayRange: [Date, Date] = [
+      new Date(first.start.getTime() - 86_400_000),
+      new Date(last.end.getTime() + service.bufferAfterMin * 60_000),
+    ];
+    // secuencial: una misma conexión no admite consultas en paralelo
+    const resources = await getResources(tx, locationId);
+    const exceptions = await getExceptions(tx, locationId, stayRange);
+    const busy = await getStayBusy(tx, locationId, stayRange, now);
+    const query: Omit<StayQuery, "checkIn" | "checkOut" | "guests"> = {
+      timezone,
+      now,
+      service,
+      resources,
+      exceptions,
+      busy,
+      policy,
+    };
+    return { query, service, policy, stayRange, resourceNames: new Map(resources.map((r) => [r.id, r.name])) };
+  }
+
+  // -------------------------------------------------------------------
 
   private async load(
 tx: Tx, locationId: string, serviceId: string, date: string, now: Date) {
@@ -785,6 +1353,8 @@ tx: Tx, locationId: string, serviceId: string, date: string, now: Date) {
     if (!UUID.test(serviceId)) throw new BookingError("service_not_found", "Servicio no encontrado");
     const service = await getService(tx, locationId, serviceId);
     if (!service) throw new BookingError("service_not_found", "Servicio no encontrado");
+    // las habitaciones se reservan por noches (métodos *Stay), nunca por hora
+    if (service.resourceKind === "room") throw new BookingError("invalid_input", "Este servicio se reserva por noches");
 
     const range = serviceDayRange(date, timezone);
     // secuencial: una misma conexión no admite consultas en paralelo
@@ -814,21 +1384,23 @@ tx: Tx, locationId: string, serviceId: string, date: string, now: Date) {
 
   private async view(tx: Tx, bookingId: string): Promise<BookingView> {
     const { rows } = await tx.query(
-      `SELECT b.id, b.status, b.starts_at, b.party_size, b.hold_expires_at, b.guest_name, s.name AS service_name,
+      `SELECT b.id, b.status, b.starts_at, b.ends_at, b.party_size, b.hold_expires_at, b.guest_name, b.nights, b.unit_price,
+              s.name AS service_name, s.resource_kind, t.currency,
               l.timezone,
               coalesce(array_agg(r.name ORDER BY r.name) FILTER (WHERE r.name IS NOT NULL), '{}') AS resource_names
          FROM bookings b
          JOIN services s ON s.id = b.service_id
          JOIN locations l ON l.id = b.location_id
+         JOIN tenants t ON t.id = b.tenant_id
          LEFT JOIN booking_resources br ON br.booking_id = b.id
          LEFT JOIN resources r ON r.id = br.resource_id
         WHERE b.id = $1
-        GROUP BY b.id, s.name, l.timezone`,
+        GROUP BY b.id, s.name, s.resource_kind, t.currency, l.timezone`,
       [bookingId],
     );
     const r = rows[0];
     const local = DateTime.fromJSDate(r.starts_at, { zone: r.timezone });
-    return {
+    const view: BookingView = {
       id: r.id,
       status: r.status,
       serviceName: r.service_name,
@@ -839,6 +1411,18 @@ tx: Tx, locationId: string, serviceId: string, date: string, now: Date) {
       holdExpiresAt: r.hold_expires_at?.toISOString(),
       guestName: r.guest_name,
     };
+    if (r.resource_kind === "room") {
+      const out = DateTime.fromJSDate(r.ends_at, { zone: r.timezone });
+      view.endDate = out.toISODate()!;
+      view.endTime = out.toFormat("HH:mm");
+      view.currency = r.currency;
+      if (r.nights != null) view.nights = r.nights;
+      if (r.unit_price != null) {
+        view.unitPrice = r.unit_price;
+        if (r.nights != null) view.totalPrice = r.unit_price * r.nights;
+      }
+    }
+    return view;
   }
 }
 
@@ -873,6 +1457,32 @@ function validateDate(d: string) {
   }
 }
 
+/** Fechas y huéspedes de una estadía (las mismas cotas que el contrato; el servicio no confía en la capa de arriba). */
+function validateStayInput(checkIn: string, checkOut: string, guests?: number) {
+  if (!isCalendarDate(checkIn)) throw new BookingError("invalid_input", `Fecha de entrada inválida: ${checkIn} (formato YYYY-MM-DD)`);
+  if (!isCalendarDate(checkOut)) throw new BookingError("invalid_input", `Fecha de salida inválida: ${checkOut} (formato YYYY-MM-DD)`);
+  const nights = stayNights(checkIn, checkOut);
+  if (nights < 1) throw new BookingError("invalid_input", "La salida debe ser después de la entrada");
+  if (nights > MAX_STAY_NIGHTS) throw new BookingError("invalid_input", `Máximo ${MAX_STAY_NIGHTS} noches por reserva`);
+  if (guests !== undefined && (!Number.isInteger(guests) || guests < 1 || guests > MAX_STAY_GUESTS)) {
+    throw new BookingError("invalid_input", `Huéspedes inválidos: entre 1 y ${MAX_STAY_GUESTS}`);
+  }
+}
+
+/**
+ * "Ahora" para el equipo: el comienzo del día local. Así una estadía que empieza hoy se acepta aunque
+ * la hora de entrada ya haya pasado (el huésped llega tarde); los días pasados los rechaza el servicio.
+ */
+function startOfLocalToday(now: Date, timezone: string): Date {
+  return DateTime.fromJSDate(now, { zone: timezone }).startOf("day").toJSDate();
+}
+
+/** ¿El servicio es un tipo de habitación (se reserva por noches)? */
+async function isStay(tx: Tx, serviceId: string): Promise<boolean> {
+  const { rows } = await tx.query("SELECT resource_kind FROM services WHERE id = $1", [serviceId]);
+  return rows[0]?.resource_kind === "room";
+}
+
 function validateTime(t: string) {
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(t)) {
     throw new BookingError("invalid_input", `Hora inválida: ${t} (formato HH:mm)`);
@@ -885,7 +1495,7 @@ async function insertHold(
     ctx: ConversationContext;
     customerId: string;
     serviceId: string;
-    slot: Slot;
+    slot: Pick<Slot, "start" | "end">;
     resourceId: string;
     bufferMin: number;
     partySize: number;
@@ -893,12 +1503,16 @@ async function insertHold(
     /** a nombre de quién es, si no es el cliente */
     guestName?: string | null;
     expiresAt: Date;
+    /** solo estadías: noches y precio por noche congelados al apartar */
+    nights?: number | null;
+    unitPrice?: number | null;
   },
 ): Promise<string> {
   const { rows } = await tx.query(
     `INSERT INTO bookings (tenant_id, location_id, service_id, customer_id, starts_at, ends_at,
-                           party_size, status, hold_expires_at, source, conversation_id, notes, guest_name)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, 'hold', $8, $9, $10, $11, $12)
+                           party_size, status, hold_expires_at, source, conversation_id, notes, guest_name,
+                           nights, unit_price)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, 'hold', $8, $9, $10, $11, $12, $13, $14)
      RETURNING id`,
     [
       a.ctx.tenantId,
@@ -913,6 +1527,8 @@ async function insertHold(
       a.ctx.conversationId ?? null,
       a.notes ?? null,
       a.guestName ?? null,
+      a.nights ?? null,
+      a.unitPrice ?? null,
     ],
   );
   const bookingId: string = rows[0].id;

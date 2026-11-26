@@ -127,6 +127,13 @@
       "when": 1795623675005,
       "tag": "0017_rubro_hotel_servicios",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1795626055872,
+      "tag": "0018_alojamiento",
+      "breakpoints": true
     }
   ]
 }

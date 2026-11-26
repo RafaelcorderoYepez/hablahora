@@ -1,10 +1,27 @@
-import { bookingAlertEmail, withTenant, type BookingChange, type Db, type EmailSender } from "@hablahora/core";
+import { formatMoney, type CurrencyCode } from "@hablahora/contracts";
+import { bookingAlertEmail, withTenant, type StayNoticeFields, type BookingChange, type Db, type EmailSender } from "@hablahora/core";
 import type pg from "pg";
 import { organizationAdmins } from "./organization-admins.js";
 
 /** Fecha y hora de una reserva en la hora local del negocio. */
 const LOCAL = (at: string, zone: string) =>
   `to_char(${at} AT TIME ZONE ${zone}, 'YYYY-MM-DD') AS date, to_char(${at} AT TIME ZONE ${zone}, 'HH24:MI') AS time`;
+
+/**
+ * Lo propio de una estadía (servicio de tipo habitación): salida, noches y huéspedes. El total sale del
+ * precio por noche congelado al reservar x noches, igual que en la consola; nunca de lo que dijo el cliente.
+ */
+function stayFields(r: any, currency: CurrencyCode): StayNoticeFields {
+  const price = r.unit_price as number | null;
+  return {
+    endDate: r.end_date,
+    endTime: r.end_time,
+    nights: r.nights ?? undefined,
+    guests: r.party_size,
+    pricePerNight: price != null ? formatMoney(price, currency) : null,
+    total: price != null && r.nights != null ? formatMoney(price * r.nights, currency) : null,
+  };
+}
 
 /**
  * Aviso a los administradores del negocio cuando un cliente reserva, mueve o
@@ -17,7 +34,9 @@ export function bookingNotifier(deps: { db: Db; authDb: pg.Pool; email: EmailSen
       const data = await withTenant(deps.db, change.tenantId, async (tx) => {
         const { rows } = await tx.query(
           `SELECT t.name AS business, t.auth_organization_id, l.default_locale, l.timezone,
-                  ${LOCAL("b.starts_at", "l.timezone")}, b.notes, s.name AS service_name,
+                  ${LOCAL("b.starts_at", "l.timezone")},
+                  ${LOCAL("b.ends_at", "l.timezone").replaceAll("AS date", "AS end_date").replaceAll("AS time", "AS end_time")},
+                  b.nights, b.unit_price, b.party_size, s.resource_kind, t.currency, b.notes, s.name AS service_name,
                   cu.name AS customer_name, cu.phone_e164, cu.email,
                   (SELECT string_agg(r.name, ', ' ORDER BY r.name)
                      FROM booking_resources br JOIN resources r ON r.id = br.resource_id
@@ -32,21 +51,33 @@ export function bookingNotifier(deps: { db: Db; authDb: pg.Pool; email: EmailSen
         );
         const previous = change.previousBookingId
           ? await tx.query(
-              `SELECT ${LOCAL("b.starts_at", "l.timezone")} FROM bookings b JOIN locations l ON l.id = b.location_id WHERE b.id = $1`,
+              `SELECT ${LOCAL("b.starts_at", "l.timezone")},
+                      ${LOCAL("b.ends_at", "l.timezone").replaceAll("AS date", "AS end_date").replaceAll("AS time", "AS end_time")},
+                      b.nights, b.unit_price, b.party_size, s.resource_kind
+                 FROM bookings b JOIN locations l ON l.id = b.location_id JOIN services s ON s.id = b.service_id WHERE b.id = $1`,
               [change.previousBookingId],
             )
           : null;
-        return rows[0] ? { ...rows[0], previous: previous?.rows[0] as { date: string; time: string } | undefined } : null;
+        return rows[0] ? { ...rows[0], previous: previous?.rows[0] as Record<string, any> | undefined } : null;
       });
       if (!data?.auth_organization_id) return;
 
+      const stay = data.resource_kind === "room";
+      const previous = data.previous
+        ? {
+            date: data.previous.date as string,
+            time: data.previous.time as string,
+            ...(data.previous.resource_kind === "room" ? stayFields(data.previous, data.currency) : {}),
+          }
+        : null;
       const alert = {
         kind: change.kind,
         business: data.business,
         serviceName: data.service_name,
         date: data.date,
         time: data.time,
-        previous: data.previous ?? null,
+        previous,
+        ...(stay ? stayFields(data, data.currency) : {}),
         staffName: data.staff_name,
         customer: { name: data.customer_name, phone: data.phone_e164, email: data.email },
         notes: data.notes,

@@ -12,6 +12,12 @@ import {
   ManualBookingCreate,
   MetricsQuery,
   Policies,
+  RoomCreate,
+  RoomPatch,
+  StayAvailabilityQuery,
+  StayBookingCreate,
+  StayReschedule,
+  StaysCalendarQuery,
   ServiceCreate,
   ServicePatch,
   StaffCreate,
@@ -24,6 +30,8 @@ import {
   TablePatch,
   StaffReply,
   StaffStatus,
+  formatMoney,
+  type CurrencyCode,
   type ErrorReason,
   type WebChatInfo,
 } from "@hablahora/contracts";
@@ -172,8 +180,20 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
   // ---------- servicios ----------
   app.get("/api/merchant/services", (req) => run(req, config.listServices));
 
+  /**
+   * Un tipo de habitación no tiene duración: el servidor la fija (1440) y lo que el cliente mande en
+   * `durationMin` se ignora, aunque falte o venga fuera de rango. Los otros modelos no cambian.
+   */
+  const stayServiceBody = async (req: FastifyRequest, patch: boolean): Promise<unknown> => {
+    const body = req.body;
+    if (!body || typeof body !== "object" || Array.isArray(body)) return body;
+    if ((await run(req, config.businessResourceKind)) !== "room") return body;
+    const { durationMin: _ignored, ...rest } = body as Record<string, unknown>;
+    return patch ? rest : { ...rest, durationMin: 60 };
+  };
+
   app.post("/api/merchant/services", async (req, reply) => {
-    const input = parse(ServiceCreate, req.body, reply);
+    const input = parse(ServiceCreate, await stayServiceBody(req, false), reply);
     if (!input) return;
     return reply.code(201).send(await run(req, (tx) => config.createService(tx, input)));
   });
@@ -181,7 +201,7 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
   app.patch("/api/merchant/services/:id", async (req, reply) => {
     const params = IdParam.safeParse(req.params);
     if (!params.success) return notFound(reply, "Servicio no encontrado");
-    const patch = parse(ServicePatch, req.body, reply);
+    const patch = parse(ServicePatch, await stayServiceBody(req, true), reply);
     if (!patch) return;
     return run(req, (tx) => config.updateService(tx, params.data.id, patch));
   });
@@ -226,6 +246,23 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
     const patch = parse(TablePatch, req.body, reply);
     if (!patch) return;
     return run(req, (tx) => config.updateTable(tx, params.data.id, patch));
+  });
+
+  // ---------- habitaciones (negocios de alojamiento) ----------
+  app.get("/api/merchant/rooms", (req) => run(req, config.listRooms));
+
+  app.post("/api/merchant/rooms", async (req, reply) => {
+    const input = parse(RoomCreate, req.body, reply);
+    if (!input) return;
+    return reply.code(201).send(await run(req, (tx) => config.createRoom(tx, input)));
+  });
+
+  app.patch("/api/merchant/rooms/:id", async (req, reply) => {
+    const params = IdParam.safeParse(req.params);
+    if (!params.success) return notFound(reply, "Habitación no encontrada");
+    const patch = parse(RoomPatch, req.body, reply);
+    if (!patch) return;
+    return run(req, (tx) => config.updateRoom(tx, params.data.id, patch, clock()));
   });
 
   // ---------- horario y cierres ----------
@@ -314,17 +351,30 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
     if (!result.ok) return failure(reply, result.reason);
     const booking = await run(req, (tx) => read.getBooking(tx, result.booking.id));
     if (notice && opts.email) {
+      const currency = result.booking.currency as CurrencyCode;
       const message = bookingNoticeEmail(notice, result.notice, {
         serviceName: booking.service.name,
         date: booking.date,
         time: booking.time,
         staffName: booking.staff?.name,
         partySize: booking.partySize,
+        // alojamiento: salida, noches y total, tal como los calculó el servidor al reservar
+        ...(booking.endDate
+          ? {
+              endDate: booking.endDate,
+              endTime: booking.endTime,
+              nights: booking.nights ?? undefined,
+              guests: booking.partySize,
+              pricePerNight: result.booking.unitPrice != null ? formatMoney(result.booking.unitPrice, currency) : null,
+              total: booking.totalPrice != null ? formatMoney(booking.totalPrice, currency) : null,
+            }
+          : {}),
       });
       // si el correo falla, la reserva ya quedó hecha: solo se registra
       if (message) await opts.email.send(message).catch((err) => req.log.warn({ err }, "no se pudo avisar al cliente"));
     }
-    return reply.code(notice === "confirmed" && req.url.endsWith("/bookings") ? 201 : 200).send(booking);
+    const created = req.method === "POST" && /\/(bookings|stays)$/.test(req.url.split("?")[0]);
+    return reply.code(notice === "confirmed" && created ? 201 : 200).send(booking);
   };
 
   app.get("/api/merchant/agenda", async (req, reply) => {
@@ -333,9 +383,21 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
     return run(req, (tx) => read.dayAgenda(tx, q.date, clock(), q.locationId ?? null));
   });
 
+  /** Las reservas por hora no existen en alojamiento (ni las estadías fuera de él): 409 claro, no un error del motor. */
+  const requireStayModel = async (req: FastifyRequest, reply: FastifyReply, stay: boolean): Promise<boolean> => {
+    if (((await run(req, config.businessBookingModel)) === "stay") === stay) return true;
+    reply.code(409).send({
+      error: "conflict",
+      reason: "wrong_booking_model",
+      message: stay ? "Este negocio no reserva por noches" : "Este negocio reserva por noches: usa las estadías",
+    });
+    return false;
+  };
+
   app.get("/api/merchant/availability", async (req, reply) => {
     const q = parse(StaffAvailabilityQuery, req.query, reply);
     if (!q) return;
+    if (!(await requireStayModel(req, reply, false))) return;
     // al mover una reserva, las horas libres son las de su sitio
     const locationId = q.locationId ?? (q.bookingId ? (await run(req, (tx) => read.getBooking(tx, q.bookingId!))).location.id : undefined);
     return bookings.staffAvailability(await staffContext(req, locationId), {
@@ -356,7 +418,58 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
   app.post("/api/merchant/bookings", staffWrite, async (req, reply) => {
     const input = parse(ManualBookingCreate, req.body, reply);
     if (!input) return;
+    if (!(await requireStayModel(req, reply, false))) return;
     return answer(req, reply, await bookings.staffCreateBooking(await staffContext(req, input.locationId), input), "confirmed");
+  });
+
+  // ---------- alojamiento: disponibilidad, estadías y calendario ----------
+  app.get("/api/merchant/stay-availability", async (req, reply) => {
+    const q = parse(StayAvailabilityQuery, req.query, reply);
+    if (!q) return;
+    if (!(await requireStayModel(req, reply, true))) return;
+    // al mover una estadía, las noches libres son las de su sitio
+    const locationId = q.locationId ?? (q.bookingId ? (await run(req, (tx) => read.getBooking(tx, q.bookingId!))).location.id : undefined);
+    const r = await bookings.staffStayAvailability(await staffContext(req, locationId), {
+      serviceId: q.serviceId,
+      checkIn: q.checkIn,
+      checkOut: q.checkOut,
+      guests: q.guests,
+      roomId: q.roomId,
+      excludeBookingId: q.bookingId,
+    });
+    return {
+      rooms: r.rooms.map((x) => ({ id: x.roomId, name: x.name, capacityMax: x.capacity })),
+      nights: r.nights,
+      unitPrice: r.pricePerNight,
+      totalPrice: r.totalPrice,
+      currency: r.currency,
+      checkInTime: r.checkInTime,
+      checkOutTime: r.checkOutTime,
+      ...(r.reason ? { reason: r.reason } : {}),
+      alternatives: r.alternatives,
+    };
+  });
+
+  app.get("/api/merchant/stays/calendar", async (req, reply) => {
+    const q = parse(StaysCalendarQuery, req.query, reply);
+    if (!q) return;
+    return run(req, (tx) => read.staysCalendar(tx, q, clock()));
+  });
+
+  app.post("/api/merchant/stays", staffWrite, async (req, reply) => {
+    const input = parse(StayBookingCreate, req.body, reply);
+    if (!input) return;
+    if (!(await requireStayModel(req, reply, true))) return;
+    return answer(req, reply, await bookings.staffCreateStay(await staffContext(req, input.locationId), input), "confirmed");
+  });
+
+  app.post("/api/merchant/stays/:id/reschedule", staffWrite, async (req, reply) => {
+    const params = IdParam.safeParse(req.params);
+    if (!params.success) return notFound(reply, "Reserva no encontrada");
+    const input = parse(StayReschedule, req.body, reply);
+    if (!input) return;
+    if (!(await requireStayModel(req, reply, true))) return;
+    return answer(req, reply, await bookings.staffRescheduleStay(await staffContext(req), params.data.id, input), "rescheduled");
   });
 
   app.post("/api/merchant/bookings/:id/confirm", staffWrite, async (req, reply) => {
@@ -370,6 +483,7 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
     if (!params.success) return notFound(reply, "Reserva no encontrada");
     const input = parse(StaffReschedule, req.body, reply);
     if (!input) return;
+    if (!(await requireStayModel(req, reply, false))) return;
     return answer(req, reply, await bookings.staffReschedule(await staffContext(req), params.data.id, input), "rescheduled");
   });
 
@@ -497,6 +611,12 @@ function failure(reply: FastifyReply, reason: StaffActionFailure) {
     in_past: [422, "in_past", "El horario ya pasó"],
     staff_not_found: [422, "staff_not_found", "Ese profesional no hace este servicio"],
     invalid_customer: [422, "invalid_customer", "Indica el nombre y un teléfono o email válidos"],
+    min_nights: [422, "min_nights", "La estadía es más corta que el mínimo de noches de esta habitación"],
+    max_nights: [422, "max_nights", "La estadía supera el máximo de noches de esta habitación"],
+    invalid_dates: [422, "invalid_dates", "Las fechas de entrada y salida no son válidas"],
+    outside_booking_window: [422, "outside_booking_window", "Las fechas están fuera del plazo para reservar"],
+    party_too_large: [422, "party_too_large", "Los huéspedes no caben en la habitación"],
+    closed: [409, "closed", "El alojamiento está cerrado en esas fechas"],
   };
   const [status, r, message] = map[reason];
   const error = status === 404 ? "not_found" : status === 409 ? "conflict" : "unprocessable";

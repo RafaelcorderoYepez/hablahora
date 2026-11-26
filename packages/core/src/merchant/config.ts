@@ -1,5 +1,6 @@
 import { ChatSettings, DEFAULT_CHAT_SETTINGS } from "@hablahora/contracts";
 import type {
+  BookingModel,
   Business,
   BusinessPatch,
   Location,
@@ -9,6 +10,10 @@ import type {
   ClosureCreate,
   Hours,
   Policies,
+  Room,
+  RoomCreate,
+  RoomPatch,
+  RoomPatchResult,
   Service,
   ServiceCreate,
   ServicePatch,
@@ -22,6 +27,7 @@ import type {
   WeeklySchedule,
 } from "@hablahora/contracts";
 import { DEFAULT_POLICY } from "../db/repository.js";
+import { maxBufferMinutes } from "../stays.js";
 import { getReadiness } from "./onboarding.js";
 import { activeStaffCount, currentTenantGate } from "../platform/limits.js";
 import type { Tx } from "../db/tenant.js";
@@ -42,25 +48,40 @@ import {
 // current_setting('app.tenant_id') (el mismo tenant que fijó withTenant).
 const CURRENT_TENANT = "current_setting('app.tenant_id')::uuid";
 
-/**
- * Tipo de recurso del negocio según su rubro: 'staff' (profesionales) o 'table'
- * (mesas). Los servicios, la agenda y la ocupación trabajan con ese tipo.
- */
-export async function businessResourceKind(tx: Tx): Promise<"staff" | "table"> {
+/** Tipo de recurso (`resources.kind` y `services.resource_kind`) de cada modelo de reserva. */
+export type ResourceKind = "staff" | "table" | "room";
+const KIND_BY_MODEL: Record<BookingModel, ResourceKind> = { staff: "staff", table: "table", stay: "room" };
+
+/** Modelo de reserva del rubro del negocio. Sin rubro o con un modelo desconocido falla: no se adivina. */
+export async function businessBookingModel(tx: Tx): Promise<BookingModel> {
   const { rows } = await tx.query(
     `SELECT bt.booking_model FROM tenants t JOIN business_types bt ON bt.id = t.business_type_id WHERE t.id = ${CURRENT_TENANT}`,
   );
-  return rows[0]?.booking_model === "table" ? "table" : "staff";
+  const model = rows[0]?.booking_model;
+  if (typeof model !== "string" || !Object.hasOwn(KIND_BY_MODEL, model)) {
+    throw new MerchantError("unprocessable", `Modelo de reserva desconocido: ${String(model)}`, "type_invalid");
+  }
+  return model as BookingModel;
 }
 
-/** Las mesas solo existen en negocios de mesas y el equipo en los de profesionales. */
-async function assertBookingModel(tx: Tx, kind: "staff" | "table") {
-  if ((await businessResourceKind(tx)) !== kind) {
-    throw new MerchantError(
-      "conflict",
-      kind === "table" ? "Este negocio no trabaja con mesas" : "Este negocio no trabaja con profesionales",
-      "wrong_booking_model",
-    );
+/**
+ * Tipo de recurso del negocio según su rubro: 'staff' (profesionales), 'table' (mesas) o 'room'
+ * (habitaciones). Los servicios, la agenda y la ocupación trabajan con ese tipo.
+ */
+export async function businessResourceKind(tx: Tx): Promise<ResourceKind> {
+  return KIND_BY_MODEL[await businessBookingModel(tx)];
+}
+
+const WRONG_MODEL_MESSAGE: Record<BookingModel, string> = {
+  staff: "Este negocio no trabaja con profesionales",
+  table: "Este negocio no trabaja con mesas",
+  stay: "Este negocio no trabaja con habitaciones",
+};
+
+/** Las mesas solo existen en negocios de mesas, el equipo en los de profesionales y las habitaciones en los de alojamiento. */
+export async function assertBookingModel(tx: Tx, model: BookingModel) {
+  if ((await businessBookingModel(tx)) !== model) {
+    throw new MerchantError("conflict", WRONG_MODEL_MESSAGE[model], "wrong_booking_model");
   }
 }
 
@@ -204,10 +225,11 @@ export async function createService(tx: Tx, input: ServiceCreate): Promise<Servi
   const loc = await currentLocation(tx);
   const kind = await businessResourceKind(tx);
   await checkServiceStaff(tx, loc.id, kind, input.active, input.staffIds);
+  if (kind === "room") await checkStayBuffer(tx, loc.id, input.bufferAfterMin);
   const { rows } = await tx.query(
     `INSERT INTO services (tenant_id, location_id, name, description, name_en, description_en, resource_kind,
-                           duration_min, duration_rules, buffer_after_min, price, is_active)
-     VALUES (${CURRENT_TENANT}, $1, $2, $3, $4, $5, $10, $6, $11::jsonb, $7, $8, $9)
+                           duration_min, duration_rules, buffer_after_min, price, is_active, min_nights, max_nights)
+     VALUES (${CURRENT_TENANT}, $1, $2, $3, $4, $5, $10, $6, $11::jsonb, $7, $8, $9, $12, $13)
      RETURNING id`,
     [
       loc.id,
@@ -215,12 +237,14 @@ export async function createService(tx: Tx, input: ServiceCreate): Promise<Servi
       emptyToNull(input.description),
       emptyToNull(input.nameEn),
       emptyToNull(input.descriptionEn),
-      input.durationMin,
+      stayAware(kind, input.durationMin),
       input.bufferAfterMin,
       input.price,
       input.active,
       kind,
       JSON.stringify(toStoredRules(input.durationRules)),
+      kind === "room" ? input.minNights : null,
+      kind === "room" ? input.maxNights : null,
     ],
   );
   await setServiceStaff(tx, rows[0].id, input.staffIds);
@@ -231,10 +255,13 @@ export async function updateService(tx: Tx, id: string, patch: ServicePatch): Pr
   const loc = await currentLocation(tx);
   const current = await getService(tx, id);
   const next = { ...current, ...patch };
-  await checkServiceStaff(tx, loc.id, await businessResourceKind(tx), next.active, next.staffIds);
+  const kind = await businessResourceKind(tx);
+  await checkServiceStaff(tx, loc.id, kind, next.active, next.staffIds);
+  if (kind === "room") await checkStayBuffer(tx, loc.id, next.bufferAfterMin);
   await tx.query(
     `UPDATE services SET name = $2, description = $3, name_en = $4, description_en = $5, duration_min = $6,
-                         buffer_after_min = $7, price = $8, is_active = $9, duration_rules = $10::jsonb
+                         buffer_after_min = $7, price = $8, is_active = $9, duration_rules = $10::jsonb,
+                         min_nights = $11, max_nights = $12
       WHERE id = $1`,
     [
       id,
@@ -242,15 +269,46 @@ export async function updateService(tx: Tx, id: string, patch: ServicePatch): Pr
       emptyToNull(next.description),
       emptyToNull(next.nameEn),
       emptyToNull(next.descriptionEn),
-      next.durationMin,
+      stayAware(kind, next.durationMin),
       next.bufferAfterMin,
       next.price,
       next.active,
       JSON.stringify(toStoredRules(next.durationRules)),
+      kind === "room" ? next.minNights : null,
+      kind === "room" ? next.maxNights : null,
     ],
   );
   if (patch.staffIds) await setServiceStaff(tx, id, patch.staffIds);
   return getService(tx, id);
+}
+
+/**
+ * Un tipo de habitación no tiene duración en minutos: se guarda 1440 (un día) como valor de relleno
+ * porque la columna es obligatoria; lo que cuenta son las fechas de la estadía.
+ */
+const STAY_PLACEHOLDER_DURATION_MIN = 1440;
+function stayAware(kind: ResourceKind, durationMin: number): number {
+  return kind === "room" ? STAY_PLACEHOLDER_DURATION_MIN : durationMin;
+}
+
+/**
+ * La limpieza de una habitación no puede ser más larga que el hueco entre la salida y la entrada del
+ * sitio: si no, una salida y una entrada el mismo día se pisarían y la base rechazaría la reserva.
+ */
+async function checkStayBuffer(tx: Tx, locationId: string, bufferAfterMin: number) {
+  const { rows } = await tx.query(
+    "SELECT to_char(check_in_time, 'HH24:MI') AS i, to_char(check_out_time, 'HH24:MI') AS o FROM booking_policies WHERE location_id = $1 AND service_id IS NULL",
+    [locationId],
+  );
+  const limit = maxBufferMinutes(rows[0]?.i ?? DEFAULT_POLICY.checkInTime, rows[0]?.o ?? DEFAULT_POLICY.checkOutTime);
+  if (bufferAfterMin > limit) {
+    throw new MerchantError(
+      "unprocessable",
+      `La limpieza (${bufferAfterMin} min) no puede superar el hueco entre la salida y la entrada (${limit} min)`,
+      "buffer_too_long",
+      { maxBufferMin: limit },
+    );
+  }
 }
 
 /** Se guardan como [{party_max, min}], el formato que lee el motor de horarios. */
@@ -258,26 +316,35 @@ function toStoredRules(rules: ServiceCreate["durationRules"]) {
   return rules.map((r) => ({ party_max: r.partyMax, min: r.minutes }));
 }
 
+const NOT_FOUND_MESSAGE: Record<ResourceKind, string> = {
+  staff: "Profesional no encontrado",
+  table: "Mesa no encontrada",
+  room: "Habitación no encontrada",
+};
+const NEEDS_RESOURCE_MESSAGE: Record<ResourceKind, string> = {
+  staff: "Un servicio activo necesita al menos un profesional activo que lo haga",
+  table: "Un servicio activo necesita al menos una mesa activa que lo atienda",
+  room: "Un tipo de habitación activo necesita al menos una habitación activa",
+};
+
 /**
- * Los recursos (profesionales o mesas) atienden en este sitio; un servicio
+ * Los recursos (profesionales, mesas o habitaciones) atienden en este sitio; un servicio
  * activo necesita al menos uno activo. El id debe ser del tipo del negocio y
  * visible por RLS: ids de otro negocio salen como "no encontrado".
  */
-async function checkServiceStaff(tx: Tx, locationId: string, kind: "staff" | "table", active: boolean, staffIds: string[]) {
+async function checkServiceStaff(tx: Tx, locationId: string, kind: ResourceKind, active: boolean, staffIds: string[]) {
   const { rows } = await tx.query(
     `SELECT r.id, r.is_active FROM resources r JOIN resource_locations rl ON rl.resource_id = r.id
       WHERE rl.location_id = $1 AND r.kind = $3 AND r.id = ANY($2)`,
     [locationId, staffIds, kind],
   );
   if (rows.length !== new Set(staffIds).size) {
-    throw new MerchantError("unprocessable", kind === "table" ? "Mesa no encontrada" : "Profesional no encontrado", "staff_not_found");
+    throw new MerchantError("unprocessable", NOT_FOUND_MESSAGE[kind], "staff_not_found");
   }
   if (active && !rows.some((r) => r.is_active)) {
     throw new MerchantError(
       "unprocessable",
-      kind === "table"
-        ? "Un servicio activo necesita al menos una mesa activa que lo atienda"
-        : "Un servicio activo necesita al menos un profesional activo que lo haga",
+      NEEDS_RESOURCE_MESSAGE[kind],
       "service_needs_staff",
     );
   }
@@ -306,6 +373,8 @@ function mapService(r: any): Service {
     active: r.is_active,
     staffIds: r.staff_ids,
     durationRules: (r.duration_rules ?? []).map((x: any) => ({ partyMax: x.party_max ?? x.partyMax, minutes: x.min })),
+    minNights: r.min_nights ?? null,
+    maxNights: r.max_nights ?? null,
   };
 }
 
@@ -315,7 +384,15 @@ function mapService(r: any): Service {
 // sitio elegido en la consola).
 // ---------------------------------------------------------------------
 
+/** El equipo y sus horarios no existen en alojamiento (ahí son habitaciones): 409 en vez de una lista vacía. */
+async function assertNotStay(tx: Tx) {
+  if ((await businessBookingModel(tx)) === "stay") {
+    throw new MerchantError("conflict", "Un negocio de alojamiento no trabaja con profesionales", "wrong_booking_model");
+  }
+}
+
 export async function listStaff(tx: Tx): Promise<Staff[]> {
+  await assertNotStay(tx);
   const loc = await currentLocation(tx);
   const { rows } = await tx.query(
     `SELECT r.id, r.name, r.is_active,
@@ -392,6 +469,7 @@ export async function createStaff(tx: Tx, input: StaffCreate): Promise<Staff> {
  * avisa cuántas futuras tiene y qué servicios activos quedaron sin nadie.
  */
 export async function updateStaff(tx: Tx, id: string, patch: StaffPatch, now: Date): Promise<StaffPatchResult> {
+  await assertNotStay(tx);
   const loc = await currentLocation(tx);
   const current = await getStaff(tx, id);
   if (patch.locationIds) await checkLocations(tx, patch.locationIds);
@@ -436,6 +514,7 @@ export async function updateStaff(tx: Tx, id: string, patch: StaffPatch, now: Da
 
 /** Horario propio del profesional (el mismo en todos sus sitios); null = el de cada sitio. */
 export async function setStaffSchedule(tx: Tx, id: string, schedule: WeeklySchedule | null): Promise<Staff> {
+  await assertNotStay(tx);
   const loc = await currentLocation(tx);
   await getStaff(tx, id);
   const { rows } = await tx.query(`SELECT ${CURRENT_TENANT} AS tenant_id`);
@@ -443,11 +522,11 @@ export async function setStaffSchedule(tx: Tx, id: string, schedule: WeeklySched
   return getStaff(tx, id);
 }
 
-async function checkServices(tx: Tx, locationId: string, serviceIds: string[]) {
-  const { rows } = await tx.query("SELECT id FROM services WHERE location_id = $1 AND id = ANY($2)", [
-    locationId,
-    serviceIds,
-  ]);
+async function checkServices(tx: Tx, locationId: string, serviceIds: string[], kind?: ResourceKind) {
+  const { rows } = await tx.query(
+    "SELECT id FROM services WHERE location_id = $1 AND id = ANY($2) AND ($3::text IS NULL OR resource_kind = $3)",
+    [locationId, serviceIds, kind ?? null],
+  );
   if (rows.length !== new Set(serviceIds).size) throw new MerchantError("unprocessable", "Servicio no encontrado", "service_not_found");
 }
 
@@ -589,6 +668,107 @@ export async function updateTable(tx: Tx, id: string, patch: TablePatch): Promis
 }
 
 // ---------------------------------------------------------------------
+// Habitaciones (modelo de alojamiento): como las mesas, son de la empresa y cada una está en uno o
+// más sitios; los tipos de habitación (servicios de tipo 'room') que integra se ven y cambian por sitio.
+// Una habitación aloja a 1..capacidad huéspedes (capacity_min 1, capacity_max = capacidad).
+// ---------------------------------------------------------------------
+
+export async function listRooms(tx: Tx): Promise<Room[]> {
+  await assertBookingModel(tx, "stay");
+  const loc = await currentLocation(tx);
+  const { rows } = await tx.query(
+    `SELECT r.id, r.name, r.is_active, r.capacity_max,
+            (SELECT coalesce(array_agg(sr.service_id ORDER BY sr.service_id), '{}')
+               FROM service_resources sr JOIN services s ON s.id = sr.service_id
+              WHERE sr.resource_id = r.id AND s.location_id = $1) AS service_ids,
+            (SELECT coalesce(array_agg(rl.location_id ORDER BY l.created_at, l.id), '{}')
+               FROM resource_locations rl JOIN locations l ON l.id = rl.location_id
+              WHERE rl.resource_id = r.id) AS location_ids
+       FROM resources r
+      WHERE r.kind = 'room'
+      ORDER BY r.is_active DESC, r.sort_order, r.name`,
+    [loc.id],
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    capacity: r.capacity_max,
+    active: r.is_active,
+    serviceIds: r.service_ids,
+    locationIds: r.location_ids,
+  }));
+}
+
+async function getRoom(tx: Tx, id: string): Promise<Room> {
+  const found = (await listRooms(tx)).find((r) => r.id === id);
+  if (!found) throw new MerchantError("not_found", "Habitación no encontrada");
+  return found;
+}
+
+const ROOM_TYPES_MESSAGE = "Los tipos de habitación de este sitio son para las habitaciones que están en él";
+
+export async function createRoom(tx: Tx, input: RoomCreate): Promise<Room> {
+  await assertBookingModel(tx, "stay");
+  const loc = await currentLocation(tx);
+  const locationIds = input.locationIds?.length ? input.locationIds : [loc.id];
+  await checkLocations(tx, locationIds);
+  await checkServices(tx, loc.id, input.serviceIds, "room");
+  if (input.serviceIds.length && !locationIds.includes(loc.id)) {
+    throw new MerchantError("unprocessable", ROOM_TYPES_MESSAGE, "service_not_found");
+  }
+  const home = locationIds.includes(loc.id) ? loc.id : locationIds[0];
+  const { rows } = await tx.query(
+    `INSERT INTO resources (tenant_id, location_id, kind, name, is_active, capacity_min, capacity_max, sort_order)
+     VALUES (${CURRENT_TENANT}, $1, 'room', $2, $3, 1, $4,
+             (SELECT coalesce(max(sort_order), 0) + 1 FROM resources WHERE kind = 'room'))
+     RETURNING id`,
+    [home, input.name, input.active, input.capacity],
+  );
+  await setStaffLocations(tx, rows[0].id, locationIds);
+  await setStaffServices(tx, rows[0].id, loc.id, input.serviceIds);
+  return getRoom(tx, rows[0].id);
+}
+
+/**
+ * Modifica una habitación. Desactivarla o bajarle la capacidad no cancela nada: la respuesta avisa
+ * cuántas estadías vigentes (futuras o en curso) tiene y qué tipos activos quedaron sin habitaciones.
+ */
+export async function updateRoom(tx: Tx, id: string, patch: RoomPatch, now: Date): Promise<RoomPatchResult> {
+  const loc = await currentLocation(tx);
+  const current = await getRoom(tx, id);
+  if (patch.locationIds) await checkLocations(tx, patch.locationIds);
+  if (patch.serviceIds) {
+    await checkServices(tx, loc.id, patch.serviceIds, "room");
+    const sites = patch.locationIds ?? current.locationIds;
+    if (patch.serviceIds.length && !sites.includes(loc.id)) {
+      throw new MerchantError("unprocessable", ROOM_TYPES_MESSAGE, "service_not_found");
+    }
+  }
+  await tx.query(
+    `UPDATE resources SET name = coalesce($2, name), is_active = coalesce($3, is_active), capacity_max = coalesce($4, capacity_max)
+      WHERE id = $1`,
+    [id, patch.name ?? null, patch.active ?? null, patch.capacity ?? null],
+  );
+  if (patch.locationIds) await setStaffLocations(tx, id, patch.locationIds);
+  if (patch.serviceIds) await setStaffServices(tx, id, loc.id, patch.serviceIds);
+
+  const future = await tx.query(
+    `SELECT count(DISTINCT b.id)::int AS n
+       FROM bookings b JOIN booking_resources br ON br.booking_id = b.id
+      WHERE br.resource_id = $1 AND br.is_active AND b.status IN ('pending', 'confirmed') AND b.ends_at > $2`,
+    [id, now],
+  );
+  const orphans = await tx.query(
+    `SELECT s.name FROM services s
+      WHERE s.is_active AND s.resource_kind = 'room'
+        AND NOT EXISTS (SELECT 1 FROM service_resources sr JOIN resources r ON r.id = sr.resource_id
+                         WHERE sr.service_id = s.id AND r.is_active)
+      ORDER BY s.name`,
+  );
+  return { ...(await getRoom(tx, id)), futureBookings: future.rows[0].n, servicesWithoutRooms: orphans.rows.map((r) => r.name) };
+}
+
+// ---------------------------------------------------------------------
 // Horario del local y cierres
 // ---------------------------------------------------------------------
 
@@ -673,11 +853,28 @@ export async function getPolicies(tx: Tx): Promise<Policies> {
     autoConfirm: p?.auto_confirm ?? DEFAULT_POLICY.autoConfirm,
     maxPartySize: p?.max_party_size ?? null,
     pacingMaxCovers: p?.pacing_max_covers ?? null,
+    checkInTime: p ? String(p.check_in_time).slice(0, 5) : DEFAULT_POLICY.checkInTime,
+    checkOutTime: p ? String(p.check_out_time).slice(0, 5) : DEFAULT_POLICY.checkOutTime,
   };
 }
 
 export async function setPolicies(tx: Tx, p: Policies): Promise<Policies> {
   const loc = await currentLocation(tx);
+  // las horas de entrada y salida no se tocan si no vienen; la salida va antes que la entrada y la
+  // limpieza de las habitaciones debe seguir cabiendo en el hueco entre las dos
+  const current = await getPolicies(tx);
+  const checkInTime = p.checkInTime ?? current.checkInTime!;
+  const checkOutTime = p.checkOutTime ?? current.checkOutTime!;
+  if (checkOutTime >= checkInTime) {
+    throw new MerchantError("unprocessable", "La hora de salida debe ser antes que la de entrada", "invalid_dates");
+  }
+  const { rows: tight } = await tx.query(
+    "SELECT max(buffer_after_min) AS m FROM services WHERE location_id = $1 AND resource_kind = 'room'",
+    [loc.id],
+  );
+  if ((tight[0]?.m ?? 0) > maxBufferMinutes(checkInTime, checkOutTime)) {
+    throw new MerchantError("unprocessable", "Hay habitaciones con una limpieza más larga que el hueco entre la salida y la entrada", "buffer_too_long");
+  }
   const values = [
     loc.id,
     p.slotIntervalMin,
@@ -687,19 +884,23 @@ export async function setPolicies(tx: Tx, p: Policies): Promise<Policies> {
     p.autoConfirm,
     p.maxPartySize,
     p.pacingMaxCovers,
+    checkInTime,
+    checkOutTime,
   ];
   // UNIQUE (location_id, service_id) no impide dos filas con service_id NULL: se actualiza o se inserta a mano
   const updated = await tx.query(
     `UPDATE booking_policies SET slot_interval_min = $2, min_lead_time_min = $3, max_advance_days = $4,
-                                 cancel_cutoff_min = $5, auto_confirm = $6, max_party_size = $7, pacing_max_covers = $8
+                                 cancel_cutoff_min = $5, auto_confirm = $6, max_party_size = $7, pacing_max_covers = $8,
+                                 check_in_time = $9, check_out_time = $10
       WHERE location_id = $1 AND service_id IS NULL`,
     values,
   );
   if (!updated.rowCount) {
     await tx.query(
       `INSERT INTO booking_policies (tenant_id, location_id, slot_interval_min, min_lead_time_min, max_advance_days,
-                                     cancel_cutoff_min, auto_confirm, max_party_size, pacing_max_covers)
-       VALUES (${CURRENT_TENANT}, $1, $2, $3, $4, $5, $6, $7, $8)`,
+                                     cancel_cutoff_min, auto_confirm, max_party_size, pacing_max_covers,
+                                     check_in_time, check_out_time)
+       VALUES (${CURRENT_TENANT}, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
       values,
     );
   }
@@ -752,9 +953,10 @@ export async function createLocation(tx: Tx, input: LocationCreate): Promise<Loc
   const id: string = rows[0].id;
   await tx.query(
     `INSERT INTO booking_policies (tenant_id, location_id, slot_interval_min, min_lead_time_min, max_advance_days,
-                                   cancel_cutoff_min, auto_confirm, max_party_size, pacing_max_covers)
+                                   cancel_cutoff_min, auto_confirm, max_party_size, pacing_max_covers,
+                                   check_in_time, check_out_time)
      SELECT tenant_id, $2, slot_interval_min, min_lead_time_min, max_advance_days, cancel_cutoff_min, auto_confirm,
-            max_party_size, pacing_max_covers
+            max_party_size, pacing_max_covers, check_in_time, check_out_time
        FROM booking_policies WHERE location_id = $1 AND service_id IS NULL`,
     [loc.id, id],
   );

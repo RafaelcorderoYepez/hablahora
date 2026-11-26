@@ -1,4 +1,4 @@
-import { resolveAccent, type ChatTranscript, type PublicChatInfo } from "@hablahora/contracts";
+import { BOOKING_MODELS, resolveAccent, type BookingModel, type ChatTranscript, type PublicChatInfo } from "@hablahora/contracts";
 import {
   createWebConversation,
   findConversation,
@@ -64,7 +64,7 @@ export class WebChatProcessor {
     return withTenant(this.opts.db, loc.tenantId, async (tx) => {
       const { rows } = await tx.query(
         // el nombre que ven los clientes: el del sitio si tiene uno, si no el del negocio
-        `SELECT coalesce(l.public_name, t.name) AS name, t.status, l.chat_settings, l.chat_enabled FROM locations l JOIN tenants t ON t.id = l.tenant_id WHERE l.id = $1`,
+        `SELECT coalesce(l.public_name, t.name) AS name, t.status, l.chat_settings, l.chat_enabled, bt.booking_model FROM locations l JOIN tenants t ON t.id = l.tenant_id JOIN business_types bt ON bt.id = t.business_type_id WHERE l.id = $1`,
         [loc.locationId],
       );
       const settings = parseChatSettings(rows[0].chat_settings);
@@ -83,6 +83,7 @@ export class WebChatProcessor {
         welcome: settings.welcome,
         logoUrl: logo ? logoUrl(slug, logo) : null,
         privacy: privacy.rows[0]?.has === true,
+        bookingModel: bookingModelOf(rows[0].booking_model),
       };
     });
   }
@@ -251,4 +252,12 @@ function session(sessionId: string, conversationId: string, loc: ResolvedLocatio
     locationId: loc.locationId,
     locale: locale ?? loc.defaultLocale,
   };
+}
+
+/** El modelo de reserva del rubro; uno desconocido es un error de datos, no se adivina. */
+function bookingModelOf(value: unknown): BookingModel {
+  if (!(BOOKING_MODELS as readonly string[]).includes(value as string)) {
+    throw new Error(`Modelo de reserva desconocido: ${String(value)}`);
+  }
+  return value as BookingModel;
 }

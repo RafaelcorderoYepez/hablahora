@@ -3,7 +3,8 @@ import { DateTime } from "luxon";
 import { getExceptions, getResources, getRules } from "../db/repository.js";
 import type { Tx } from "../db/tenant.js";
 import { dayWindows } from "../slots.js";
-import { businessResourceKind } from "./config.js";
+import { businessBookingModel, businessResourceKind } from "./config.js";
+import { addDays } from "../stays.js";
 import { nextLocalDay, currentLocation, startOfLocalDay } from "./common.js";
 
 /**
@@ -11,6 +12,9 @@ import { nextLocalDay, currentLocation, startOfLocalDay } from "./common.js";
  * y estado, por origen, servicios más pedidos, el chat (conversaciones, cuántas
  * terminaron en reserva, cuántas pasaron al equipo y cuánto tardó en responder)
  * y ocupación de cada profesional. Sin costos del modelo (son de la plataforma).
+ *
+ * Alojamiento: los contadores (por día, origen, servicios) cuentan las estadías por su día de entrada
+ * (`starts_at`), como las demás reservas; la ocupación, en cambio, cuenta noches (ver `stayOccupancy`).
  */
 export async function getMetrics(tx: Tx, q: MetricsQuery): Promise<Metrics> {
   const loc = await currentLocation(tx);
@@ -95,6 +99,7 @@ export async function getMetrics(tx: Tx, q: MetricsQuery): Promise<Metrics> {
 
 /** Minutos reservados sobre minutos de horario de cada profesional o mesa activo, en el período. */
 async function occupancy(tx: Tx, loc: { id: string; timezone: string }, q: MetricsQuery, from: Date, to: Date): Promise<Metrics["occupancy"]> {
+  if ((await businessBookingModel(tx)) === "stay") return stayOccupancy(tx, loc, q, from, to);
   const kind = await businessResourceKind(tx);
   const staff = (await getResources(tx, loc.id))
     .filter((r) => r.kind === kind && r.isActive)
@@ -124,5 +129,34 @@ async function occupancy(tx: Tx, loc: { id: string; timezone: string }, q: Metri
     const availableMin = Math.round(available.get(s.id)!);
     const bookedMin = bookedBy.get(s.id) ?? 0;
     return { staffId: s.id, name: s.name, bookedMin, availableMin, ratio: availableMin > 0 ? Math.min(bookedMin / availableMin, 1) : null };
+  });
+}
+
+/**
+ * Alojamiento: noches ocupadas sobre noches disponibles de cada habitación activa del sitio, en el
+ * período. Una estadía ocupa las noches entrada <= d < salida (la fecha de salida queda libre) y se
+ * recorta al período; las cuentas son por fecha local. Se expresa en minutos (noches x 1440) para
+ * usar el mismo contrato que los otros modelos, así `ratio` = noches ocupadas / noches disponibles.
+ */
+async function stayOccupancy(tx: Tx, loc: { id: string; timezone: string }, q: MetricsQuery, from: Date, to: Date): Promise<Metrics["occupancy"]> {
+  const rooms = (await getResources(tx, loc.id))
+    .filter((r) => r.kind === "room" && r.isActive)
+    .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.name.localeCompare(b.name));
+  const days = Math.round((Date.parse(`${q.to}T00:00:00Z`) - Date.parse(`${q.from}T00:00:00Z`)) / 86_400_000) + 1;
+  const booked = await tx.query(
+    `SELECT br.resource_id,
+            sum(greatest(0, least((b.ends_at AT TIME ZONE $4)::date, $6::date) - greatest((b.starts_at AT TIME ZONE $4)::date, $5::date)))::int AS nights
+       FROM bookings b
+       JOIN LATERAL (SELECT resource_id FROM booking_resources x WHERE x.booking_id = b.id ORDER BY x.is_active DESC LIMIT 1) br ON true
+      WHERE b.location_id = $1 AND b.starts_at < $3 AND b.ends_at > $2
+        AND b.status IN ('pending', 'confirmed', 'seated', 'completed', 'no_show')
+      GROUP BY 1`,
+    [loc.id, from, to, loc.timezone, q.from, addDays(q.to, 1)],
+  );
+  const bookedBy = new Map(booked.rows.map((r) => [r.resource_id, r.nights as number]));
+  return rooms.map((r) => {
+    const availableMin = days * 1440;
+    const bookedMin = Math.min(bookedBy.get(r.id) ?? 0, days) * 1440;
+    return { staffId: r.id, name: r.name, bookedMin, availableMin, ratio: bookedMin / availableMin };
   });
 }

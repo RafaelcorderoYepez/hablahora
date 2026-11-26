@@ -1,5 +1,5 @@
 import { DateTime } from "luxon";
-import { formatMoney } from "@hablahora/contracts";
+import { formatMoney, type BookingModel, type CurrencyCode } from "@hablahora/contracts";
 import { BookingError, type BookingService, type ConversationContext } from "../booking/service.js";
 import type { EmailCodeService } from "../customers/email-code.js";
 
@@ -99,6 +99,106 @@ export const bookingTools = [
   },
 ] as const;
 
+const dateParam = (what: string) => ({ type: "string", description: `${what}, fecha local del negocio, YYYY-MM-DD` });
+
+/**
+ * Herramientas de los negocios de alojamiento (habitaciones por noche). Mismos nombres que las otras para
+ * lo que se comparte (list_services, confirm_booking, list_my_bookings, cancel_booking). Ninguna recibe
+ * precio, total ni noches: los calcula el código.
+ */
+export const stayTools = [
+  {
+    name: "list_services",
+    description:
+      "Lista los tipos de habitación de este negocio, con su id, descripción, capacidad máxima de huéspedes, precio por noche (ya formateado), noches mínimas y máximas, y las horas de entrada y salida. Úsalo antes de consultar disponibilidad si no sabes el service_id, y para responder qué incluye cada tipo de habitación.",
+    input_schema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "check_stay_availability",
+    description:
+      "Consulta si hay un tipo de habitación libre entre una fecha de entrada y una de salida para cierta cantidad de huéspedes. Si hay, devuelve las noches, el precio por noche, el total (calculados por el sistema) y las horas de entrada y salida. Si no, devuelve 'reason' (closed, fully_booked, party_too_large, min_nights, max_nights, invalid_dates, outside_booking_window) y hasta 3 fechas alternativas. Nunca inventes disponibilidad, precios ni horas: usa solo lo que devuelve este tool.",
+    input_schema: {
+      type: "object",
+      properties: {
+        service_id: { type: "string" },
+        check_in: dateParam("Día de entrada"),
+        check_out: dateParam("Día de salida (la noche de ese día no se cobra)"),
+        guests: { type: "integer", minimum: 1, description: "Cantidad de huéspedes" },
+      },
+      required: ["service_id", "check_in", "check_out", "guests"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hold_stay",
+    description:
+      "Aparta temporalmente una habitación del tipo elegido para esas fechas mientras el cliente confirma (expira en pocos minutos); todavía no es una reserva confirmada. Úsalo apenas el cliente elija, antes de pedir la confirmación final. Si ya no hay lugar, devuelve el motivo y fechas alternativas. Se pueden apartar varias estadías en la misma conversación; hay un tope de apartados a la vez (too_many_holds). Si falta el contacto del cliente devuelve customer_contact_required con 'missing'.",
+    input_schema: {
+      type: "object",
+      properties: {
+        service_id: { type: "string" },
+        check_in: dateParam("Día de entrada"),
+        check_out: dateParam("Día de salida"),
+        guests: { type: "integer", minimum: 1, description: "Cantidad de huéspedes" },
+        customer_name: {
+          type: "string",
+          description:
+            "A nombre de quién es la reserva, si el cliente lo dio. Si es otra persona, pon el nombre de esa persona: queda en esa reserva y no cambia el contacto del cliente.",
+        },
+        notes: { type: "string", description: "Pedidos del cliente para el equipo (hora de llegada, cuna, etc.)" },
+      },
+      required: ["service_id", "check_in", "check_out", "guests"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "confirm_booking",
+    description:
+      "Confirma una estadía apartada con hold_stay. Úsalo solo después de que el cliente aceptó explícitamente el resumen (tipo de habitación, entrada, salida, noches, huéspedes y total).",
+    input_schema: {
+      type: "object",
+      properties: { booking_id: { type: "string" } },
+      required: ["booking_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "list_my_bookings",
+    description: "Lista las reservas próximas del cliente que está escribiendo (con fechas de entrada y salida, noches y total en las estadías).",
+    input_schema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "reschedule_stay",
+    description:
+      "Cambia las fechas de una estadía existente del cliente, en un solo paso: si las nuevas fechas no están libres, la reserva original no cambia y se devuelven alternativas. Conserva el precio por noche con que se reservó; las noches y el total se recalculan en el sistema. Antes de llamarlo, verifica las fechas con check_stay_availability y confirma el cambio con el cliente.",
+    input_schema: {
+      type: "object",
+      properties: {
+        booking_id: { type: "string" },
+        check_in: dateParam("Nueva entrada"),
+        check_out: dateParam("Nueva salida"),
+        guests: { type: "integer", minimum: 1, description: "Solo si cambia la cantidad de huéspedes" },
+      },
+      required: ["booking_id", "check_in", "check_out"],
+      additionalProperties: false,
+    },
+  },
+  bookingTools.find((t) => t.name === "cancel_booking")!,
+] as const;
+
+/** Las herramientas de reserva de cada modelo: fijas por negocio (el prompt cacheado depende de ellas). */
+export function toolsForModel(model: BookingModel) {
+  switch (model) {
+    case "staff":
+    case "table":
+      return bookingTools;
+    case "stay":
+      return stayTools;
+    default:
+      throw new Error(`Modelo de reserva desconocido: ${String(model)}`);
+  }
+}
+
 /**
  * Solo en el chat web: ahí el canal no dice quién escribe. El contacto queda
  * asociado a esta conversación y sin verificar.
@@ -149,6 +249,7 @@ export const emailCodeTools = [
 
 export type BookingToolName =
   | (typeof bookingTools)[number]["name"]
+  | (typeof stayTools)[number]["name"]
   | typeof saveCustomerContactTool.name
   | (typeof emailCodeTools)[number]["name"];
 
@@ -172,16 +273,35 @@ export async function handleBookingTool(
     switch (name as BookingToolName) {
       case "list_services": {
         const services = await service.listServices(ctx);
+        // habitaciones: capacidad, noches y horas de entrada y salida; el resto, como siempre
+        const stays = services.some((s) => s.resourceKind === "room") ? await service.listStayCatalog(ctx) : [];
+        const stayById = new Map(stays.map((c) => [c.service.id, c]));
         return {
-          services: services.map((s) => ({
-            service_id: s.id,
-            name: s.name,
-            duration_min: s.durationMin,
-            ...(s.price != null ? { price: formatMoney(s.price, s.currency), currency: s.currency } : {}),
-            ...(s.description ? { description: s.description } : {}),
-            ...(s.nameEn ? { name_en: s.nameEn } : {}),
-            ...(s.descriptionEn ? { description_en: s.descriptionEn } : {}),
-          })),
+          services: services.map((s) => {
+            const room = stayById.get(s.id);
+            if (s.resourceKind === "room" && !room) return null;
+            return {
+              service_id: s.id,
+              name: s.name,
+              ...(room
+                ? {
+                    max_guests: room.maxGuests,
+                    price_per_night: money(s.price, s.currency),
+                    min_nights: s.minNights ?? 1,
+                    ...(s.maxNights != null ? { max_nights: s.maxNights } : {}),
+                    currency: s.currency,
+                    check_in_time: room.checkInTime,
+                    check_out_time: room.checkOutTime,
+                  }
+                : {
+                    duration_min: s.durationMin,
+                    ...(s.price != null ? { price: formatMoney(s.price, s.currency), currency: s.currency } : {}),
+                  }),
+              ...(s.description ? { description: s.description } : {}),
+              ...(s.nameEn ? { name_en: s.nameEn } : {}),
+              ...(s.descriptionEn ? { description_en: s.descriptionEn } : {}),
+            };
+          }).filter((x) => x !== null),
         };
       }
       case "check_availability": {
@@ -211,6 +331,71 @@ export async function handleBookingTool(
               reason: r.reason,
               ...(r.missing ? { missing: r.missing } : {}),
               alternatives: r.alternatives.map((s) => ({ date: s.date, time: s.time, with: s.resourceName })),
+            };
+      }
+      case "check_stay_availability": {
+        const r = await service.checkStayAvailability(ctx, {
+          serviceId: str(input.service_id),
+          checkIn: str(input.check_in),
+          checkOut: str(input.check_out),
+          guests: int(input.guests, "guests"),
+        });
+        const cur = r.currency as CurrencyCode;
+        return r.options.length
+          ? {
+              available: true,
+              check_in: r.checkIn,
+              check_out: r.checkOut,
+              nights: r.nights,
+              guests: int(input.guests, "guests"),
+              price_per_night: money(r.pricePerNight, cur),
+              total: money(r.totalPrice, cur),
+              currency: r.currency,
+              check_in_time: r.checkInTime,
+              check_out_time: r.checkOutTime,
+            }
+          : {
+              available: false,
+              reason: r.reason ?? "fully_booked",
+              alternatives: r.alternatives.map((a) => ({
+                check_in: a.checkIn,
+                check_out: a.checkOut,
+                nights: a.nights,
+                total: money(r.pricePerNight == null ? null : r.pricePerNight * a.nights, cur),
+              })),
+            };
+      }
+      case "hold_stay": {
+        const r = await service.holdStay(ctx, {
+          serviceId: str(input.service_id),
+          checkIn: str(input.check_in),
+          checkOut: str(input.check_out),
+          guests: int(input.guests, "guests"),
+          customerName: input.customer_name ? str(input.customer_name) : undefined,
+          notes: input.notes ? str(input.notes) : undefined,
+        });
+        return r.ok
+          ? { held: true, booking_id: r.booking.id, summary: summary(r.booking), expires_at: r.booking.holdExpiresAt }
+          : {
+              held: false,
+              reason: r.reason,
+              ...(r.missing ? { missing: r.missing } : {}),
+              alternatives: r.alternatives.map(stayAlternative),
+            };
+      }
+      case "reschedule_stay": {
+        const r = await service.rescheduleStay(ctx, str(input.booking_id), {
+          checkIn: str(input.check_in),
+          checkOut: str(input.check_out),
+          guests: input.guests != null ? int(input.guests, "guests") : undefined,
+        });
+        return r.ok
+          ? { rescheduled: true, booking_id: r.booking.id, status: r.booking.status, summary: summary(r.booking) }
+          : {
+              rescheduled: false,
+              reason: r.reason,
+              ...(r.cutoffMinutes ? { cutoff_minutes: r.cutoffMinutes } : {}),
+              alternatives: r.alternatives.map(stayAlternative),
             };
       }
       case "confirm_booking": {
@@ -284,7 +469,20 @@ export function dateContextLine(timezone: string, now: Date, locale = "es"): str
   return `Hoy es ${d.toFormat("cccc d 'de' LLLL 'de' yyyy")} (${d.toISODate()}), son las ${d.toFormat("HH:mm")} en la zona horaria del negocio (${timezone}).`;
 }
 
-function summary(b: { serviceName: string; date: string; time: string; partySize: number; resourceNames: string[]; guestName?: string | null }) {
+function summary(b: {
+  serviceName: string;
+  date: string;
+  time: string;
+  partySize: number;
+  resourceNames: string[];
+  guestName?: string | null;
+  endDate?: string;
+  endTime?: string;
+  nights?: number;
+  unitPrice?: number;
+  totalPrice?: number;
+  currency?: string;
+}) {
   return {
     service: b.serviceName,
     date: b.date,
@@ -293,7 +491,29 @@ function summary(b: { serviceName: string; date: string; time: string; partySize
     with: b.resourceNames.join(", "),
     // a nombre de otra persona (si no, la reserva es a nombre del cliente)
     ...(b.guestName ? { for: b.guestName } : {}),
+    // alojamiento: entrada y salida, noches y total, tal como los calculó el sistema
+    ...(b.endDate
+      ? {
+          check_in: b.date,
+          check_out: b.endDate,
+          check_in_time: b.time,
+          check_out_time: b.endTime,
+          nights: b.nights,
+          guests: b.partySize,
+          price_per_night: money(b.unitPrice ?? null, b.currency as CurrencyCode),
+          total: money(b.totalPrice ?? null, b.currency as CurrencyCode),
+        }
+      : {}),
   };
+}
+
+/** Un monto formateado en la moneda del negocio; sin precio, "sin precio". */
+function money(amount: number | null, currency: CurrencyCode): string {
+  return amount == null ? "sin precio" : formatMoney(amount, currency);
+}
+
+function stayAlternative(a: { checkIn: string; checkOut: string; nights: number }) {
+  return { check_in: a.checkIn, check_out: a.checkOut, nights: a.nights };
 }
 
 function str(v: unknown): string {
@@ -305,10 +525,10 @@ function optStr(v: unknown): string | undefined {
   return typeof v === "string" && v.trim() ? v.trim() : undefined;
 }
 
-function int(v: unknown): number {
+function int(v: unknown, field = "party_size"): number {
   const n = typeof v === "string" ? Number(v) : v;
   if (typeof n !== "number" || !Number.isInteger(n) || n < 1) {
-    throw new BookingError("invalid_input", "party_size debe ser un entero >= 1");
+    throw new BookingError("invalid_input", `${field} debe ser un entero >= 1`);
   }
   return n;
 }

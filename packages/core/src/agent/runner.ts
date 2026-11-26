@@ -16,7 +16,7 @@ import {
   type SystemMessage,
 } from "./conversations.js";
 import type { EmailCodeService } from "../customers/email-code.js";
-import { bookingTools, dateContextLine, emailCodeTools, handleBookingTool, saveCustomerContactTool } from "./tools.js";
+import { dateContextLine, emailCodeTools, handleBookingTool, saveCustomerContactTool, toolsForModel } from "./tools.js";
 import { recordLlmCall, recordToolCall } from "./trace.js";
 
 /**
@@ -148,7 +148,7 @@ export class AgentRunner {
       for (const m of pending.splice(0)) await this.persist(conv, m, "system");
     };
     const tools = [
-      ...bookingTools,
+      ...toolsForModel(settings.bookingModel),
       ...(conv.channel === "web" ? [saveCustomerContactTool] : []),
       ...(conv.channel === "web" && this.opts.emailCodes ? emailCodeTools : []),
       requestHumanTool,
@@ -318,15 +318,7 @@ Cómo escribir:
 - Las horas, en el formato habitual del idioma del cliente (en inglés, 9:00 PM).
 ${regionRules(s)}
 
-Reservas:
-- Ofrece solo horarios que devolvió check_availability. Nunca inventes horarios, precios, menús ni políticas.
-- Antes de consultar disponibilidad necesitas servicio, fecha y cantidad de personas. Si falta algo, pregúntalo.${web ? `
-- Para apartar a nombre del cliente necesitas su nombre, su teléfono y su email. Pídelos cuando vaya a reservar (no antes) y guárdalos con save_customer_contact apenas te los dé. Si hold_slot devuelve customer_contact_required, pide lo que indica "missing".${this.opts.emailCodes ? `
-- list_my_bookings solo muestra las reservas hechas en esta conversación. Si el cliente quiere ver, mover o cancelar otra reserva, pídele su email y usa request_email_code; cuando te diga el código que recibió, usa verify_email_code. Para reservar no hace falta código. No inventes ni repitas códigos: solo pasa el que escribió el cliente.` : ""}` : ""}
-- Cuando el cliente elige un horario, llama a hold_slot de inmediato y después muestra un resumen (servicio, fecha, hora, personas, nombre) y pide confirmación.
-- Llama a confirm_booking solo después de un "sí" explícito al resumen.
-- Si un tool devuelve un motivo o alternativas, explícaselo al cliente con naturalidad y ofrece las alternativas.
-- Para cambios de horario, usa reschedule_booking; para cancelar, cancel_booking, siempre después de confirmar con el cliente cuál reserva.
+${this.bookingRules(web, s)}
 
 Lo que afirmas:
 - Solo di que apartaste, confirmaste, moviste o cancelaste una reserva si el resultado de la herramienta correspondiente lo muestra (held, confirmed, rescheduled o cancelled en true). Si no la llamaste, falló o devolvió otro resultado, no lo afirmes: explica lo que pasó y qué se puede hacer.
@@ -350,6 +342,34 @@ ${s.instructionsEn.trim()}`
 
     // fijo durante toda la conversación: lo que cambia va en contextMessage()
     return [{ type: "text", text: fixed, cache_control: { type: "ephemeral" } }];
+  }
+
+  /**
+   * La sección "Reservas" del prompt: cambia según cómo se reserva en el rubro (profesionales y mesas
+   * comparten texto; el alojamiento tiene el suyo). El resto del prompt es común.
+   */
+  private bookingRules(web: boolean, s: AgentSettings): string {
+    if (s.bookingModel === "stay") {
+      return `Reservas (alojamiento: habitaciones por noche):
+- Ofrece solo lo que devolvió check_stay_availability. Nunca inventes disponibilidad, precios, totales, noches, horas de entrada o salida ni políticas: los precios, totales y horas salen de los resultados de las herramientas.
+- Antes de consultar disponibilidad necesitas el tipo de habitación, la fecha de entrada, la fecha de salida y la cantidad de huéspedes. Si falta algo, pregúntalo. La noche del día de salida no se cobra.${web ? `
+- Para apartar a nombre del cliente necesitas su nombre, su teléfono y su email. Pídelos cuando vaya a reservar (no antes) y guárdalos con save_customer_contact apenas te los dé. Si hold_stay devuelve customer_contact_required, pide lo que indica "missing".${this.opts.emailCodes ? `
+- list_my_bookings solo muestra las reservas hechas en esta conversación. Si el cliente quiere ver, mover o cancelar otra reserva, pídele su email y usa request_email_code; cuando te diga el código que recibió, usa verify_email_code. Para reservar no hace falta código. No inventes ni repitas códigos: solo pasa el que escribió el cliente.` : ""}` : ""}
+- Cuando el cliente elige, llama a hold_stay de inmediato (aparta la habitación solo por unos minutos) y después muestra un resumen (tipo de habitación, entrada → salida, noches, huéspedes, nombre y total) y pide confirmación.
+- Llama a confirm_booking solo después de un "sí" explícito al resumen.
+- Si un tool devuelve un motivo o alternativas, explícaselo al cliente con naturalidad y ofrece las alternativas.
+- Para cambiar las fechas usa reschedule_stay; para cancelar, cancel_booking, siempre después de confirmar con el cliente cuál reserva.
+- Si piden más huéspedes de los que caben en la habitación más grande, o pedidos especiales que no puedes resolver con las herramientas, usa request_human.`;
+    }
+    return `Reservas:
+- Ofrece solo horarios que devolvió check_availability. Nunca inventes horarios, precios, menús ni políticas.
+- Antes de consultar disponibilidad necesitas servicio, fecha y cantidad de personas. Si falta algo, pregúntalo.${web ? `
+- Para apartar a nombre del cliente necesitas su nombre, su teléfono y su email. Pídelos cuando vaya a reservar (no antes) y guárdalos con save_customer_contact apenas te los dé. Si hold_slot devuelve customer_contact_required, pide lo que indica "missing".${this.opts.emailCodes ? `
+- list_my_bookings solo muestra las reservas hechas en esta conversación. Si el cliente quiere ver, mover o cancelar otra reserva, pídele su email y usa request_email_code; cuando te diga el código que recibió, usa verify_email_code. Para reservar no hace falta código. No inventes ni repitas códigos: solo pasa el que escribió el cliente.` : ""}` : ""}
+- Cuando el cliente elige un horario, llama a hold_slot de inmediato y después muestra un resumen (servicio, fecha, hora, personas, nombre) y pide confirmación.
+- Llama a confirm_booking solo después de un "sí" explícito al resumen.
+- Si un tool devuelve un motivo o alternativas, explícaselo al cliente con naturalidad y ofrece las alternativas.
+- Para cambios de horario, usa reschedule_booking; para cancelar, cancel_booking, siempre después de confirmar con el cliente cuál reserva.`;
   }
 
   /**

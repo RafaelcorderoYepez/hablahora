@@ -17,6 +17,9 @@ export const DEFAULT_POLICY: BookingPolicy & {
   cancelCutoffMin: number;
   holdTtlSec: number;
   autoConfirm: boolean;
+  /** alojamiento: horas locales "HH:mm" de entrada y de salida */
+  checkInTime: string;
+  checkOutTime: string;
 } = {
   slotIntervalMin: 15,
   minLeadTimeMin: 60,
@@ -26,6 +29,8 @@ export const DEFAULT_POLICY: BookingPolicy & {
   cancelCutoffMin: 120,
   holdTtlSec: 300,
   autoConfirm: true,
+  checkInTime: "15:00",
+  checkOutTime: "11:00",
 };
 
 export type FullPolicy = typeof DEFAULT_POLICY;
@@ -39,6 +44,9 @@ export interface ServiceRow extends Service {
   description: string | null;
   nameEn: string | null;
   descriptionEn: string | null;
+  /** alojamiento: noches mínimas y máximas (null = sin tope) */
+  minNights: number | null;
+  maxNights: number | null;
 }
 
 export async function getLocationTimezone(tx: Tx, locationId: string): Promise<string | null> {
@@ -91,6 +99,8 @@ function mapService(r: any): ServiceRow {
     description: r.description ?? null,
     nameEn: r.name_en ?? null,
     descriptionEn: r.description_en ?? null,
+    minNights: r.min_nights ?? null,
+    maxNights: r.max_nights ?? null,
     resourceIds: r.resource_ids,
   };
 }
@@ -114,6 +124,9 @@ export async function getPolicy(tx: Tx, locationId: string, serviceId: string): 
     cancelCutoffMin: p.cancel_cutoff_min,
     holdTtlSec: p.hold_ttl_sec,
     autoConfirm: p.auto_confirm,
+    // time llega como "15:00:00"
+    checkInTime: String(p.check_in_time).slice(0, 5),
+    checkOutTime: String(p.check_out_time).slice(0, 5),
   };
 }
 
@@ -208,6 +221,15 @@ export async function getBusy(
     bookingStartsAt: r.starts_at,
     partySize: r.party_size,
   }));
+}
+
+/**
+ * Ocupación de las habitaciones del sitio en el rango de una estadía: lo mismo que `getBusy`
+ * (reservas activas y holds vigentes, de este sitio o de otro que comparta la habitación), pero
+ * el rango es el de la entrada a la salida y no el día de servicio de los turnos.
+ */
+export async function getStayBusy(tx: Tx, locationId: string, range: [Date, Date], now: Date): Promise<BusyBlock[]> {
+  return getBusy(tx, locationId, range, now);
 }
 
 /**

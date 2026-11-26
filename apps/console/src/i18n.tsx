@@ -3,6 +3,7 @@ import { agendaEn, agendaEs } from "./i18n-agenda.js";
 import { inboxEn, inboxEs } from "./i18n-inbox.js";
 import { metricsEn, metricsEs } from "./i18n-metrics.js";
 import { platformEn, platformEs } from "./i18n-platform.js";
+import { stayEn, stayEs } from "./i18n-stay.js";
 import { configEn, configEs } from "./i18n-config.js";
 
 export type Locale = "es" | "en";
@@ -27,6 +28,9 @@ const es = {
     services: "Servicios",
     staff: "Equipo",
     tables: "Mesas",
+    rooms: "Habitaciones",
+    roomTypes: "Tipos de habitación",
+    calendar: "Calendario",
     hours: "Horario",
     policies: "Políticas",
     agent: "Agente",
@@ -160,6 +164,7 @@ const es = {
   agenda: agendaEs,
   inbox: inboxEs,
   metrics: metricsEs,
+  stay: stayEs,
   platform: platformEs,
 };
 
@@ -184,6 +189,9 @@ const en: Messages = {
     services: "Services",
     staff: "Team",
     tables: "Tables",
+    rooms: "Rooms",
+    roomTypes: "Room types",
+    calendar: "Calendar",
     hours: "Hours",
     policies: "Policies",
     agent: "Assistant",
@@ -317,6 +325,7 @@ const en: Messages = {
   agenda: agendaEn,
   inbox: inboxEn,
   metrics: metricsEn,
+  stay: stayEn,
   platform: platformEn,
 };
 

@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { Badge, Button, cn } from "@hablahora/ui";
 import { CircleCheck, CircleDashed } from "lucide-react";
 import { PageHeader } from "../components/AppShell.js";
+import { useBookingModel } from "../booking-model.js";
 import { useI18n } from "../i18n.js";
 import { addDays, todayIn } from "../agenda.js";
 import { bookingsQuery, businessQuery, meQuery, readinessQuery } from "../queries.js";
@@ -20,6 +21,9 @@ export function HomePage() {
   const me = useQuery(meQuery).data!;
   const readiness = useQuery(readinessQuery);
   const admin = me.business?.role === "merchant_admin";
+  const stay = useBookingModel() === "stay";
+  // un alojamiento no tiene horario diario: el servidor da ese paso por cumplido y no se muestra
+  const checks = (readiness.data?.checks ?? []).filter((c) => !(stay && c.key === "hours"));
 
   return (
     <>
@@ -43,14 +47,14 @@ export function HomePage() {
             <p className="text-muted">{readiness.data.ready ? t.home.readyBody : t.home.notReadyBody}</p>
           </div>
           <ul className="flex flex-col divide-y divide-line">
-            {readiness.data.checks.map((c) => (
+            {checks.map((c) => (
               <li key={c.key} className="flex flex-wrap items-center gap-3 py-3">
                 {c.ok ? (
                   <CircleCheck className="h-5 w-5 flex-none text-success" aria-hidden="true" />
                 ) : (
                   <CircleDashed className={cn("h-5 w-5 flex-none", c.required ? "text-warning" : "text-muted")} aria-hidden="true" />
                 )}
-                <span className="min-w-0 flex-1">{t.home.checks[c.key] ?? c.key}</span>
+                <span className="min-w-0 flex-1">{(stay && c.key === "services" ? t.stay.home.services : t.home.checks[c.key]) ?? c.key}</span>
                 {!c.required ? <Badge>{t.home.recommended}</Badge> : null}
                 <Badge tone={c.ok ? "success" : c.required ? "warning" : "neutral"}>{c.ok ? t.home.done : t.home.pending}</Badge>
                 {!c.ok && admin ? (

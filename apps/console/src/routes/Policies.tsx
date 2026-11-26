@@ -13,6 +13,15 @@ const SLOT = [5, 10, 15, 20, 30, 60] as const;
 const LEAD = [0, 15, 30, 60, 120, 180, 240, 720, 1440, 2880];
 const ADVANCE = [7, 14, 30, 60, 90, 180, 365];
 const CUTOFF = [0, 60, 120, 240, 720, 1440, 2880];
+// alojamiento: se reserva y se cancela con más anticipación (hasta 730 días y 14 días)
+const STAY_LEAD = [0, 60, 120, 180, 240, 720, 1440, 2880, 4320, 10080];
+const STAY_ADVANCE = [30, 60, 90, 180, 365, 540, 730];
+const STAY_CUTOFF = [0, 720, 1440, 2880, 4320, 10080, 20160];
+const DEFAULT_CHECK_IN = "15:00";
+const DEFAULT_CHECK_OUT = "11:00";
+
+/** "HH:mm" → minutos desde la medianoche. */
+const toMinutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
 
 /** 90 → "90 minutos"; 120 → "2 horas"; 1440 → "1 día". */
 function duration(min: number, p: Messages["cfg"]["policies"]): string {
@@ -41,8 +50,17 @@ function PoliciesForm({ initial }: { initial: Policies }) {
   const { t } = useI18n();
   const p = t.cfg.policies;
   const canEdit = useCanEdit();
-  const table = useBookingModel() === "table";
+  const model = useBookingModel();
+  const table = model === "table";
+  const stay = model === "stay";
   const [v, setV] = useState<Policies>(initial);
+  // alojamiento: horas de entrada y salida, y huéspedes máximos por reserva (vacío = sin límite)
+  const [checkIn, setCheckIn] = useState(initial.checkInTime ?? DEFAULT_CHECK_IN);
+  const [checkOut, setCheckOut] = useState(initial.checkOutTime ?? DEFAULT_CHECK_OUT);
+  const [timeErrors, setTimeErrors] = useState<{ checkIn?: string; checkOut?: string }>({});
+  const [guests, setGuests] = useState(initial.maxPartySize == null ? "" : String(initial.maxPartySize));
+  const [guestsError, setGuestsError] = useState<string>();
+  const sp = t.stay.policies;
   // límites de mesas: texto libre; vacío = sin límite
   const [party, setParty] = useState(initial.maxPartySize == null ? "" : String(initial.maxPartySize));
   const [covers, setCovers] = useState(initial.pacingMaxCovers == null ? "" : String(initial.pacingMaxCovers));
@@ -54,6 +72,14 @@ function PoliciesForm({ initial }: { initial: Policies }) {
     <form
       onSubmit={(e) => {
         e.preventDefault();
+        if (stay) {
+          const errors = timesProblems(checkIn, checkOut, sp);
+          const maxPartySize = parseLimit(guests, 20);
+          setTimeErrors(errors);
+          setGuestsError(maxPartySize === undefined ? sp.guestsRange : undefined);
+          if (errors.checkIn || errors.checkOut || maxPartySize === undefined) return;
+          return save.mutate({ ...v, maxPartySize, checkInTime: checkIn, checkOutTime: checkOut });
+        }
         if (!table) return save.mutate(v);
         // en un negocio de profesionales los dos límites se envían tal como llegaron
         const maxPartySize = parseLimit(party, 50);
@@ -66,18 +92,20 @@ function PoliciesForm({ initial }: { initial: Policies }) {
     >
       <fieldset disabled={!canEdit} className="flex flex-col gap-6">
         <Card>
-          <Field id="slotIntervalMin" label={p.slotInterval} hint={p.slotIntervalHint}>
-            <Select id="slotIntervalMin" value={v.slotIntervalMin} onChange={num("slotIntervalMin")}>
-              {SLOT.map((n) => (
-                <option key={n} value={n}>
-                  {p.every(n)}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field id="minLeadTimeMin" label={p.minLead} hint={p.minLeadHint}>
+          {stay ? null : (
+            <Field id="slotIntervalMin" label={p.slotInterval} hint={p.slotIntervalHint}>
+              <Select id="slotIntervalMin" value={v.slotIntervalMin} onChange={num("slotIntervalMin")}>
+                {SLOT.map((n) => (
+                  <option key={n} value={n}>
+                    {p.every(n)}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          )}
+          <Field id="minLeadTimeMin" label={p.minLead} hint={stay ? sp.minLeadHint : p.minLeadHint}>
             <Select id="minLeadTimeMin" value={v.minLeadTimeMin} onChange={num("minLeadTimeMin")}>
-              {withCurrent(LEAD, v.minLeadTimeMin).map((n) => (
+              {withCurrent(stay ? STAY_LEAD : LEAD, v.minLeadTimeMin).map((n) => (
                 <option key={n} value={n}>
                   {duration(n, p)}
                 </option>
@@ -86,16 +114,16 @@ function PoliciesForm({ initial }: { initial: Policies }) {
           </Field>
           <Field id="maxAdvanceDays" label={p.maxAdvance}>
             <Select id="maxAdvanceDays" value={v.maxAdvanceDays} onChange={num("maxAdvanceDays")}>
-              {withCurrent(ADVANCE, v.maxAdvanceDays).map((n) => (
+              {withCurrent(stay ? STAY_ADVANCE : ADVANCE, v.maxAdvanceDays).map((n) => (
                 <option key={n} value={n}>
                   {p.days(n)}
                 </option>
               ))}
             </Select>
           </Field>
-          <Field id="cancelCutoffMin" label={p.cancelCutoff} hint={p.cancelCutoffHint}>
+          <Field id="cancelCutoffMin" label={p.cancelCutoff} hint={stay ? sp.cancelCutoffHint : p.cancelCutoffHint}>
             <Select id="cancelCutoffMin" value={v.cancelCutoffMin} onChange={num("cancelCutoffMin")}>
-              {withCurrent(CUTOFF, v.cancelCutoffMin).map((n) => (
+              {withCurrent(stay ? STAY_CUTOFF : CUTOFF, v.cancelCutoffMin).map((n) => (
                 <option key={n} value={n}>
                   {duration(n, p)}
                 </option>
@@ -103,6 +131,25 @@ function PoliciesForm({ initial }: { initial: Policies }) {
             </Select>
           </Field>
         </Card>
+        {stay ? (
+          <Card title={sp.timesTitle} hint={sp.timesHint}>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field id="checkInTime" label={sp.checkIn} error={timeErrors.checkIn}>
+                <Input id="checkInTime" type="time" value={checkIn} aria-invalid={!!timeErrors.checkIn} onChange={(e) => setCheckIn(e.target.value)} />
+              </Field>
+              <Field id="checkOutTime" label={sp.checkOut} error={timeErrors.checkOut}>
+                <Input id="checkOutTime" type="time" value={checkOut} aria-invalid={!!timeErrors.checkOut} onChange={(e) => setCheckOut(e.target.value)} />
+              </Field>
+            </div>
+            {/* el hueco del mismo día entre una salida y la siguiente entrada */}
+            {checkIn && checkOut && toMinutes(checkOut) < toMinutes(checkIn) ? (
+              <p className="text-sm text-muted">{sp.gap(Math.floor((toMinutes(checkIn) - toMinutes(checkOut)) / 60), (toMinutes(checkIn) - toMinutes(checkOut)) % 60)}</p>
+            ) : null}
+            <Field id="maxPartySize" label={sp.maxGuests} hint={sp.maxGuestsHint} error={guestsError}>
+              <Input id="maxPartySize" inputMode="numeric" className="sm:w-40" value={guests} aria-invalid={!!guestsError} onChange={(e) => setGuests(e.target.value)} />
+            </Field>
+          </Card>
+        ) : null}
         {table ? (
           <Card>
             <Field id="maxPartySize" label={p.maxParty} hint={p.maxPartyHint} error={limitErrors.party}>
@@ -134,6 +181,17 @@ function PoliciesForm({ initial }: { initial: Policies }) {
       </fieldset>
     </form>
   );
+}
+
+/** Las horas de entrada y salida: las dos escritas, ninguna a las 00:00 y la salida antes que la entrada. */
+function timesProblems(checkIn: string, checkOut: string, sp: { timesRequired: string; timesMidnight: string; timesOrder: string }) {
+  const errors: { checkIn?: string; checkOut?: string } = {};
+  if (!checkIn) errors.checkIn = sp.timesRequired;
+  else if (checkIn === "00:00") errors.checkIn = sp.timesMidnight;
+  if (!checkOut) errors.checkOut = sp.timesRequired;
+  else if (checkOut === "00:00") errors.checkOut = sp.timesMidnight;
+  if (!errors.checkIn && !errors.checkOut && checkOut >= checkIn) errors.checkOut = sp.timesOrder;
+  return errors;
 }
 
 /** "" → null (sin límite); un entero 1..max → ese número; otra cosa → undefined (inválido). */

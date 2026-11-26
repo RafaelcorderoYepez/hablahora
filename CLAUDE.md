@@ -13,17 +13,20 @@ asumir que comparten algo, salvo que se indique explícitamente.
 se hace por configuración (colores, logo, nombre), nunca con una copia del código; no se
 agregan marcas de terceros al repositorio mientras no exista ese acuerdo.
 
-**Versión en construcción: v1.** Reserva de horas con profesionales o de mesas
-(según el rubro del negocio), solo canal de chat web, consola del owner y consola del merchant. El plan, los hitos y lo que
+**Versión en construcción: v1.** Reserva de horas con profesionales, de mesas o de
+habitaciones por noche (según el rubro del negocio), solo canal de chat web, consola del owner y consola del merchant. El plan, los hitos y lo que
 queda fuera están en `docs/PLAN-v1.md`. Trabajar un hito a la vez, en orden, y
 marcarlo al terminar. No construir nada que el plan deje para después.
 
 ## Decisiones de arquitectura (no cambiar sin hablarlo)
 
 - **Una sola aplicación, separada por capacidad, no por tipo de negocio.**
-  Citas y mesas son el mismo motor (recurso + horario + capacidad). Los rubros son datos
+  Citas, mesas y estadías son el mismo motor (recurso + horario + capacidad); la estadía
+  (`stay`, alojamiento) reserva una habitación por noches contadas por fecha, con el precio por
+  noche congelado y el total calculado en el servidor. Los rubros son datos
   (tabla `business_types`, editada en Plataforma → Rubros): definen el modelo de reserva
-  (`staff` o `table`), horario, políticas, servicios y mesas de partida; no hay rubros en el código.
+  (`staff`, `table` o `stay`), horario, políticas, servicios y mesas o habitaciones de partida;
+  no hay rubros en el código.
   Pedidos será otro módulo.
 - **Monolito modular en TypeScript + PostgreSQL.** Separar servicios solo cuando un módulo lo justifique.
 - **Multitenancy con RLS forzado.** Todo acceso pasa por `withTenant()`; la app usa

@@ -1,5 +1,7 @@
 // Textos de las pantallas de configuración (H4, parte 2), en español e inglés.
 
+import { stayErrorsEn, stayErrorsEs } from "./i18n-stay.js";
+
 export const configEs = {
   common: {
     save: "Guardar",
@@ -36,6 +38,7 @@ export const configEs = {
     logo_too_large: "El logo puede pesar hasta 256 KB. Prueba con una imagen más chica.",
     logo_invalid: "El logo debe ser PNG, JPEG o WebP.",
     business_suspended: "Tu negocio está suspendido: no se pueden guardar cambios.",
+    buffer_too_long: stayErrorsEs.buffer_too_long,
   } as Record<string, string>,
   days: ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"],
   daysShort: ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"],
@@ -301,6 +304,7 @@ export const configEn: ConfigMessages = {
     logo_too_large: "The logo can be up to 256 KB. Try a smaller image.",
     logo_invalid: "The logo must be PNG, JPEG or WebP.",
     business_suspended: "Your business is suspended: changes can't be saved.",
+    buffer_too_long: stayErrorsEn.buffer_too_long,
   },
   days: ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"],
   daysShort: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],

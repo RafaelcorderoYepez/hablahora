@@ -56,6 +56,11 @@ export const MerchantBooking = z.object({
   notes: z.string().nullable(),
   /** personas de la reserva (mesas); 1 en el modelo de profesionales */
   partySize: z.number().int(),
+  /** alojamiento: fecha local de salida, noches, precio por noche y total (null en los otros modelos o sin precio) */
+  endDate: LocalDate.nullable(),
+  nights: z.number().int().nullable(),
+  unitPrice: z.number().int().nullable(),
+  totalPrice: z.number().int().nullable(),
   createdAt: z.string(),
 });
 export type MerchantBooking = z.infer<typeof MerchantBooking>;
@@ -91,6 +96,64 @@ export const DayAgenda = z.object({
   bookings: z.array(AgendaBooking),
 });
 export type DayAgenda = z.infer<typeof DayAgenda>;
+
+// ---------- Calendario de estadías (alojamiento) ----------
+
+/**
+ * Querystring: GET /api/merchant/stays/calendar?from=2026-12-01&to=2026-12-31&locationId=…
+ * Ventana inclusiva de hasta 62 días (63 fechas); sin sitio, toda la empresa.
+ */
+export const StaysCalendarQuery = z
+  .object({ from: LocalDate, to: LocalDate, locationId: Id.optional() })
+  .strict()
+  .refine((q) => q.from <= q.to, { message: "La fecha final no puede ser anterior a la inicial", path: ["to"] })
+  .refine((q) => (Date.parse(q.to) - Date.parse(q.from)) / 86_400_000 <= 62, {
+    message: "El rango puede ser de hasta 62 días",
+    path: ["to"],
+  });
+export type StaysCalendarQuery = z.infer<typeof StaysCalendarQuery>;
+
+export const StaysCalendar = z.object({
+  timezone: z.string(),
+  from: LocalDate,
+  to: LocalDate,
+  locations: z.array(z.object({ id: Id, name: z.string() })),
+  /** una fila por habitación; las inactivas solo si tienen estadías en la ventana */
+  rooms: z.array(
+    z.object({
+      id: Id,
+      name: z.string(),
+      capacityMax: z.number().int(),
+      active: z.boolean(),
+      locationIds: z.array(Id),
+      /** tipos de habitación a los que pertenece (de todos los sitios) */
+      serviceIds: z.array(Id),
+    }),
+  ),
+  /** estadías vigentes que tocan la ventana (sin canceladas ni apartados vencidos); las fechas son locales */
+  bookings: z.array(
+    z.object({
+      id: Id,
+      roomId: Id.nullable(),
+      serviceId: Id,
+      serviceName: z.string(),
+      checkIn: LocalDate,
+      checkOut: LocalDate,
+      nights: z.number().int(),
+      guests: z.number().int(),
+      status: z.string(),
+      source: z.string(),
+      customerName: z.string().nullable(),
+      guestName: z.string().nullable(),
+      totalPrice: z.number().int().nullable(),
+      currency: z.string(),
+      locationId: Id,
+      locationName: z.string(),
+      conversationId: Id.nullable(),
+    }),
+  ),
+});
+export type StaysCalendar = z.infer<typeof StaysCalendar>;
 
 // ---------- Clientes ----------
 

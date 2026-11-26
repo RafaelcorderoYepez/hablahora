@@ -70,6 +70,17 @@ const trattoria = await createBusiness(
 // el chat arranca apagado: el rubro ya dejó listo lo obligatorio (servicios con mesas, horario y enlace)
 await admin.query(`UPDATE locations SET chat_enabled = true WHERE tenant_id = $1`, [trattoria.tenantId]);
 
+// Hotel: igual, con el rubro "hotel" (alojamiento: 8 habitaciones en 3 tipos, entrada 15:00, salida 11:00).
+// País US: los precios van en dólares.
+const HOTEL = { name: "Hotel E2E", slug: "hotel-e2e", owner: { email: "elena@hotel-e2e.test", name: "Elena" } };
+await auth.api.createUser({ body: { ...HOTEL.owner, password: DEV_PASSWORD } });
+const hotelType = await admin.query(`SELECT id FROM business_types WHERE key = 'hotel'`);
+const hotel = await createBusiness(
+  { auth, authDb, db, consoleURL },
+  { name: HOTEL.name, slug: HOTEL.slug, owner: HOTEL.owner, businessTypeId: hotelType.rows[0].id, country: "US" },
+);
+await admin.query(`UPDATE locations SET chat_enabled = true WHERE tenant_id = $1`, [hotel.tenantId]);
+
 /**
  * LLM simulado por reglas: si el cliente pide una persona, pasa al equipo;
  * si no, saluda. Entrega el texto en dos partes, como el streaming real.
@@ -118,6 +129,28 @@ const llm = async (params, opts) => {
     if (use.name === "hold_slot" && data.held) return call("confirm_booking", { booking_id: data.booking_id });
     if (use.name === "confirm_booking" && data.confirmed) return text("Listo, tu mesa para 4 quedó confirmada.");
     return text("No pude reservar la mesa.");
+  }
+  // estadía: contacto, tipos de habitación, disponibilidad, apartar y confirmar (fechas YYYY-MM-DD: entrada y salida)
+  if (askedText.includes("habitación para 2")) {
+    const uses = new Map();
+    for (const m of params.messages) for (const b of Array.isArray(m.content) ? m.content : []) if (b.type === "tool_use") uses.set(b.id, b);
+    const call = (name, input) => reply([{ type: "tool_use", id: `toolu_e2e_${++seq}`, name, input }], "tool_use");
+    const result = blocks.findLast((b) => b.type === "tool_result");
+    if (!result) return call("save_customer_contact", { name: "Cliente Hotel", phone: "+1 555 555 0101", email: "hotel@cliente.test" });
+    const use = uses.get(result.tool_use_id);
+    const data = JSON.parse(typeof result.content === "string" ? result.content : result.content[0].text);
+    const [checkIn, checkOut] = askedText.match(/\d{4}-\d{2}-\d{2}/g) ?? [];
+    if (use.name === "save_customer_contact") return call("list_services", {});
+    if (use.name === "list_services") {
+      const doble = data.services.find((s) => /doble/i.test(s.name));
+      return call("check_stay_availability", { service_id: doble.service_id, check_in: checkIn, check_out: checkOut, guests: 2 });
+    }
+    if (use.name === "check_stay_availability" && data.available) {
+      return call("hold_stay", { service_id: use.input.service_id, check_in: checkIn, check_out: checkOut, guests: 2 });
+    }
+    if (use.name === "hold_stay" && data.held) return call("confirm_booking", { booking_id: data.booking_id });
+    if (use.name === "confirm_booking" && data.confirmed) return text("Listo, tu habitación doble quedó confirmada.");
+    return text("No pude reservar la habitación.");
   }
   if (blocks.some((b) => b.type === "tool_result")) return text("Te comunico con una persona del equipo.");
   const said = blocks.filter((b) => b.type === "text").map((b) => b.text).join(" ").toLowerCase();

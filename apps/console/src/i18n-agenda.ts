@@ -1,5 +1,7 @@
 // Textos de la agenda y las reservas (H5, parte 1), en español e inglés.
 
+import { stayErrorsEn, stayErrorsEs } from "./i18n-stay.js";
+
 export const agendaEs = {
   title: "Agenda",
   subtitle: "Las reservas del día por profesional.",
@@ -110,6 +112,7 @@ export const agendaEs = {
     not_found: "La reserva ya no existe. Recarga la agenda.",
     invalid_input: "Revisa los datos marcados.",
     business_suspended: "Tu negocio está suspendido: no se pueden hacer cambios.",
+    ...stayErrorsEs,
   } as Record<string, string>,
 };
 
@@ -222,5 +225,6 @@ export const agendaEn: AgendaMessages = {
     not_found: "The booking no longer exists. Reload the schedule.",
     invalid_input: "Check the highlighted fields.",
     business_suspended: "Your business is suspended: changes can't be made.",
+    ...stayErrorsEn,
   },
 };

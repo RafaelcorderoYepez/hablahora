@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { Locale } from "./common.js";
+import { BookingModel, Locale } from "./common.js";
 
 import {
   accentForDark,
@@ -98,6 +98,8 @@ export const PublicChatInfo = z.object({
   logoUrl: z.string().nullable(),
   /** hay aviso de privacidad: el chat muestra el enlace */
   privacy: z.boolean(),
+  /** cómo se reserva en este rubro: el texto de bienvenida por defecto habla de una hora, una mesa o una habitación */
+  bookingModel: BookingModel,
 });
 export type PublicChatInfo = z.infer<typeof PublicChatInfo>;
 
