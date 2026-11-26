@@ -20,7 +20,8 @@ export async function seed(admin: pg.Pool) {
     TRUNCATE tenants, locations, resources, resource_combinations, services, service_resources,
              availability_rules, availability_exceptions, booking_policies, customers,
              bookings, booking_resources, booking_events,
-             conversations, conversation_messages, wa_inbound_events, llm_usage, tool_calls CASCADE`);
+             conversations, conversation_messages, wa_inbound_events, llm_usage, tool_calls,
+             knowledge_sources, knowledge_chunks CASCADE`);
 
   const q = (sql: string, params: unknown[]) => admin.query(sql, params);
   const I = IDS;

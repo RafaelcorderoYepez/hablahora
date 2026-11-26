@@ -134,6 +134,13 @@
       "when": 1795626055872,
       "tag": "0018_alojamiento",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1795702108963,
+      "tag": "0019_conocimiento",
+      "breakpoints": true
     }
   ]
 }

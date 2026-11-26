@@ -13,8 +13,11 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^0.133.0",
     "@hablahora/contracts": "*",
+    "cheerio": "^1.2.0",
     "libphonenumber-js": "^1.13.17",
     "luxon": "^3.7.2",
-    "pg": "^8.23.1"
+    "mammoth": "^1.13.0",
+    "pg": "^8.23.1",
+    "unpdf": "^2.2.3"
   }
 }

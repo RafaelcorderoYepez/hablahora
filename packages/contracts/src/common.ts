@@ -110,6 +110,14 @@ export const ErrorReason = z.enum([
   // logo del chat
   "logo_too_large",
   "logo_invalid",
+  // base de conocimiento
+  "knowledge_too_large",
+  "knowledge_unsupported_type",
+  "knowledge_url_blocked",
+  "knowledge_fetch_failed",
+  "knowledge_empty",
+  "knowledge_not_found",
+  "plan_limit_knowledge",
 ]);
 export type ErrorReason = z.infer<typeof ErrorReason>;
 

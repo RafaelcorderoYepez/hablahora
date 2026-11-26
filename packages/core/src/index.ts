@@ -75,3 +75,5 @@ export {
   type NewBusiness,
 } from "./merchant/index.js";
 export * as platform from "./platform/index.js";
+export * as knowledge from "./knowledge/index.js";
+export { KnowledgeService, KnowledgeError, type KnowledgeServiceOptions } from "./knowledge/index.js";

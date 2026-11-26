@@ -369,6 +369,47 @@ Plataforma (`/api/platform/*`, solo `platform_admin`; escrituras desde un origen
 | `POST /api/merchant/conversations/:id/reply` · `/take` · `/release` | responder (solo con la conversación tomada y en el chat web), tomar, devolver al agente |
 | `GET /api/merchant/conversations?handoff&channel&cursor&limit`, `GET /…/:id` | conversaciones; el detalle trae la traza y las reservas |
 
+## Base de conocimiento (núcleo)
+
+Fuentes que el agente va a buscar como en un Notebook: archivos (PDF, Word `.docx`, TXT, Markdown, HTML), enlaces
+y texto pegado. Esta parte es el núcleo (`packages/core/src/knowledge/`, migración 0019); la API, la herramienta
+del agente y la consola se suman después.
+
+- **Datos.** `knowledge_sources` (una fila por fuente: tipo, título, estado `processing`/`ready`/`failed`, error para el
+  negocio, conteos, `content_hash`, sincronización) y `knowledge_chunks` (fragmentos de ~800 caracteres con 100 de solape;
+  `text` original, `norm` sin acentos y `tsv_es`/`tsv_en` generadas con índice GIN). Las dos con RLS forzado.
+  `location_id` nulo = vale para todos los sitios de la empresa. **Solo se guarda el texto extraído**: nunca los bytes del
+  archivo, y nada de lo subido se sirve de vuelta (para reprocesar, se vuelve a subir).
+- **Límites.** Archivo ≤ 10 MB, texto extraído ≤ 400.000 caracteres, HTML ≤ 2 MB, título ≤ 160, dirección ≤ 2.048.
+  `plans.max_knowledge_sources` (nulo = sin límite; Inicial 5, Profesional 25) se aplica en el motor al crear una fuente
+  (`plan_limit_knowledge`), con un candado por negocio para que altas simultáneas no lo pasen.
+- **Procesamiento.** `KnowledgeService` separa `register*` (crea la fuente en `processing`, rápido) de `process*`
+  (extrae, fragmenta e indexa en una transacción y deja `ready` o `failed` con un motivo comprensible). El texto pegado
+  se indexa al momento. Un enlace se vuelve a leer cada 24 h (`knowledge_sources_due`); si el `content_hash` no cambió no
+  se reindexa; 3 fallos seguidos pausan la sincronización. `knowledge_expire_stuck` pasa a `failed` lo que lleve más de
+  10 minutos en `processing`. Las dos funciones son `SECURITY DEFINER` y solo devuelven `(tenant_id, id)` o un conteo.
+- **Formato y aislamiento.** El tipo se verifica por los primeros bytes (`%PDF-`, ZIP con `word/document.xml`), no por el
+  `content-type`. Un `.docx` es un ZIP: un lector propio del directorio central rechaza más de 1.000 entradas, entradas de
+  más de 20 MB o 50 MB en total, relaciones de compresión absurdas, cifrado y ZIP64, y dentro del worker se comprueba que
+  los tamaños declarados sean los reales. PDF (`unpdf`), Word (`mammoth`) y HTML (`cheerio`) se analizan en un
+  `worker_threads` (código eval, sin artefacto aparte, igual en tests y en `dist/`) con tope de memoria
+  (256 MB de heap), 30 s máximo y sin variables de entorno. Un archivo que lo agota o lo cuelga se corta y la fuente queda
+  `failed` ("tardó demasiado", "es demasiado grande para procesarse"). Límite conocido: el tope de memoria cubre el heap de
+  V8; la memoria de buffers (`ArrayBuffer`) la acotan los topes de tamaño y el tiempo máximo, no el tope de heap.
+- **Enlaces seguros** (`fetch.ts`, solo `node:https`/`node:http`): http/https, sin `usuario:clave@`, solo puertos 80 y 443,
+  y la IP se valida **al conectar** (anti DNS rebinding) contra loopback, redes privadas, CGNAT, link-local
+  (`169.254.169.254`), multicast y reservadas, IPv4 dentro de IPv6 incluida; las IP escritas se validan antes. Hasta 3
+  redirecciones, cada una revalidada y sin bajar de https a http; 10 s en total; tope de 2 MB (10 MB para PDF) contado
+  mientras llega el cuerpo; sin compresión (`accept-encoding: identity`); User-Agent genérico; sin cookies ni cabeceras del
+  negocio. Solo `text/html`, `text/plain` y PDF. Un enlace de Google Docs/Sheets/Slides **público** se lee por su
+  exportación a texto; uno privado da "El documento no es público". `allowPrivate` (solo desarrollo y tests) abre
+  localhost y cualquier puerto; la API lo prohibirá en producción.
+- **Búsqueda.** Sobre los fragmentos de fuentes `ready` del sitio y de la empresa: los términos de la pregunta (letras y
+  dígitos normalizados, sin acentos, hasta 12) se combinan con OR y prefijo (`tok:*`) en `spanish` e `english`, se ordena
+  por `ts_rank_cd` y salen hasta 5 pasajes de ≤ 1.200 caracteres con el título de su fuente. La consulta solo lleva esos
+  términos, siempre como parámetro. **Límite conocido:** busca por palabras (con sus raíces), no por sentido: "¿tienen
+  estacionamiento?" no encuentra un texto que diga "parking". Los embeddings quedan como mejora futura.
+
 ## Decisiones importantes
 
 - **El LLM no maneja identidad.** Tenant, sucursal y teléfono los arma el webhook; ningún tool los recibe.
