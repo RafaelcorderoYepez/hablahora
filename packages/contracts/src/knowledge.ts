@@ -110,3 +110,40 @@ export const KnowledgePassage = z.object({
   text: z.string(),
 });
 export type KnowledgePassage = z.infer<typeof KnowledgePassage>;
+
+// ---------- Consultas de la API ----------
+
+/** GET /knowledge?locationId: solo las fuentes que valen para ese sitio (las suyas y las de toda la empresa). */
+export const KnowledgeListQuery = z.object({ locationId: Id.optional() }).strict();
+export type KnowledgeListQuery = z.infer<typeof KnowledgeListQuery>;
+
+/** GET /knowledge: las fuentes y cuántas permite el plan (null = sin límite). */
+export const KnowledgeList = z.object({
+  items: z.array(KnowledgeSource),
+  maxSources: z.number().int().nullable(),
+});
+export type KnowledgeList = z.infer<typeof KnowledgeList>;
+
+/** POST /knowledge/files: el cuerpo es el archivo; el resto va en la consulta. */
+export const KnowledgeFileQuery = z
+  .object({
+    /** nombre del archivo tal como lo tiene el negocio (se le quita cualquier ruta) */
+    filename: z.string().trim().min(1, "Falta el nombre del archivo").max(255),
+    title: Title.optional(),
+    locationId: Id.optional(),
+  })
+  .strict();
+export type KnowledgeFileQuery = z.infer<typeof KnowledgeFileQuery>;
+
+/** GET /knowledge/:id?offset&limit: una página del texto extraído, en caracteres. */
+export const KnowledgeTextQuery = z
+  .object({
+    offset: z.coerce.number().int().min(0).default(0),
+    limit: z.coerce.number().int().min(1).max(100_000).default(20_000),
+  })
+  .strict();
+export type KnowledgeTextQuery = z.infer<typeof KnowledgeTextQuery>;
+
+/** Una fuente con su texto extraído (primera página, o la pedida con offset y limit). */
+export const KnowledgeDetail = KnowledgeSource.extend({ text: KnowledgeText });
+export type KnowledgeDetail = z.infer<typeof KnowledgeDetail>;

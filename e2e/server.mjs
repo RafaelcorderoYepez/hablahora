@@ -8,12 +8,13 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
-import { AgentRunner, BookingService, MemoryEmailSender, WebChatProcessor } from "@hablahora/core";
+import { AgentRunner, BookingService, KnowledgeService, MemoryEmailSender, WebChatProcessor } from "@hablahora/core";
 import { migrate, seedAuroraNorte, seedSalonAurora, AURORA } from "@hablahora/db";
 import { createAuth } from "../apps/api/dist/auth.js";
 import { createBusiness } from "../apps/api/dist/business-create.js";
 import { DEV_PASSWORD, seedAuroraUsers } from "../apps/api/dist/seed-users.js";
 import { buildServer } from "../apps/api/dist/server.js";
+import { knowledgeRule } from "./knowledge-rule.mjs";
 
 export const E2E_PORT = Number(process.env.E2E_PORT ?? 4319);
 const PG_PORT = Number(process.env.E2E_PG_PORT ?? 54339); // distinto del de Vitest (54329); configurable para correr dos ramas a la vez
@@ -109,6 +110,12 @@ const llm = async (params, opts) => {
   const textOf = (m) => (Array.isArray(m.content) ? m.content.filter((b) => b.type === "text").map((b) => b.text).join(" ") : String(m.content));
   const asked = params.messages.findLast((m) => m.role === "user" && textOf(m).trim() !== "");
   const askedText = asked ? textOf(asked).toLowerCase() : "";
+  // base de conocimiento: si la herramienta está disponible y el cliente usa la frase marcada, busca y cita la fuente
+  const knowledgeStep = knowledgeRule(params, askedText, blocks);
+  if (knowledgeStep) {
+    if ("text" in knowledgeStep) return text(knowledgeStep.text);
+    return reply([{ type: "tool_use", id: `toolu_e2e_${++seq}`, name: knowledgeStep.tool.name, input: knowledgeStep.tool.input }], "tool_use");
+  }
   if (askedText.includes("mesa para 4")) {
     const uses = new Map();
     for (const m of params.messages) for (const b of Array.isArray(m.content) ? m.content : []) if (b.type === "tool_use") uses.set(b.id, b);
@@ -160,10 +167,12 @@ const llm = async (params, opts) => {
   return text("¡Hola! Soy el asistente del Salón Aurora. ¿Qué servicio te interesa?");
 };
 
-const runner = new AgentRunner({ db, bookings: new BookingService(db), model: "claude-sonnet-5-5", llm });
+// enlaces contra servidores locales (solo en las pruebas): el e2e de la base de conocimiento lee uno
+const knowledge = new KnowledgeService({ db, allowPrivateUrls: true });
+const runner = new AgentRunner({ db, bookings: new BookingService(db), knowledge, model: "claude-sonnet-5-5", llm });
 const { app } = buildServer({
   webChat: new WebChatProcessor({ db, runner, log: { info() {}, warn() {}, error: console.error } }),
-  auth: { auth, authDb, db, trustedOrigins: [consoleURL], chatPublicURL: `http://${chatHost}`, consoleURL },
+  auth: { auth, authDb, db, trustedOrigins: [consoleURL], chatPublicURL: `http://${chatHost}`, consoleURL, knowledge },
   web: {
     hsts: false,
     connectSrc: [],

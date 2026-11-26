@@ -76,6 +76,30 @@ describe("agente con la suscripción de Claude (solo desarrollo)", () => {
   });
 });
 
+describe("base de conocimiento: direcciones privadas (KNOWLEDGE_ALLOW_PRIVATE_URLS)", () => {
+  it("apagada por defecto, también en producción", () => {
+    expect(loadConfig(BASE).knowledge).toEqual({ allowPrivateUrls: false });
+    expect(loadConfig(PROD).knowledge).toEqual({ allowPrivateUrls: false });
+    expect(loadConfig({ ...PROD, KNOWLEDGE_ALLOW_PRIVATE_URLS: "false" }).knowledge.allowPrivateUrls).toBe(false);
+    expect(loadConfig({ ...PROD, KNOWLEDGE_ALLOW_PRIVATE_URLS: "" }).knowledge.allowPrivateUrls).toBe(false);
+  });
+
+  it("en desarrollo se puede activar (y avisa)", () => {
+    for (const v of ["true", "1"]) {
+      const c = loadConfig({ ...BASE, KNOWLEDGE_ALLOW_PRIVATE_URLS: v });
+      expect(c.knowledge.allowPrivateUrls).toBe(true);
+      expect(c.warnings).toEqual([expect.stringMatching(/^KNOWLEDGE_ALLOW_PRIVATE_URLS está activa/)]);
+    }
+  });
+
+  it("en producción la API no arranca con ella activa", () => {
+    for (const v of ["true", "1"]) {
+      expect(problems({ ...PROD, KNOWLEDGE_ALLOW_PRIVATE_URLS: v })).toEqual([expect.stringMatching(/^KNOWLEDGE_ALLOW_PRIVATE_URLS=true no se permite en producción/)]);
+    }
+    expect(problems({ ...PROD, KNOWLEDGE_ALLOW_PRIVATE_URLS: "quizá" })).toHaveLength(1);
+  });
+});
+
 describe("configuración", () => {
   it("desarrollo: valores por defecto, correo al log, sin apps servidas ni proxy", () => {
     const c = loadConfig({ ...BASE, CLAUDE_EFFORT: "" });

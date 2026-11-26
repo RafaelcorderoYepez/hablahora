@@ -238,6 +238,14 @@ describe("assertFetchableUrl", () => {
     }
   });
 
+  it("localhost y sus subdominios se rechazan al registrar (con allowPrivate, no)", () => {
+    for (const u of ["http://localhost/", "https://LOCALHOST/x", "http://app.localhost/", "http://localhost:80/"]) {
+      expect(bad(u)).toBe("no se puede leer esa dirección");
+    }
+    expect(() => assertFetchableUrl(new URL("http://localhost:3000/"), true)).not.toThrow();
+    expect(() => assertFetchableUrl(new URL("https://localhost.example.com/"))).not.toThrow(); // solo el nombre localhost
+  });
+
   it("puertos: solo 80 y 443 (cualquiera con allowPrivate)", () => {
     expect(bad("http://example.com:22/")).toBe("no se puede leer esa dirección");
     expect(bad("https://example.com:6379/")).toBe("no se puede leer esa dirección");

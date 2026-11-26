@@ -1,6 +1,7 @@
 import { COUNTRIES, RESERVED_SLUGS, type CountryCode, type Readiness } from "@hablahora/contracts";
 import { withTenant, type Db, type Tx } from "../db/tenant.js";
 import { applyBusinessType, getBusinessTypeByKey, loadApplicableType } from "../platform/business-types.js";
+import { usableSourceSql } from "../knowledge/usable.js";
 import { currentLocation } from "./common.js";
 
 /**
@@ -21,7 +22,9 @@ export async function getReadiness(tx: Tx): Promise<Readiness> {
         OR coalesce((SELECT bt.booking_model = 'stay' FROM tenants t JOIN business_types bt ON bt.id = t.business_type_id
                       WHERE t.id = current_setting('app.tenant_id')::uuid), false)) AS hours,
        (SELECT web_chat_slug IS NOT NULL FROM locations WHERE id = $1) AS web_chat_slug,
-       (SELECT coalesce(btrim(agent_instructions), '') <> '' FROM locations WHERE id = $1) AS agent_knowledge`,
+       -- las notas del sitio o alguna fuente de conocimiento utilizable (del sitio o de toda la empresa)
+       ((SELECT coalesce(btrim(agent_instructions), '') <> '' FROM locations WHERE id = $1)
+        OR EXISTS (SELECT 1 FROM knowledge_sources WHERE ${usableSourceSql("knowledge_sources")} AND (location_id IS NULL OR location_id = $1))) AS agent_knowledge`,
     [loc.id],
   );
   const r = rows[0];

@@ -4,6 +4,7 @@ import {
   type BookingService,
   type EmailSender,
   type InboundProcessor,
+  type KnowledgeService,
   type WebChatProcessor,
 } from "@hablahora/core";
 import type pg from "pg";
@@ -38,6 +39,8 @@ export interface ServerOptions {
     bookings?: BookingService;
     /** avisos por email al cliente cuando el negocio cambia su reserva */
     email?: EmailSender;
+    /** base de conocimiento (si no se indica, se crea con db y clock, sin direcciones privadas) */
+    knowledge?: KnowledgeService;
     /** consola: enlaces de los correos de alta */
     consoleURL?: string;
     /** modelo de CLAUDE_MODEL (lo que usa el agente si la plataforma no fija otro) */
@@ -84,7 +87,7 @@ export function buildServer(opts: ServerOptions): { app: FastifyInstance; backgr
   if (opts.auth) {
     const auth = opts.auth;
     app.register(async (scope) => authRoutes(scope, auth));
-    app.register(async (scope) => merchantRoutes(scope, auth));
+    app.register(async (scope) => merchantRoutes(scope, { ...auth, background }));
     app.register(async (scope) => platformRoutes(scope, auth));
   }
 

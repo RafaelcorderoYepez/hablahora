@@ -147,6 +147,8 @@ export function assertFetchableUrl(url: URL, allowPrivate = false): void {
     // si el host es una IP escrita no hay búsqueda de DNS: se valida aquí
     const host = url.hostname.startsWith("[") ? url.hostname.slice(1, -1) : url.hostname;
     if (net.isIP(host) && isBlockedAddress(host)) throw blockedUrl();
+    // "localhost" y sus subdominios: al conectar también se bloquearían (resuelven a loopback), pero así se avisa al registrar
+    if (host.toLowerCase() === "localhost" || host.toLowerCase().endsWith(".localhost")) throw blockedUrl();
   }
 }
 

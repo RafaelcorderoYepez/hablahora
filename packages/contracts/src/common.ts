@@ -117,6 +117,7 @@ export const ErrorReason = z.enum([
   "knowledge_fetch_failed",
   "knowledge_empty",
   "knowledge_not_found",
+  "knowledge_processing",
   "plan_limit_knowledge",
 ]);
 export type ErrorReason = z.infer<typeof ErrorReason>;

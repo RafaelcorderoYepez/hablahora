@@ -8,6 +8,7 @@ import {
   EmailCodeService,
   GraphWhatsAppSender,
   InboundProcessor,
+  KnowledgeService,
   LogEmailSender,
   organizationLocale,
   PostmarkEmailSender,
@@ -19,6 +20,7 @@ import { createAuth } from "./auth.js";
 import { ConfigError, loadConfig, type Config } from "./config.js";
 import { bookingNotifier } from "./booking-notify.js";
 import { handoffNotifier } from "./handoff-notify.js";
+import { startKnowledgeJob } from "./knowledge-jobs.js";
 import { initMonitoring } from "./monitoring.js";
 import { usageNotifier } from "./usage-notify.js";
 import { buildServer } from "./server.js";
@@ -64,6 +66,13 @@ const { auth, pool: authDb } = createAuth({
   organizationLocale: (orgId) => organizationLocale(db, orgId),
 });
 const serverModel = config.anthropic.model;
+// una sola base de conocimiento para las rutas, el agente y el trabajo periódico; config.ts ya impidió
+// KNOWLEDGE_ALLOW_PRIVATE_URLS en producción
+const knowledge = new KnowledgeService({
+  db,
+  allowPrivateUrls: config.knowledge.allowPrivateUrls,
+  logger: { error: (message, detail) => log.error(message, detail) },
+});
 const notifyHandoff = handoffNotifier({ db, authDb, email, consoleURL, log });
 const bookings = new BookingService(db, undefined, bookingNotifier({ db, authDb, email, consoleURL, log }));
 for (const warning of config.warnings) console.warn(`[config] ${warning}`);
@@ -122,6 +131,7 @@ const runner = new AgentRunner({
   bookings,
   emailCodes: new EmailCodeService({ db, email }),
   llm,
+  knowledge,
   // el de la plataforma o el del negocio, si los fijaron desde la consola del owner, tienen prioridad
   model: serverModel,
   effort: config.anthropic.effort,
@@ -153,7 +163,7 @@ const sites = config.serveStatic
 const browserSentry = config.sentry ? new URL(config.sentry.dsn) : null;
 
 const wa = whatsapp();
-const { app } = buildServer({
+const { app, background } = buildServer({
   whatsapp: wa,
   webChat: new WebChatProcessor({
     db,
@@ -174,6 +184,7 @@ const { app } = buildServer({
     email,
     consoleURL,
     serverModel,
+    knowledge,
   },
   logger: { level: "info", hooks: monitoring.loggerHooks },
   trustProxy: config.trustProxy,
@@ -191,8 +202,12 @@ const expiry = setInterval(() => {
   db.query("SELECT expire_stale_holds()").catch((err) => app.log.error({ err }, "expire_stale_holds falló"));
 }, 60_000);
 
+// Base de conocimiento: al arrancar, lo atascado en "processing"; cada hora, también los enlaces que ya tocan.
+const knowledgeJob = startKnowledgeJob({ knowledge, log: { error: (err, message) => app.log.error({ err }, message) }, background });
+
 const shutdown = async () => {
   clearInterval(expiry);
+  knowledgeJob.stop();
   await app.close(); // espera a que terminen las conversaciones en curso
   await db.end();
   await authDb.end();

@@ -26,6 +26,7 @@ import {
 } from "./extract.js";
 import { assertFetchableUrl, fetchPublicUrl, type Fetcher } from "./fetch.js";
 import { normalizeForIndex, searchTerms } from "./normalize.js";
+import { usableSourceSql } from "./usable.js";
 
 // Fuentes de conocimiento del negocio: registrar (rápido, para responder 202), procesar (lento, en
 // segundo plano), buscar. Todo pasa por withTenant (RLS). `register*` y `process*` están separados para
@@ -241,6 +242,9 @@ export class KnowledgeService {
       if (!rows[0]) throw notFound();
       if (rows[0].kind !== "link") throw new MerchantError("unprocessable", "Solo los enlaces se pueden volver a leer", "knowledge_unsupported_type");
       if (rows[0].status === "ready") return mapSource(rows[0]);
+      if (rows[0].status === "processing") {
+        throw new MerchantError("conflict", "La fuente ya se está leyendo", "knowledge_processing");
+      }
       const upd = await tx.query(
         "UPDATE knowledge_sources SET status = 'processing', error = NULL, updated_at = $2 WHERE id = $1 RETURNING *",
         [id, now],
@@ -390,11 +394,17 @@ export class KnowledgeService {
   /** Fuentes del negocio, las más nuevas primero. Con `locationId`: las que valen para ese sitio (las suyas y las de toda la empresa). */
   async list(tenantId: string, opts: { locationId?: string | null } = {}): Promise<KnowledgeSource[]> {
     return withTenant(this.db, tenantId, async (tx) => {
+      if (opts.locationId) await this.assertLocation(tx, opts.locationId);
       const { rows } = opts.locationId
         ? await tx.query("SELECT * FROM knowledge_sources WHERE location_id IS NULL OR location_id = $1 ORDER BY created_at DESC, id", [opts.locationId])
         : await tx.query("SELECT * FROM knowledge_sources ORDER BY created_at DESC, id");
       return rows.map(mapSource);
     });
+  }
+
+  /** Fuentes que permite el plan (null = sin límite). */
+  async maxSources(tenantId: string): Promise<number | null> {
+    return withTenant(this.db, tenantId, async (tx) => (await tenantGate(tx, tenantId))?.maxKnowledgeSources ?? null);
   }
 
   async get(tenantId: string, id: string): Promise<KnowledgeSource> {
@@ -464,11 +474,14 @@ export class KnowledgeService {
 
   // ---------- Búsqueda ----------
 
-  /** ¿Hay algo que buscar para este sitio? (alguna fuente lista del sitio o de toda la empresa) */
+  /**
+   * ¿Hay algo que buscar para este sitio? (alguna fuente utilizable del sitio o de toda la empresa: lista, o un enlace
+   * que ya se había leído y cuya relectura falló; ver usable.ts)
+   */
   async hasReadySources(tenantId: string, locationId: string): Promise<boolean> {
     return withTenant(this.db, tenantId, async (tx) => {
       const { rows } = await tx.query(
-        "SELECT EXISTS (SELECT 1 FROM knowledge_sources WHERE status = 'ready' AND (location_id IS NULL OR location_id = $1)) AS ok",
+        `SELECT EXISTS (SELECT 1 FROM knowledge_sources WHERE ${usableSourceSql("knowledge_sources")} AND (location_id IS NULL OR location_id = $1)) AS ok`,
         [locationId],
       );
       return rows[0].ok as boolean;
@@ -476,7 +489,7 @@ export class KnowledgeService {
   }
 
   /**
-   * Busca en las fuentes `ready` del sitio y de la empresa. Los términos (solo letras y dígitos) se combinan
+   * Busca en las fuentes utilizables (ver usable.ts) del sitio y de la empresa. Los términos (solo letras y dígitos) se combinan
    * con OR y prefijo, en español e inglés, y se ordenan por ts_rank_cd. Busca por palabras con sus raíces,
    * no por sentido. La consulta solo lleva los términos saneados, siempre como parámetro.
    */
@@ -492,7 +505,7 @@ export class KnowledgeService {
          SELECT c.source_id, s.title, c.text,
                 ts_rank_cd(c.tsv_es, q.es) + ts_rank_cd(c.tsv_en, q.en) AS rank
            FROM knowledge_chunks c
-           JOIN knowledge_sources s ON s.id = c.source_id AND s.status = 'ready'
+           JOIN knowledge_sources s ON s.id = c.source_id AND ${usableSourceSql("s")}
            CROSS JOIN q
           WHERE c.tenant_id = $1
             AND (c.location_id IS NULL OR c.location_id = $3)

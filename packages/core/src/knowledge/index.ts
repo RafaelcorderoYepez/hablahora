@@ -24,3 +24,4 @@ export {
   type Transport,
   type Resolver,
 } from "./fetch.js";
+export { usableSourceSql } from "./usable.js";

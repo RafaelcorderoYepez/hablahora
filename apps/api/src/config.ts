@@ -61,6 +61,10 @@ const Env = z.object({
   // saltos de proxy delante de la API (el balanceador del hosting): para la IP real del cliente
   TRUST_PROXY: z.coerce.number().int().min(0).max(5).optional(),
 
+  // base de conocimiento: permite que los enlaces apunten a localhost, redes privadas y cualquier puerto
+  // (SOLO desarrollo y tests; la API no arranca con ella en producción: es la defensa contra SSRF)
+  KNOWLEDGE_ALLOW_PRIVATE_URLS: bool,
+
   WA_APP_SECRET: z.string().optional(),
   WA_VERIFY_TOKEN: z.string().optional(),
   WA_ACCESS_TOKEN: z.string().optional(),
@@ -85,6 +89,8 @@ export interface Config {
   sentry: { dsn: string; environment: string } | null;
   serveStatic: boolean;
   trustProxy: number;
+  /** base de conocimiento: `allowPrivateUrls` solo en desarrollo y tests (nunca en producción) */
+  knowledge: { allowPrivateUrls: boolean };
   whatsapp: { appSecret: string; verifyToken: string; accessToken: string; graphVersion: string } | null;
 }
 
@@ -129,6 +135,17 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     if (e.ANTHROPIC_API_KEY) {
       warnings.push("ANTHROPIC_API_KEY está definida pero no se usa: el agente usa tu sesión de Claude Code (LLM_PROVEEDOR=suscripcion)");
     }
+  }
+
+  const allowPrivateUrls = e.KNOWLEDGE_ALLOW_PRIVATE_URLS ?? false;
+  if (allowPrivateUrls && production) {
+    // abriría la red interna del servidor (metadatos del hosting, base de datos) a quien cargue un enlace
+    problems.push(
+      "KNOWLEDGE_ALLOW_PRIVATE_URLS=true no se permite en producción: dejaría que un enlace de la base de conocimiento lea la red interna del servidor. Quítala o ponla en false",
+    );
+  }
+  if (allowPrivateUrls && !production) {
+    warnings.push("KNOWLEDGE_ALLOW_PRIVATE_URLS está activa: los enlaces de la base de conocimiento pueden apuntar a localhost y redes privadas (solo desarrollo)");
   }
 
   const serveStatic = e.SERVE_STATIC ?? production;
@@ -190,6 +207,7 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     serveStatic,
     // en producción hay un balanceador delante (un salto); en desarrollo, ninguno
     trustProxy: e.TRUST_PROXY ?? (production ? 1 : 0),
+    knowledge: { allowPrivateUrls },
     whatsapp:
       e.WA_APP_SECRET && e.WA_VERIFY_TOKEN && e.WA_ACCESS_TOKEN
         ? { appSecret: e.WA_APP_SECRET, verifyToken: e.WA_VERIFY_TOKEN, accessToken: e.WA_ACCESS_TOKEN, graphVersion: e.WA_GRAPH_VERSION }

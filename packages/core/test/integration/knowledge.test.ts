@@ -546,6 +546,25 @@ describe("búsqueda", () => {
     expect(await titles(A.tenantId, A.locationId, "pendiente")).toEqual([]);
   });
 
+  const URL_CARTA = "https://negocio.test/carta-viernes";
+  it("un enlace que ya se había leído sigue buscable si la relectura falla (o está en curso); uno que nunca se leyó, no", async () => {
+    pages.set(URL_CARTA, page(html("Carta", "Hay pizza margarita los viernes")));
+    const s = await svc.registerLink(A.tenantId, { url: URL_CARTA, autoSync: false });
+    await svc.processLink(A.tenantId, s.id);
+    expect(await titles(A.tenantId, A.locationId, "pizza")).toEqual(["Carta"]);
+    pages.delete(URL_CARTA);
+    expect((await svc.processLink(A.tenantId, s.id))?.status).toBe("failed");
+    expect(await titles(A.tenantId, A.locationId, "pizza")).toEqual(["Carta"]);
+    expect(await svc.hasReadySources(A.tenantId, A.locationId)).toBe(true);
+    expect((await svc.beginResync(A.tenantId, s.id)).status).toBe("processing");
+    expect(await titles(A.tenantId, A.locationId, "pizza")).toEqual(["Carta"]);
+    // un enlace que nunca se leyó bien no tiene fragmentos: no cuenta
+    const never = await svc.registerLink(B.tenantId, { url: URL_CARTA, autoSync: false });
+    await svc.processLink(B.tenantId, never.id);
+    expect((await svc.get(B.tenantId, never.id)).status).toBe("failed");
+    expect(await svc.hasReadySources(B.tenantId, B.locationId)).toBe(false);
+  });
+
   it("las palabras de solo una letra y las vacías no traen todo", async () => {
     await note(A.tenantId, "Unica", "Texto con una palabra rara: xilófono");
     expect(await titles(A.tenantId, A.locationId, "el la de y a")).toEqual([]);
