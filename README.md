@@ -343,7 +343,7 @@ las reservas también `merchant_staff`; toda escritura, solo desde un origen de 
 | `GET`/`PATCH /api/merchant/business` | nombre, sitio, `publicName` (nombre que ven sus clientes), dirección, zona horaria (de todos los sitios), idioma, instrucciones del agente, slug del chat |
 | `GET`/`POST /api/merchant/services`, `PATCH /…/:id` | servicios (se desactivan, no se borran); un servicio activo necesita un profesional activo |
 | `GET`/`POST /api/merchant/staff`, `PATCH /…/:id`, `PUT /…/:id/schedule` | equipo de la empresa: `locationIds` (dónde atiende), servicios que hace en el sitio elegido y horario propio, el mismo en todos sus sitios (`null` = el de cada sitio) |
-| `GET`/`POST /api/merchant/tables`, `PATCH /…/:id` | mesas (rubros con mesas; solo `merchant_admin` escribe): capacidad mínima y máxima, `locationIds` y servicios que atiende; en un rubro de profesionales, `wrong_booking_model` (y al revés con `staff`) |
+| `GET`/`POST /api/merchant/tables`, `PATCH /…/:id` | mesas (rubros con mesas; solo `merchant_admin` escribe): capacidad mínima y máxima, `locationIds` y servicios que atiende; desactivar una con reservas avisa (`futureBookings`, `servicesWithoutTables`) sin bloquear; en un rubro de profesionales, `wrong_booking_model` (y al revés con `staff`) |
 | `GET`/`POST /api/merchant/rooms`, `PATCH /…/:id` | habitaciones (hoteles; solo `merchant_admin` escribe): nombre, capacidad 1 a 20, `locationIds` y tipos (`serviceIds`); desactivar una con estadías avisa (`futureBookings`) sin bloquear; en otro modelo, `wrong_booking_model` |
 | `GET /api/merchant/stay-availability?serviceId&checkIn&checkOut&guests&bookingId&locationId` | habitaciones libres con noches, precio por noche y total (del servidor); sin lugar, `reason` y fechas alternativas |
 | `POST /api/merchant/stays` | estadía del equipo, confirmada: `serviceId`, `checkIn`, `checkOut`, `guests`, `roomId?` (sin ella, la más ajustada libre), `customer`, `notes` |
@@ -512,8 +512,8 @@ El procesamiento corre en `BackgroundTasks` y **nunca tumba el proceso**: lo que
   se saltan el horario y el ritmo a propósito.
 - **Los cierres avisan, no cancelan.** Un cierre solo deja de ofrecer horas; las reservas que ya había
   siguen en pie. Al crearlo (y en la lista de cierres) la consola muestra cuántas reservas activas toca,
-  con un enlace a Reservas de esos días. Desactivar a un profesional o una habitación también avisa
-  si tiene reservas futuras (las mesas todavía no). Cancelarlas o moverlas es decisión del negocio.
+  con un enlace a Reservas de esos días. Desactivar a un profesional, una mesa o una habitación también avisa
+  si tiene reservas futuras. Cancelarlas o moverlas es decisión del negocio.
 
 ## Despliegue
 

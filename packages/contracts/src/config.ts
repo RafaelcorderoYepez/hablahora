@@ -242,6 +242,15 @@ export const Table = z.object({
 });
 export type Table = z.infer<typeof Table>;
 
+/** Respuesta al modificar una mesa: avisos si se desactivó (no se cancela nada). */
+export const TablePatchResult = Table.extend({
+  /** reservas pendientes o confirmadas que aún no terminan (futuras o en curso) en esta mesa */
+  futureBookings: z.number().int(),
+  /** servicios activos que quedaron sin ninguna mesa activa */
+  servicesWithoutTables: z.array(z.string()),
+});
+export type TablePatchResult = z.infer<typeof TablePatchResult>;
+
 const Capacity = z.number().int().min(1).max(50);
 const capacityOk = (t: { capacityMin?: number; capacityMax?: number }) =>
   t.capacityMin === undefined || t.capacityMax === undefined || t.capacityMin <= t.capacityMax;

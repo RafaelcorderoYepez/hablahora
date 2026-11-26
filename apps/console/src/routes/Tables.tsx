@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import type { Service, Table } from "@hablahora/contracts";
+import type { Service, Table, TablePatchResult } from "@hablahora/contracts";
 import { Badge, Button, Field, Input, Sheet, SwitchField } from "@hablahora/ui";
 import { Plus } from "lucide-react";
 import { useState } from "react";
@@ -110,7 +110,7 @@ function TableForm({ table, services, onDone }: { table: Table | null; services:
         serviceIds: atCurrent ? serviceIds : [],
         ...(multi ? { locationIds } : {}),
       };
-      return table ? write<Table>("PATCH", `/api/merchant/tables/${table.id}`, body) : write<Table>("POST", "/api/merchant/tables", body);
+      return table ? write<TablePatchResult>("PATCH", `/api/merchant/tables/${table.id}`, body) : write<Table>("POST", "/api/merchant/tables", body);
     },
     invalidates: [tablesQuery.queryKey, servicesQuery.queryKey],
     successText: table ? undefined : c.created,
@@ -126,7 +126,17 @@ function TableForm({ table, services, onDone }: { table: Table | null; services:
     setErrors(next);
     if (Object.keys(next).length) return;
     if (multi && locationIds.length === 0) return toast.error(c.sitesRequired);
-    save.mutate(undefined, { onSuccess: onDone });
+    save.mutate(undefined, {
+      onSuccess: (result) => {
+        // al desactivar: avisos de lo que quedó (no se cancela nada)
+        if ("futureBookings" in result) {
+          const r = result as TablePatchResult;
+          if (r.futureBookings > 0) toast.warning(c.futureBookings(r.futureBookings));
+          if (r.servicesWithoutTables.length) toast.warning(c.orphanServices(r.servicesWithoutTables.join(", ")));
+        }
+        onDone();
+      },
+    });
   };
 
   return (

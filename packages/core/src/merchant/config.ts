@@ -14,6 +14,7 @@ import type {
   RoomCreate,
   RoomPatch,
   RoomPatchResult,
+  TablePatchResult,
   Service,
   ServiceCreate,
   ServicePatch,
@@ -640,7 +641,11 @@ export async function createTable(tx: Tx, input: TableCreate): Promise<Table> {
   return getTable(tx, rows[0].id);
 }
 
-export async function updateTable(tx: Tx, id: string, patch: TablePatch): Promise<Table> {
+/**
+ * Modifica una mesa. Desactivarla no cancela nada: la respuesta dice cuántas reservas vigentes (futuras o
+ * en curso) tiene y qué servicios activos quedaron sin mesas activas.
+ */
+export async function updateTable(tx: Tx, id: string, patch: TablePatch, now: Date): Promise<TablePatchResult> {
   const loc = await currentLocation(tx);
   const current = await getTable(tx, id);
   if (patch.locationIds) await checkLocations(tx, patch.locationIds);
@@ -665,7 +670,21 @@ export async function updateTable(tx: Tx, id: string, patch: TablePatch): Promis
   );
   if (patch.locationIds) await setStaffLocations(tx, id, patch.locationIds);
   if (patch.serviceIds) await setStaffServices(tx, id, loc.id, patch.serviceIds);
-  return getTable(tx, id);
+
+  const future = await tx.query(
+    `SELECT count(DISTINCT b.id)::int AS n
+       FROM bookings b JOIN booking_resources br ON br.booking_id = b.id
+      WHERE br.resource_id = $1 AND br.is_active AND b.status IN ('pending', 'confirmed') AND b.ends_at > $2`,
+    [id, now],
+  );
+  const orphans = await tx.query(
+    `SELECT s.name FROM services s
+      WHERE s.is_active AND s.resource_kind = 'table'
+        AND NOT EXISTS (SELECT 1 FROM service_resources sr JOIN resources r ON r.id = sr.resource_id
+                         WHERE sr.service_id = s.id AND r.is_active)
+      ORDER BY s.name`,
+  );
+  return { ...(await getTable(tx, id)), futureBookings: future.rows[0].n, servicesWithoutTables: orphans.rows.map((r) => r.name) };
 }
 
 // ---------------------------------------------------------------------

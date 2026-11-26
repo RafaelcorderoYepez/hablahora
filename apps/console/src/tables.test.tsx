@@ -232,6 +232,32 @@ describe("negocio de mesas", () => {
   });
 });
 
+describe("aviso al desactivar una mesa", () => {
+  async function deactivate(result: { futureBookings: number; servicesWithoutTables: string[] }) {
+    api({ [`PATCH /api/merchant/tables/${MESA1}`]: (b) => ({ ...TABLES[0], ...b, ...result }) });
+    renderAt("/mesas");
+    fireEvent.click(within((await screen.findByText("Mesa 1")).closest("li")!).getByRole("button", { name: "Editar" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("switch", { name: "Activa (recibe reservas)" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(sent("PATCH", `/api/merchant/tables/${MESA1}`)).toHaveLength(1));
+    expect(sent("PATCH", `/api/merchant/tables/${MESA1}`)[0].body).toMatchObject({ active: false });
+  }
+
+  it("no avisa cuando no queda nada afectado", async () => {
+    await deactivate({ futureBookings: 0, servicesWithoutTables: [] });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByText(/siguen en pie|sigue en pie|quedaron sin mesas/)).toBeNull();
+  });
+
+  // el aviso va al final: los avisos (toasts) persisten entre pruebas
+  it("avisa de las reservas que siguen y de los servicios que quedaron sin mesas", async () => {
+    await deactivate({ futureBookings: 2, servicesWithoutTables: ["Mesa cena"] });
+    expect(await screen.findByText("Tiene 2 reservas pendientes o en curso: siguen en pie.")).toBeTruthy();
+    expect(await screen.findByText("Estos servicios quedaron sin mesas: Mesa cena.")).toBeTruthy();
+  });
+});
+
 describe("negocio de profesionales", () => {
   it("el menú sigue diciendo Equipo y no pide mesas", async () => {
     api({ "GET /api/merchant/business": () => ({ ...BUSINESS, businessType: { ...BUSINESS.businessType, bookingModel: "staff" } }), "GET /api/merchant/staff": () => [] });
