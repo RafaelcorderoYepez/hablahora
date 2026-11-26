@@ -89,7 +89,7 @@ export const platformEs = {
   inactiveBadge: "Desactivado",
   hiddenPagesTitle: "Páginas que se ocultan en el menú",
   hiddenPagesHint:
-    "Solo cambia el menú de la consola de los negocios de este rubro (y el acceso por la dirección de la página): la función sigue activa y sus datos no se borran.",
+    "Solo cambia el menú de la consola de los negocios de este rubro (y el acceso por la dirección de la página): la función sigue activa y sus datos no se borran. Horario y Chat web no se pueden ocultar: el chat los necesita para atender.",
   hiddenPagesCount: (n: number) => (n === 1 ? "1 página oculta" : `${n} páginas ocultas`),
   bookingModels: { staff: "Con profesionales (citas)", table: "Con mesas", stay: "Con habitaciones por noche (alojamiento)" } as Record<string, string>,
   typeGeneral: "General",
@@ -377,7 +377,7 @@ export const platformEn: PlatformMessages = {
   inactiveBadge: "Inactive",
   hiddenPagesTitle: "Pages hidden from the menu",
   hiddenPagesHint:
-    "This only changes the console menu for businesses of this type (and access by page address): the feature stays on and its data is kept.",
+    "This only changes the console menu for businesses of this type (and access by page address): the feature stays on and its data is kept. Hours and Web chat can't be hidden: the chat needs them to take bookings.",
   hiddenPagesCount: (n: number) => (n === 1 ? "1 page hidden" : `${n} pages hidden`),
   bookingModels: { staff: "With team members (appointments)", table: "With tables", stay: "With rooms by the night (lodging)" },
   typeGeneral: "General",

@@ -1,6 +1,7 @@
 import { BusinessType, PlatformBusiness } from "@hablahora/contracts";
 import { AgentRunner, MemoryEmailSender, getAgentSettings, withTenant } from "@hablahora/core";
 import { AURORA, seedSalonAurora } from "@hablahora/db";
+import { readFileSync } from "node:fs";
 import pg from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createAuth } from "../../src/auth.js";
@@ -178,16 +179,16 @@ describe("API de rubros", () => {
     expect(plain.json().hiddenPages).toEqual([]);
     expect((await admin.query("SELECT hidden_pages FROM business_types WHERE key = 'prueba-h0'")).rows[0].hidden_pages).toEqual([]);
 
-    const created = await p.write("POST", "/api/platform/business-types", baseType("prueba-h1", { hiddenPages: ["metrics", "webChat"] }));
+    const created = await p.write("POST", "/api/platform/business-types", baseType("prueba-h1", { hiddenPages: ["metrics", "knowledge"] }));
     expect(created.statusCode).toBe(201);
     const t = BusinessType.parse(created.json());
-    expect(t.hiddenPages).toEqual(["metrics", "webChat"]);
+    expect(t.hiddenPages).toEqual(["metrics", "knowledge"]);
     const listed = (await p.get("/api/platform/business-types")).json().find((x: BusinessType) => x.key === "prueba-h1");
-    expect(listed.hiddenPages).toEqual(["metrics", "webChat"]);
+    expect(listed.hiddenPages).toEqual(["metrics", "knowledge"]);
 
-    const put = await p.write("PUT", `/api/platform/business-types/${t.id}`, baseType("prueba-h1", { hiddenPages: ["hours", "policies", "knowledge"] }));
+    const put = await p.write("PUT", `/api/platform/business-types/${t.id}`, baseType("prueba-h1", { hiddenPages: ["metrics", "policies", "knowledge"] }));
     expect(put.statusCode).toBe(200);
-    expect(put.json().hiddenPages).toEqual(["hours", "policies", "knowledge"]);
+    expect(put.json().hiddenPages).toEqual(["metrics", "policies", "knowledge"]);
     const cleared = await p.write("PUT", `/api/platform/business-types/${t.id}`, baseType("prueba-h1"));
     expect(cleared.json().hiddenPages).toEqual([]);
   });
@@ -197,6 +198,8 @@ describe("API de rubros", () => {
     const bad = (hiddenPages: unknown) => p.write("POST", "/api/platform/business-types", baseType("prueba-h2", { hiddenPages }));
     expect((await bad(["agenda"])).statusCode).toBe(400); // lo esencial no se oculta
     expect((await bad(["metrics", "metrics"])).statusCode).toBe(400);
+    expect((await bad(["hours"])).statusCode).toBe(400); // el chat las necesita: no se ocultan
+    expect((await bad(["webChat"])).statusCode).toBe(400);
     expect((await bad("metrics")).statusCode).toBe(400);
     expect((await bad([null])).statusCode).toBe(400);
     expect((await admin.query("SELECT 1 FROM business_types WHERE key = 'prueba-h2'")).rowCount).toBe(0);
@@ -210,8 +213,27 @@ describe("API de rubros", () => {
     await expect(insert("ARRAY['agenda']")).rejects.toMatchObject({ code: "23514" });
     await expect(insert("ARRAY['metrics','metrics']")).rejects.toMatchObject({ code: "23514" });
     await expect(insert("ARRAY['metrics', NULL]::text[]")).rejects.toMatchObject({ code: "23514" });
-    await insert("ARRAY['metrics','hours']");
-    expect((await admin.query("SELECT hidden_pages FROM business_types WHERE key = 'prueba-sql'")).rows[0].hidden_pages).toEqual(["metrics", "hours"]);
+    await expect(insert("ARRAY['hours']")).rejects.toMatchObject({ code: "23514" });
+    await expect(insert("ARRAY['metrics','webChat']")).rejects.toMatchObject({ code: "23514" });
+    await insert("ARRAY['metrics','policies']");
+    expect((await admin.query("SELECT hidden_pages FROM business_types WHERE key = 'prueba-sql'")).rows[0].hidden_pages).toEqual(["metrics", "policies"]);
+  });
+
+  it("la migración 0021 quita 'hours' y 'webChat' de los rubros existentes y deja el CHECK de 3 valores", async () => {
+    const sql = readFileSync(new URL("../../../../packages/db/migrations/0021_paginas-ocultables.sql", import.meta.url), "utf8");
+    // se vuelve al estado anterior a 0021 (CHECK de 5 valores) con un rubro que traía valores viejos, y se reaplica el archivo
+    await admin.query("ALTER TABLE business_types DROP CONSTRAINT business_types_hidden_pages_check");
+    try {
+      await admin.query(
+        `INSERT INTO business_types (key, name_es, name_en, booking_model, staff_label, defaults, hidden_pages)
+         VALUES ('prueba-mig', 'x', 'x', 'staff', '{}'::jsonb, '{}'::jsonb, ARRAY['hours','metrics','webChat','policies'])`,
+      );
+      await admin.query(sql.replace("DROP CONSTRAINT", "DROP CONSTRAINT IF EXISTS"));
+      expect((await admin.query("SELECT hidden_pages FROM business_types WHERE key = 'prueba-mig'")).rows[0].hidden_pages).toEqual(["metrics", "policies"]);
+      await expect(admin.query("UPDATE business_types SET hidden_pages = ARRAY['hours'] WHERE key = 'prueba-mig'")).rejects.toMatchObject({ code: "23514" });
+    } finally {
+      await admin.query("DELETE FROM business_types WHERE key = 'prueba-mig'");
+    }
   });
 
   it("un rubro con negocios no se borra: se desactiva", async () => {

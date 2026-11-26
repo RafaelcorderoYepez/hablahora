@@ -27,7 +27,7 @@ marcarlo al terminar. No construir nada que el plan deje para después.
   (tabla `business_types`, editada en Plataforma → Rubros): definen el modelo de reserva
   (`staff`, `table` o `stay`), horario, políticas, servicios y mesas o habitaciones de partida;
   no hay rubros en el código. Pedidos será otro módulo. El menú de la consola también es dato del rubro: `business_types.hidden_pages`
-  oculta páginas opcionales (`HIDEABLE_PAGES` en contracts: métricas, horario, políticas, conocimiento, chat web)
+  oculta páginas opcionales (`HIDEABLE_PAGES` en contracts: métricas, políticas, conocimiento; Horario y Chat web no, porque el chat los necesita)
   con `PageVisible` y el filtro de `AppShell`. **Ocultar no es desactivar:** solo cambia el menú y el acceso por
   URL de la consola; la API y la función siguen activas. Una página opcional nueva se agrega a esa lista, a la
   migración (CHECK) y a `OPTIONAL_PAGE` de `AppShell`.
