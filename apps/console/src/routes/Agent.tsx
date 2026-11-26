@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import type { AgentTone, Business } from "@hablahora/contracts";
 import { Button, cn, Field, Textarea } from "@hablahora/ui";
+import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { PageHeader } from "../components/AppShell.js";
 import { Card, LangTabs, Loaded, ReadOnlyNote, useCanEdit } from "../components/common.js";
@@ -86,6 +87,13 @@ function AgentForm({ business }: { business: Business }) {
           </div>
         </Card>
         <Card title={a.knowledge} hint={a.knowledgeHint}>
+          <p className="text-sm text-muted">
+            {t.knowledge.agentNote}{" "}
+            <Link to="/conocimiento" className="font-semibold text-ink underline">
+              {t.knowledge.agentNoteLink}
+            </Link>
+            .
+          </p>
           <LangTabs
             id="knowledge"
             es={

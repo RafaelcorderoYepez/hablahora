@@ -22,6 +22,7 @@ import { AgendaPage } from "./routes/Agenda.js";
 import { RoomsPage } from "./routes/Rooms.js";
 import { StayCalendarPage } from "./routes/StayCalendar.js";
 import { AgentPage } from "./routes/Agent.js";
+import { KnowledgePage } from "./routes/Knowledge.js";
 import { BookingsPage, type BookingsSearch } from "./routes/Bookings.js";
 import { ConversationPage } from "./routes/Conversation.js";
 import { ConversationsPage } from "./routes/Conversations.js";
@@ -272,6 +273,7 @@ const appRoutes = [
   createRoute({ getParentRoute: parent, path: "/horario", component: HoursPage }),
   createRoute({ getParentRoute: parent, path: "/politicas", component: PoliciesPage }),
   createRoute({ getParentRoute: parent, path: "/agente", component: AgentPage }),
+  createRoute({ getParentRoute: parent, path: "/conocimiento", component: KnowledgePage }),
   createRoute({ getParentRoute: parent, path: "/chat-web", component: WebChatPage }),
 ] as const;
 

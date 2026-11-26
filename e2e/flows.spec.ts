@@ -330,3 +330,18 @@ test.describe.serial("un hotel", () => {
     await expect(again.getByRole("radio")).toHaveCount(2); // "la que corresponda" y la que se liberó
   });
 });
+
+test("el dueño agrega un texto en Conocimiento y lo ve como Lista, con su texto", async ({ page }) => {
+  await signIn(page, USERS.valeria);
+  await page.getByRole("link", { name: "Conocimiento" }).click();
+  await expect(page.getByRole("heading", { name: "Conocimiento", level: 1 })).toBeVisible();
+  await page.getByRole("tab", { name: "Texto" }).click();
+  await page.getByLabel("Título").fill("Estacionamiento del salón");
+  await page.locator("#knowledge-note-text").fill("El estacionamiento es gratis la primera hora.");
+  await page.getByRole("button", { name: "Agregar texto" }).click();
+  await expect(page.getByText("Texto agregado.")).toBeVisible();
+  const row = page.getByRole("listitem").filter({ hasText: "Estacionamiento del salón" });
+  await expect(row.getByText("Lista")).toBeVisible();
+  await row.getByRole("button", { name: "Ver texto" }).click();
+  await expect(page.getByRole("dialog").getByText("El estacionamiento es gratis la primera hora.")).toBeVisible();
+});

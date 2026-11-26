@@ -13,8 +13,8 @@ const ME_PLATFORM = {
 const INICIAL = "00000000-0000-4000-8000-0000000000a1";
 const PRO = "00000000-0000-4000-8000-0000000000a2";
 const PLANS = [
-  { id: INICIAL, name: "Inicial", maxConversationsPerMonth: 300, maxActiveStaff: 3, maxLocations: 1, isDefault: true, businesses: 0 },
-  { id: PRO, name: "Profesional", maxConversationsPerMonth: 1500, maxActiveStaff: 10, maxLocations: 1, isDefault: false, businesses: 1 },
+  { id: INICIAL, name: "Inicial", maxConversationsPerMonth: 300, maxActiveStaff: 3, maxLocations: 1, maxKnowledgeSources: 5, isDefault: true, businesses: 0 },
+  { id: PRO, name: "Profesional", maxConversationsPerMonth: 1500, maxActiveStaff: 10, maxLocations: 1, maxKnowledgeSources: null, isDefault: false, businesses: 1 },
 ];
 /** el formulario de rubros es grande: con la máquina cargada tarda más de 1 s en pintarse */
 const SLOW = { timeout: 8000 };
@@ -208,6 +208,7 @@ describe("consola de la plataforma", () => {
       maxConversationsPerMonth: null,
       maxActiveStaff: 50,
       maxLocations: 1,
+      maxKnowledgeSources: null,
       isDefault: false,
     });
   });

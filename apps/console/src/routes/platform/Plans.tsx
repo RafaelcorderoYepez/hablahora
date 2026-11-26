@@ -38,7 +38,8 @@ export function PlatformPlansPage() {
                   </p>
                   <p className="text-sm text-muted">
                     {p.maxConversations}: <span className="tabular-nums">{limit(pl.maxConversationsPerMonth)}</span> · {p.maxStaff}:{" "}
-                    <span className="tabular-nums">{limit(pl.maxActiveStaff)}</span>
+                    <span className="tabular-nums">{limit(pl.maxActiveStaff)}</span> · {p.maxKnowledge}:{" "}
+                    <span className="tabular-nums">{limit(pl.maxKnowledgeSources)}</span>
                   </p>
                 </div>
                 <span className="text-sm text-muted">{p.inUse(pl.businesses)}</span>
@@ -64,6 +65,7 @@ function PlanForm({ plan, onDone }: { plan: Plan | null; onDone: () => void }) {
   const [conversations, setConversations] = useState(plan?.maxConversationsPerMonth?.toString() ?? "");
   const [staff, setStaff] = useState(plan?.maxActiveStaff?.toString() ?? "");
   const [locations, setLocations] = useState(String(plan?.maxLocations ?? 1));
+  const [knowledge, setKnowledge] = useState(plan?.maxKnowledgeSources?.toString() ?? "");
   const [isDefault, setIsDefault] = useState(plan?.isDefault ?? false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -78,15 +80,17 @@ function PlanForm({ plan, onDone }: { plan: Plan | null; onDone: () => void }) {
     const c = parseLimit(conversations);
     const s = parseLimit(staff);
     const l = parseLimit(locations);
+    const k = parseLimit(knowledge);
     const next: Record<string, string> = {};
     if (!name.trim()) next.name = t.cfg.common.required;
     if (c === undefined) next.conversations = p.invalidNumber;
     if (s === undefined) next.staff = p.invalidNumber;
     if (!l) next.locations = p.invalidNumber;
+    if (k === undefined) next.knowledge = p.invalidNumber;
     setErrors(next);
     if (Object.keys(next).length) return;
     save.mutate(
-      { name: name.trim(), maxConversationsPerMonth: c ?? null, maxActiveStaff: s ?? null, maxLocations: l!, isDefault },
+      { name: name.trim(), maxConversationsPerMonth: c ?? null, maxActiveStaff: s ?? null, maxLocations: l!, maxKnowledgeSources: k ?? null, isDefault },
       { onSuccess: onDone },
     );
   };
@@ -104,6 +108,9 @@ function PlanForm({ plan, onDone }: { plan: Plan | null; onDone: () => void }) {
       </Field>
       <Field id="plan-locations" label={p.maxLocations} hint={p.maxLocationsHint} error={errors.locations}>
         <Input id="plan-locations" inputMode="numeric" value={locations} onChange={(e) => setLocations(e.target.value)} />
+      </Field>
+      <Field id="plan-knowledge" label={p.maxKnowledge} hint={p.maxKnowledgeHint} error={errors.knowledge}>
+        <Input id="plan-knowledge" inputMode="numeric" value={knowledge} onChange={(e) => setKnowledge(e.target.value)} />
       </Field>
       <SwitchField
         id="plan-default"
