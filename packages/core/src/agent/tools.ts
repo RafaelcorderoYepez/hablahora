@@ -211,7 +211,8 @@ export const saveCustomerContactTool = {
     type: "object",
     properties: {
       name: { type: "string", description: "Nombre para la reserva" },
-      phone: { type: "string", description: "Teléfono tal como lo escribió el cliente" },
+      phone: { type: "string", description:
+          "Teléfono con código de país en formato internacional (p. ej. +56 9 1234 5678). Si el cliente lo da sin código, se asume del país del negocio. Pásalo tal como lo escribió el cliente" },
       email: { type: "string", description: "Email tal como lo escribió el cliente" },
     },
     additionalProperties: false,
@@ -435,7 +436,16 @@ export async function handleBookingTool(
           phone: optStr(input.phone),
           email: optStr(input.email),
         });
-        if (!r.ok) return { saved: false, reason: r.reason };
+        if (!r.ok) {
+          return r.reason === "invalid_phone"
+            ? {
+                saved: false,
+                reason: r.reason,
+                message:
+                  "El teléfono no es válido. Pídele al cliente que lo escriba de nuevo con el código de país (p. ej. +34 612 345 678).",
+              }
+            : { saved: false, reason: r.reason };
+        }
         ctx.customerId = r.customerId; // las siguientes herramientas de esta conversación ya saben quién es
         return { saved: true, name: r.contact.name, phone: r.contact.phone, email: r.contact.email };
       }

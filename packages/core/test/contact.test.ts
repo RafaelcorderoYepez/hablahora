@@ -29,6 +29,58 @@ describe("normalizePhone", () => {
       expect(normalizePhone("+0 305 555 1234", country)).toBeNull();
     }
   });
+
+  it("extranjeros con código de país: se aceptan en ambos países", () => {
+    for (const country of ["US", "CL"] as const) {
+      expect(normalizePhone("+34 612 345 678", country)).toBe("+34612345678");
+      expect(normalizePhone("0034 612 345 678", country)).toBe("+34612345678");
+      expect(normalizePhone("+54 9 11 2345 6789", country)).toBe("+5491123456789");
+      expect(normalizePhone("+44 7911 123456", country)).toBe("+447911123456");
+      expect(normalizePhone("+1 (305) 234-5678", country)).toBe("+13052345678");
+    }
+    // en forma internacional basta que sea posible (laxo a propósito: un rango nuevo no se rechaza)
+    expect(normalizePhone("+34 123 456 789", "CL")).toBe("+34123456789");
+  });
+
+  it("sin código de país no se adivina otro país", () => {
+    // Con el 34 delante, sin "+", no es un número chileno válido.
+    expect(normalizePhone("34 612 345 678", "CL")).toBeNull();
+    expect(normalizePhone("07911 123456", "CL")).toBeNull(); // británico nacional
+    expect(normalizePhone("112345678", "CL")).toBeNull(); // 9 dígitos que no existen en Chile
+    // Un estadounidense sin "+1" en un negocio chileno, y un chileno sin "+56" en uno de EE.UU.
+    expect(normalizePhone("(305) 234-5678", "CL")).toBeNull();
+    expect(normalizePhone("305 234 5678", "CL")).toBeNull();
+    expect(normalizePhone("9 8765 4321", "US")).toBeNull();
+    expect(normalizePhone("56 9 8765 4321", "US")).toBeNull();
+    // EE.UU. nacional en un negocio de EE.UU.
+    expect(normalizePhone("(305) 234-5678", "US")).toBe("+13052345678");
+    expect(normalizePhone("1 (305) 234-5678", "US")).toBe("+13052345678");
+    // Chileno con "+" en un negocio de EE.UU.
+    expect(normalizePhone("+56 9 8765 4321", "US")).toBe("+56987654321");
+    expect(normalizePhone("0056 9 8765 4321", "US")).toBe("+56987654321");
+    expect(normalizePhone("9 8765 4321", "CL")).toBe("+56987654321");
+    expect(normalizePhone("56 9 8765 4321", "CL")).toBe("+56987654321");
+  });
+
+  it("ambigüedad inherente: un 9 dígitos extranjero que es válido en Chile se lee como chileno", () => {
+    // El español 612 345 678 sin "+34" también es un fijo chileno válido (código 61, Punta Arenas),
+    // así que no se puede distinguir sin el código. Por eso el agente pide siempre el código y
+    // muestra el número guardado. Este test documenta el límite, no lo celebra.
+    expect(normalizePhone("612 345 678", "CL")).toBe("+56612345678");
+    expect(normalizePhone("612 345 678", "US")).toBeNull();
+  });
+
+  it("basura: sin letras, sin largos absurdos, sin lanzar", () => {
+    for (const country of ["US", "CL"] as const) {
+      expect(normalizePhone("", country)).toBeNull();
+      expect(normalizePhone("+999 1", country)).toBeNull();
+      expect(normalizePhone("tel:+34612345678", country)).toBeNull();
+      expect(normalizePhone("+34 612 345 678 ext 5", country)).toBeNull();
+      expect(normalizePhone("+" + "1".repeat(5000), country)).toBeNull();
+      expect(normalizePhone("0".repeat(30), country)).toBeNull();
+      expect(normalizePhone("++34612345678", country)).toBeNull();
+    }
+  });
 });
 
 describe("normalizeEmail", () => {

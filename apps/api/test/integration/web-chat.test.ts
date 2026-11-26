@@ -217,7 +217,8 @@ describe("reservas desde el chat web", () => {
     llm.script = [
       call("save_customer_contact", { name: "Ana", phone: "123" }),
       (p) => {
-        expect(lastToolResult(p)).toEqual({ saved: false, reason: "invalid_phone" });
+        expect(lastToolResult(p)).toMatchObject({ saved: false, reason: "invalid_phone" });
+        expect(JSON.stringify(lastToolResult(p))).toContain("código de país");
         return call("save_customer_contact", { name: "Ana" })(p);
       },
       (p) => {
