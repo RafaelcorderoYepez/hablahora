@@ -3,6 +3,7 @@ import { Link, Outlet, useNavigate } from "@tanstack/react-router";
 import { Button, Drawer, Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger, BrandWordmark, Select } from "@hablahora/ui";
 import {
   BedDouble,
+  BookOpen,
   Bot,
   Building2,
   CalendarClock,
@@ -53,6 +54,7 @@ const NAV = [
   { to: "/horario", key: "hours", icon: CalendarClock },
   { to: "/politicas", key: "policies", icon: Scale },
   { to: "/agente", key: "agent", icon: Bot },
+  { to: "/conocimiento", key: "knowledge", icon: BookOpen },
   { to: "/chat-web", key: "webChat", icon: MessageCircle },
   { to: "/usuarios", key: "users", icon: Users },
 ] as const satisfies readonly { to: string; key: keyof Messages["nav"]; icon: unknown }[];
@@ -190,6 +192,7 @@ const SITE_INDEPENDENT = new Set([
   "conversations",
   "conversation",
   "handoff-count",
+  "knowledge",
   "customers",
   "platform",
 ]);

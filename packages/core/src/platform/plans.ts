@@ -15,6 +15,7 @@ function mapPlan(r: any): Plan {
     maxConversationsPerMonth: r.max_conversations_per_month,
     maxActiveStaff: r.max_active_staff,
     maxLocations: r.max_locations,
+    maxKnowledgeSources: r.max_knowledge_sources,
     isDefault: r.is_default,
     businesses: r.businesses,
   };
@@ -43,15 +44,15 @@ export async function savePlan(db: Db, id: string | null, input: PlanInput): Pro
       // siempre tiene que haber un plan por defecto (el de las altas)
       const isDefault = input.isDefault || current.rows[0].is_default;
       await client.query(
-        `UPDATE plans SET name = $2, max_conversations_per_month = $3, max_active_staff = $4, max_locations = $5, is_default = $6
+        `UPDATE plans SET name = $2, max_conversations_per_month = $3, max_active_staff = $4, max_locations = $5, max_knowledge_sources = CASE WHEN $8 THEN $7 ELSE max_knowledge_sources END, is_default = $6
           WHERE id = $1`,
-        [id, input.name, input.maxConversationsPerMonth, input.maxActiveStaff, input.maxLocations, isDefault],
+        [id, input.name, input.maxConversationsPerMonth, input.maxActiveStaff, input.maxLocations, isDefault, input.maxKnowledgeSources ?? null, input.maxKnowledgeSources !== undefined],
       );
     } else {
       const { rows } = await client.query(
-        `INSERT INTO plans (name, max_conversations_per_month, max_active_staff, max_locations, is_default)
-         VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-        [input.name, input.maxConversationsPerMonth, input.maxActiveStaff, input.maxLocations, input.isDefault],
+        `INSERT INTO plans (name, max_conversations_per_month, max_active_staff, max_locations, is_default, max_knowledge_sources)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+        [input.name, input.maxConversationsPerMonth, input.maxActiveStaff, input.maxLocations, input.isDefault, input.maxKnowledgeSources ?? null],
       );
       id = rows[0].id as string;
     }

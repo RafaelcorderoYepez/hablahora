@@ -10,12 +10,13 @@ export interface TenantGate {
   maxConversationsPerMonth: number | null;
   maxActiveStaff: number | null;
   maxLocations: number;
+  maxKnowledgeSources: number | null;
   usageWarnedMonth: string | null;
 }
 
 const GATE_SQL = `
   SELECT t.status, t.usage_warned_month, p.name AS plan_name,
-         p.max_conversations_per_month, p.max_active_staff, p.max_locations
+         p.max_conversations_per_month, p.max_active_staff, p.max_locations, p.max_knowledge_sources
     FROM tenants t JOIN plans p ON p.id = t.plan_id`;
 
 function mapGate(r: any): TenantGate {
@@ -25,6 +26,7 @@ function mapGate(r: any): TenantGate {
     maxConversationsPerMonth: r.max_conversations_per_month,
     maxActiveStaff: r.max_active_staff,
     maxLocations: r.max_locations,
+    maxKnowledgeSources: r.max_knowledge_sources,
     usageWarnedMonth: r.usage_warned_month,
   };
 }

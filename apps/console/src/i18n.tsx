@@ -5,6 +5,7 @@ import { metricsEn, metricsEs } from "./i18n-metrics.js";
 import { platformEn, platformEs } from "./i18n-platform.js";
 import { stayEn, stayEs } from "./i18n-stay.js";
 import { configEn, configEs } from "./i18n-config.js";
+import { knowledgeEn, knowledgeEs } from "./i18n-knowledge.js";
 
 export type Locale = "es" | "en";
 export type Role = "owner" | "admin" | "member";
@@ -34,6 +35,7 @@ const es = {
     hours: "Horario",
     policies: "Políticas",
     agent: "Agente",
+    knowledge: "Conocimiento",
     webChat: "Chat web",
     users: "Usuarios",
   },
@@ -161,6 +163,7 @@ const es = {
   },
   staffNote: "Tu rol es staff: puedes ver la configuración, pero no cambiarla.",
   cfg: configEs,
+  knowledge: knowledgeEs,
   agenda: agendaEs,
   inbox: inboxEs,
   metrics: metricsEs,
@@ -195,6 +198,7 @@ const en: Messages = {
     hours: "Hours",
     policies: "Policies",
     agent: "Assistant",
+    knowledge: "Knowledge",
     webChat: "Web chat",
     users: "Users",
   },
@@ -322,6 +326,7 @@ const en: Messages = {
   },
   staffNote: "You're staff: you can see the setup, but not change it.",
   cfg: configEn,
+  knowledge: knowledgeEn,
   agenda: agendaEn,
   inbox: inboxEn,
   metrics: metricsEn,

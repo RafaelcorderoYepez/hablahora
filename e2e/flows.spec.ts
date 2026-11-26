@@ -330,3 +330,56 @@ test.describe.serial("un hotel", () => {
     await expect(again.getByRole("radio")).toHaveCount(2); // "la que corresponda" y la que se liberó
   });
 });
+
+test("el dueño agrega un texto en Conocimiento y lo ve como Lista, con su texto", async ({ page }) => {
+  await signIn(page, USERS.valeria);
+  await page.getByRole("link", { name: "Conocimiento" }).click();
+  await expect(page.getByRole("heading", { name: "Conocimiento", level: 1 })).toBeVisible();
+  await page.getByRole("tab", { name: "Texto" }).click();
+  await page.getByLabel("Título").fill("Estacionamiento del salón");
+  await page.locator("#knowledge-note-text").fill("El estacionamiento es gratis la primera hora.");
+  await page.getByRole("button", { name: "Agregar texto" }).click();
+  await expect(page.getByText("Texto agregado.")).toBeVisible();
+  const row = page.getByRole("listitem").filter({ hasText: "Estacionamiento del salón" });
+  await expect(row.getByText("Lista")).toBeVisible();
+  await row.getByRole("button", { name: "Ver texto" }).click();
+  await expect(page.getByRole("dialog").getByText("El estacionamiento es gratis la primera hora.")).toBeVisible();
+});
+
+test("el dueño carga un texto y un enlace, y el cliente recibe respuestas citando la fuente", async ({ browser, page }) => {
+  const fixtureUrl = `http://127.0.0.1:${process.env.E2E_FIXTURE_PORT ?? 4320}/politica`;
+  await signIn(page, USERS.valeria);
+  await page.getByRole("link", { name: "Conocimiento" }).click();
+
+  await page.getByRole("tab", { name: "Texto" }).click();
+  await page.getByLabel("Título").fill("Mascotas en el salón");
+  await page.locator("#knowledge-note-text").fill("Aceptamos mascotas pequeñas con correa, siempre que sean tranquilas.");
+  await page.getByRole("button", { name: "Agregar texto" }).click();
+  await expect(page.getByText("Texto agregado.")).toBeVisible();
+
+  await page.getByRole("tab", { name: "Enlace" }).click();
+  await page.locator("#knowledge-url").fill(fixtureUrl);
+  await page.getByRole("button", { name: "Agregar enlace" }).click();
+  await expect(page.getByText("Enlace agregado. Lo estamos leyendo.")).toBeVisible();
+
+  // las dos fuentes quedan listas (el enlace se lee en segundo plano)
+  const note = page.getByRole("listitem").filter({ hasText: "Mascotas en el salón" });
+  const link = page.getByRole("listitem").filter({ hasText: "Política de cancelación" });
+  await expect(note.getByText("Lista")).toBeVisible();
+  await expect(link.getByText("Lista")).toBeVisible({ timeout: 20_000 });
+
+  const ask = async (text: string) => {
+    const customer = await (await browser.newContext({ locale: "es-MX" })).newPage();
+    await customer.goto(`${CHAT}/salon-aurora`);
+    await customer.getByRole("textbox").fill(text);
+    await customer.getByRole("button", { name: /enviar/i }).click();
+    return customer;
+  };
+
+  const fromLink = await ask("conocimiento e2e ¿cuál es el recargo por cancelación?");
+  await expect(fromLink.getByText(/Según Política de cancelación:.*recargo del treinta por ciento/s)).toBeVisible({ timeout: 20_000 });
+  const fromNote = await ask("conocimiento e2e ¿aceptan mascotas?");
+  await expect(fromNote.getByText(/Según Mascotas en el salón:.*mascotas pequeñas con correa/)).toBeVisible();
+  const none = await ask("conocimiento e2e zzxqv");
+  await expect(none.getByText("No encontré información sobre eso en las fuentes del negocio.")).toBeVisible();
+});

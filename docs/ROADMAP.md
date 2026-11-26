@@ -35,7 +35,10 @@ primeros clientes y empezar por ese.
 
 ## Ideas sueltas (sin versión)
 
-- Base de conocimiento del negocio (fichas por sucursal + tool `search_business_info`).
+- ~~Base de conocimiento del negocio~~ — hecha: fuentes (PDF, Word, TXT, Markdown, HTML, enlaces y texto pegado) por
+  sitio o para toda la empresa, página Conocimiento y tool `search_business_info` (README, "Base de conocimiento").
+  Sigue fuera de alcance: embeddings y búsqueda por sentido, Google Drive privado (OAuth), OCR de PDF escaneados,
+  guardar los archivos originales, varias instancias del servidor (pg-boss) y resúmenes/audios/preguntas guiadas.
 - Imagen de fondo propia en el chat, cuando un cliente la pida (el fondo teñido y las texturas van
   en H7a parte 4).
 - Equivalente en pesos del costo del modelo en la plataforma, cuando los planes tengan precio.

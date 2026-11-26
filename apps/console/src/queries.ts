@@ -20,6 +20,8 @@ import type {
   Closure,
   Hours,
   InvitationInfo,
+  KnowledgeDetail,
+  KnowledgeList,
   LocationList,
   Policies,
   Readiness,
@@ -112,6 +114,25 @@ export const hoursQuery = queryOptions({ queryKey: ["hours"], queryFn: () => api
 export const closuresQuery = queryOptions({ queryKey: ["closures"], queryFn: () => api<Closure[]>("/api/merchant/closures") });
 export const policiesQuery = queryOptions({ queryKey: ["policies"], queryFn: () => api<Policies>("/api/merchant/policies") });
 export const webChatQuery = queryOptions({ queryKey: ["web-chat"], queryFn: () => api<WebChatInfo>("/api/merchant/web-chat") });
+
+// ---------- base de conocimiento ----------
+
+/** Todas las fuentes de la empresa. Se vuelve a pedir cada 2 s solo mientras alguna se está leyendo. */
+export const knowledgeQuery = queryOptions({
+  queryKey: ["knowledge", "list"],
+  queryFn: () => api<KnowledgeList>("/api/merchant/knowledge"),
+  refetchInterval: (query) => (query.state.data?.items.some((s) => s.status === "processing") ? 2000 : false),
+});
+
+/** Páginas del texto extraído de una fuente (en caracteres). */
+export const KNOWLEDGE_TEXT_PAGE = 20_000;
+export const knowledgeTextQuery = (id: string) =>
+  infiniteQueryOptions({
+    queryKey: ["knowledge", "text", id],
+    queryFn: ({ pageParam }) => api<KnowledgeDetail>(`/api/merchant/knowledge/${encodeURIComponent(id)}?offset=${pageParam}&limit=${KNOWLEDGE_TEXT_PAGE}`),
+    initialPageParam: 0,
+    getNextPageParam: (last) => (last.text.offset + last.text.text.length < last.text.total && last.text.text.length > 0 ? last.text.offset + last.text.text.length : undefined),
+  });
 
 // ---------- agenda y reservas ----------
 

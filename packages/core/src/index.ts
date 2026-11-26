@@ -38,7 +38,7 @@ export type {
   BookingChange,
 } from "./booking/service.js";
 export { bookingAlertEmail, bookingNoticeEmail, type BookingAlert, type BookingNoticeKind, type StayNoticeFields } from "./email/booking-notice.js";
-export { bookingTools, saveCustomerContactTool, emailCodeTools, handleBookingTool, dateContextLine } from "./agent/tools.js";
+export { bookingTools, saveCustomerContactTool, emailCodeTools, searchBusinessInfoTool, NO_KNOWLEDGE_NOTE, handleBookingTool, dateContextLine } from "./agent/tools.js";
 export { AgentRunner, requestHumanTool, errorReplyText, type LlmClient, type AgentEvent, type Effort } from "./agent/runner.js";
 export {
   normalizeHistory,
@@ -75,3 +75,5 @@ export {
   type NewBusiness,
 } from "./merchant/index.js";
 export * as platform from "./platform/index.js";
+export * as knowledge from "./knowledge/index.js";
+export { KnowledgeService, KnowledgeError, type KnowledgeServiceOptions } from "./knowledge/index.js";

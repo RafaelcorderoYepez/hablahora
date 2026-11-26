@@ -64,6 +64,7 @@ Entorno de desarrollo: WSL 2 (Ubuntu), proyecto dentro del disco de Linux, VS Co
 - pg-boss para tareas en segundo plano (vencer apartados, procesar mensajes, más adelante recordatorios).
 - SDK oficial de Anthropic; modelo por defecto Sonnet, configurable por negocio.
 - pino para logs (integrado en Fastify).
+- Base de conocimiento: `unpdf` (PDF), `mammoth` (Word) y `cheerio` (HTML), analizados en un `worker_threads`.
 - Tests: Vitest + Postgres embebido; Playwright para pruebas de punta a punta.
 
 **Frontend** (`apps/console` y `apps/chat`)
@@ -194,6 +195,19 @@ Archivos estáticos: `@fastify/static`. Pruebas de punta a punta: Playwright (`e
 - Logo del negocio en `location_logos` (bytea, ≤ 256 KB, PNG/JPEG/WebP validados por sus primeros
   bytes, nunca SVG); URL con versión (`?v=`) y caché larga. Aviso de privacidad del chat en
   `platform_settings` (lo escribe la plataforma; sin texto no hay enlace).
+
+## Base de conocimiento (convenciones)
+
+Detalle en el README ("Base de conocimiento"). Lo que no se rompe:
+- Todo pasa por `KnowledgeService` (`packages/core/src/knowledge/`) y `withTenant`; las dos tablas tienen RLS forzado y
+  las funciones `SECURITY DEFINER` solo devuelven ids o un conteo. Solo `merchant_admin` escribe.
+- La herramienta `search_business_info` solo existe si el sitio tiene una fuente utilizable; no recibe tenant, sitio ni
+  teléfono. Prompt y herramientas se deciden una vez por turno; sin fuentes quedan idénticos a los de siempre.
+- **El texto de una fuente nunca va en el prompt del sistema**: solo llega como `tool_result`, tratado como dato no
+  confiable.
+- Enlaces: IP validada al conectar, redirecciones revalidadas, tiempo y tamaño acotados, sin credenciales. La variable
+  `KNOWLEDGE_ALLOW_PRIVATE_URLS` es solo para desarrollo y tests; la API no arranca con ella en producción.
+- Solo se guarda el texto extraído; los archivos originales no se guardan ni se sirven.
 
 ## Referencia de comportamiento
 

@@ -25,6 +25,8 @@ export const Plan = z.object({
   maxConversationsPerMonth: Limit,
   maxActiveStaff: Limit,
   maxLocations: z.number().int(),
+  /** fuentes de la base de conocimiento; null = sin límite */
+  maxKnowledgeSources: Limit,
   isDefault: z.boolean(),
   /** negocios que lo usan */
   businesses: z.number().int(),
@@ -37,6 +39,8 @@ export const PlanInput = z
     maxConversationsPerMonth: Limit,
     maxActiveStaff: Limit,
     maxLocations: z.number().int().min(1).max(100).default(1),
+    /** sin indicar, al editar queda como estaba y al crear no tiene límite */
+    maxKnowledgeSources: Limit.optional(),
     /** el de los negocios nuevos (solo puede haber uno) */
     isDefault: z.boolean().default(false),
   })

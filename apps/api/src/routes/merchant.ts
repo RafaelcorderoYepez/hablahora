@@ -37,10 +37,12 @@ import {
 } from "@hablahora/contracts";
 import {
   BookingError,
+  BackgroundTasks,
   BookingService,
   bookingNoticeEmail,
   getMetrics,
   getReadiness,
+  KnowledgeService,
   MerchantError,
   merchantConfig as config,
   merchantRead as read,
@@ -59,6 +61,8 @@ import type pg from "pg";
 import { z } from "zod";
 import type { Auth } from "../auth.js";
 import { resolveIdentity, type Identity } from "../identity.js";
+import { knowledgeErrorReply, knowledgeRoutes } from "./knowledge.js";
+import { parse } from "./validate.js";
 
 export interface MerchantRoutesOptions {
   auth: Auth;
@@ -73,6 +77,10 @@ export interface MerchantRoutesOptions {
   bookings?: BookingService;
   /** avisos al cliente cuando el negocio confirma, mueve o cancela */
   email?: EmailSender;
+  /** base de conocimiento; si no se indica, se crea uno con `db` y `clock` (sin direcciones privadas) */
+  knowledge?: KnowledgeService;
+  /** trabajo en segundo plano (procesar archivos y enlaces); lo comparte el servidor para el apagado ordenado */
+  background?: BackgroundTasks;
 }
 
 type Business = NonNullable<Identity["business"]>;
@@ -108,11 +116,15 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
   const clock = opts.clock ?? (() => new Date());
   const trusted = new Set(opts.trustedOrigins);
   const bookings = opts.bookings ?? new BookingService(opts.db, clock);
+  const knowledge = opts.knowledge ?? new KnowledgeService({ db: opts.db, clock });
+  const background = opts.background ?? new BackgroundTasks();
   app.decorateRequest("merchant", null as unknown as Business);
   app.decorateRequest("merchantUserId", "");
 
   // ---------- guardia ----------
-  app.addHook("preHandler", async (req, reply) => {
+  // Origen, sesión, estado del negocio y rol. Corre en preHandler; las rutas que reciben cuerpos grandes
+  // (la base de conocimiento) la corren antes, en onRequest, para no leer hasta 10 MB de quien no puede escribir.
+  const guard = async (req: FastifyRequest, reply: FastifyReply) => {
     const writes = req.method !== "GET" && req.method !== "HEAD";
     // Better Auth protege sus rutas; las nuestras que escriben, igual: solo desde las consolas
     if (writes && !trusted.has(String(req.headers.origin ?? ""))) {
@@ -136,6 +148,10 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
     }
     req.merchant = identity.business;
     req.merchantUserId = identity.user.id;
+  };
+  app.addHook("preHandler", async (req, reply) => {
+    if (req.merchant) return; // ya pasó la guardia en onRequest
+    return guard(req, reply);
   });
 
   /**
@@ -564,8 +580,12 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
     return run(req, (tx) => read.getConversationDetail(tx, conversationId));
   });
 
+  // ---------- base de conocimiento ----------
+  app.register(async (scope) => knowledgeRoutes(scope, { knowledge, background, guard }));
+
   // ---------- errores ----------
   app.setErrorHandler((err, req, reply) => {
+    if (knowledgeErrorReply(err, req, reply)) return;
     if (err instanceof MerchantError) {
       const status = { not_found: 404, conflict: 409, unprocessable: 422 }[err.code];
       return reply
@@ -595,17 +615,7 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
   });
 }
 
-/** Valida con el contrato; si no cumple, responde 400 con el detalle por campo. */
-export function parse<S extends z.ZodType>(schema: S, value: unknown, reply: FastifyReply): z.infer<S> | undefined {
-  const result = schema.safeParse(value ?? {});
-  if (result.success) return result.data;
-  reply.code(400).send({
-    error: "invalid_input",
-    message: "Revisa los datos enviados",
-    issues: result.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })),
-  });
-  return undefined;
-}
+export { parse } from "./validate.js";
 
 /** Motivo de una acción de reserva que no se pudo hacer → código HTTP y motivo para la consola. */
 function failure(reply: FastifyReply, reason: StaffActionFailure) {
