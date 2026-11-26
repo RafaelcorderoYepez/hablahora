@@ -789,16 +789,34 @@ export async function setHours(tx: Tx, hours: Hours): Promise<Hours> {
   return getHours(tx);
 }
 
+/**
+ * Reservas activas que un cierre toca (condición para `availability_exceptions e` y `bookings b`):
+ * pendientes o confirmadas (los apartados vigentes no cuentan) que se solapan con el período
+ * (`starts_at < fin AND ends_at > inicio`: una que termina justo al empezar el cierre no se afecta).
+ * Un cierre de todo el local toca las reservas de ese sitio; el de un profesional o habitación,
+ * las que lo tienen asignado en cualquier sitio (sus ausencias valen en todos). Sirve a los tres
+ * modelos: una estadía que cruza el cierre también cuenta. Solo lee; nunca cancela nada.
+ */
+export const CLOSURE_HIT_SQL = `
+  b.status IN ('pending', 'confirmed')
+  AND b.starts_at < upper(e.period) AND b.ends_at > lower(e.period)
+  AND (CASE WHEN e.resource_id IS NULL
+            THEN b.location_id = e.location_id
+            ELSE EXISTS (SELECT 1 FROM booking_resources br
+                          WHERE br.booking_id = b.id AND br.resource_id = e.resource_id AND br.is_active)
+       END)`;
+
 export async function listClosures(tx: Tx): Promise<Closure[]> {
   const loc = await currentLocation(tx);
   const { rows } = await tx.query(
-    `SELECT id, resource_id, lower(period) AS starts, upper(period) AS ends, reason
-       FROM availability_exceptions
-      WHERE kind = 'closed'
-        AND (location_id = $1 AND resource_id IS NULL
+    `SELECT e.id, e.resource_id, lower(e.period) AS starts, upper(e.period) AS ends, e.reason,
+            (SELECT count(*)::int FROM bookings b WHERE ${CLOSURE_HIT_SQL}) AS affected
+       FROM availability_exceptions e
+      WHERE e.kind = 'closed'
+        AND (e.location_id = $1 AND e.resource_id IS NULL
              -- las ausencias de quien atiende en este sitio (valen en todos los suyos)
-             OR resource_id IN (SELECT resource_id FROM resource_locations WHERE location_id = $1))
-      ORDER BY lower(period)`,
+             OR e.resource_id IN (SELECT resource_id FROM resource_locations WHERE location_id = $1))
+      ORDER BY lower(e.period)`,
     [loc.id],
   );
   return rows.map((r) => ({
@@ -808,6 +826,7 @@ export async function listClosures(tx: Tx): Promise<Closure[]> {
     to: localDate(new Date(r.ends.getTime() - 1), loc.timezone),
     staffId: r.resource_id,
     reason: r.reason,
+    affectedBookings: r.affected,
   }));
 }
 

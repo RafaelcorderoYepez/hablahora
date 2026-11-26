@@ -16,7 +16,7 @@ import { getExceptions, getResources, getRules, serviceDayRange } from "../db/re
 import type { Tx } from "../db/tenant.js";
 import { normalize, type Interval } from "../intervals.js";
 import { dayWindows } from "../slots.js";
-import { assertBookingModel, businessBookingModel, businessResourceKind } from "./config.js";
+import { assertBookingModel, businessBookingModel, businessResourceKind, CLOSURE_HIT_SQL } from "./config.js";
 import { businessTimezone, listLocationRefs, localDate, localTime, MerchantError, nextLocalDay, startOfLocalDay } from "./common.js";
 
 // ---------------------------------------------------------------------
@@ -246,6 +246,28 @@ export async function getBooking(tx: Tx, id: string): Promise<MerchantBooking> {
   const { rows } = await tx.query(`${BOOKING_SELECT} WHERE b.id = $1`, [id]);
   if (!rows[0]) throw new MerchantError("not_found", "Reserva no encontrada");
   return mapBooking(rows[0], timezone);
+}
+
+/** Máximo de reservas que devuelve `closureBookings` (el total está en `Closure.affectedBookings`). */
+const CLOSURE_BOOKINGS_LIMIT = 50;
+
+/** Las reservas activas que toca un cierre (ver `CLOSURE_HIT_SQL`), las primeras 50 por fecha. */
+export async function closureBookings(tx: Tx, closureId: string): Promise<{ items: MerchantBooking[] }> {
+  const timezone = await businessTimezone(tx);
+  const { rows } = await tx.query(
+    `${BOOKING_SELECT}
+      JOIN availability_exceptions e ON e.id = $1 AND e.kind = 'closed'
+     WHERE ${CLOSURE_HIT_SQL}
+     ORDER BY b.starts_at, b.created_at
+     LIMIT ${CLOSURE_BOOKINGS_LIMIT}`,
+    [closureId],
+  );
+  if (!rows.length) {
+    // sin filas: distinguir "cierre inexistente (o de otro negocio, por RLS)" de "cierre sin reservas"
+    const found = await tx.query("SELECT 1 FROM availability_exceptions WHERE id = $1 AND kind = 'closed'", [closureId]);
+    if (!found.rowCount) throw new MerchantError("not_found", "Cierre no encontrado");
+  }
+  return { items: rows.map((r) => mapBooking(r, timezone)) };
 }
 
 function mapBooking(r: any, zone: string): MerchantBooking {

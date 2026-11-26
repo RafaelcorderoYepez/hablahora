@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { migrate } from "@hablahora/db";
 
-export const PG_PORT = 54329;
+// configurable (TEST_PG_PORT) para poder correr la suite de dos ramas a la vez
+export const PG_PORT = Number(process.env.TEST_PG_PORT ?? 54329);
 export const ADMIN_URL = `postgres://postgres:postgres@localhost:${PG_PORT}/booking_test`;
 export const APP_URL = `postgres://app_user:app_pw@localhost:${PG_PORT}/booking_test`;
 export const AUTH_URL = `postgres://auth_user:auth_pw@localhost:${PG_PORT}/booking_test`;

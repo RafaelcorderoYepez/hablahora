@@ -1,4 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { toast } from "sonner";
 import type { Closure, Hours } from "@hablahora/contracts";
 import { Button, ConfirmDialog, Field, Input, Select } from "@hablahora/ui";
 import { useState } from "react";
@@ -76,12 +78,25 @@ function Closures() {
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<Closure | null>(null);
+  const navigate = useNavigate();
 
   const add = useSave({
     mutation: () =>
       write<Closure>("POST", "/api/merchant/closures", { from, to: to || from, staffId: staffId || null, reason: reason.trim() || null }),
     invalidates: [closuresQuery.queryKey],
     successText: c.closureAdded,
+    // no se bloquea el cierre ni se cancela nada: solo se avisa de las reservas que ya existían
+    onResult: (cl) => {
+      if (cl.affectedBookings > 0) {
+        toast.warning(c.affectedWarning(cl.affectedBookings), {
+          duration: 12_000,
+          action: {
+            label: c.reviewBookings,
+            onClick: () => void navigate({ to: "/reservas", search: { from: cl.from, to: cl.to } }),
+          },
+        });
+      }
+    },
   });
   const remove = useSave({
     mutation: (id: string) => write<void>("DELETE", `/api/merchant/closures/${id}`),
@@ -131,6 +146,15 @@ function Closures() {
                       {cl.reason ? ` · ${cl.reason}` : ""}
                     </p>
                   </div>
+                  {cl.affectedBookings > 0 ? (
+                    <Link
+                      to="/reservas"
+                      search={{ from: cl.from, to: cl.to }}
+                      className="rounded-full bg-warning-bg px-3 py-1 text-sm font-semibold text-warning underline-offset-4 hover:underline"
+                    >
+                      {c.affected(cl.affectedBookings)}
+                    </Link>
+                  ) : null}
                   {canEdit ? (
                     <Button variant="ghost" size="sm" onClick={() => setDeleting(cl)}>
                       {t.cfg.common.delete}

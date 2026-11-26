@@ -161,6 +161,10 @@ export const configEs = {
     noClosures: "No hay cierres programados.",
     closureAdded: "Cierre agregado.",
     closureDeleted: "Cierre eliminado.",
+    affected: (n: number) => (n === 1 ? "1 reserva afectada" : `${n} reservas afectadas`),
+    affectedWarning: (n: number) =>
+      n === 1 ? "Hay 1 reserva en esos días: revísala en Reservas." : `Hay ${n} reservas en esos días: revísalas en Reservas.`,
+    reviewBookings: "Ver reservas",
     toBeforeFrom: "La fecha final no puede ser anterior a la inicial.",
     dateRequired: "Elige la fecha.",
   },
@@ -426,6 +430,10 @@ export const configEn: ConfigMessages = {
     noClosures: "No closures scheduled.",
     closureAdded: "Closure added.",
     closureDeleted: "Closure deleted.",
+    affected: (n: number) => (n === 1 ? "1 booking affected" : `${n} bookings affected`),
+    affectedWarning: (n: number) =>
+      n === 1 ? "There is 1 booking on those days: review it in Bookings." : `There are ${n} bookings on those days: review them in Bookings.`,
+    reviewBookings: "View bookings",
     toBeforeFrom: "The end date can't be before the start date.",
     dateRequired: "Pick the date.",
   },

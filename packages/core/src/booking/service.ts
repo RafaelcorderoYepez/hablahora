@@ -354,7 +354,7 @@ export class BookingService {
     if (input.preferredTime) validateTime(input.preferredTime);
     return withTenant(this.db, ctx.tenantId, async (tx) => {
       const now = this.clock();
-      const loaded = await this.load(tx, ctx.locationId, input.serviceId, input.date, now);
+      const loaded = await this.load(tx, ctx.locationId, input.serviceId, input.date, now, { lockPacing: true });
       const result = findAvailableSlots({
         ...loaded.query,
         partySize: input.partySize,
@@ -400,7 +400,7 @@ export class BookingService {
       // el nombre pedido, si es de otra persona, queda en la reserva (no renombra al cliente)
       const guestName = await guestNameFor(tx, customerId, input.customerName);
 
-      const loaded = await this.load(tx, ctx.locationId, input.serviceId, input.date, now);
+      const loaded = await this.load(tx, ctx.locationId, input.serviceId, input.date, now, { lockPacing: true });
       const tz = loaded.query.timezone;
       const target = DateTime.fromISO(`${input.date}T${input.time}`, { zone: tz }).toMillis();
       const baseQuery: SlotQuery = {
@@ -555,7 +555,7 @@ export class BookingService {
       await tx.query("SAVEPOINT reschedule");
       await tx.query("UPDATE booking_resources SET is_active = false WHERE booking_id = $1", [old.id]);
 
-      const loaded = await this.load(tx, old.location_id, old.service_id, input.date, now);
+      const loaded = await this.load(tx, old.location_id, old.service_id, input.date, now, { lockPacing: true });
       const target = DateTime.fromISO(`${input.date}T${input.time}`, { zone: loaded.query.timezone }).toMillis();
       const result = findAvailableSlots({ ...loaded.query, partySize });
       const slot = result.slots.find((s) => s.start.getTime() === target);
@@ -690,7 +690,7 @@ export class BookingService {
       const customerId = await staffCustomer(tx, s.tenantId, input.customer);
       if (!customerId) return { ok: false, reason: "invalid_customer" };
 
-      const loaded = await this.load(tx, s.locationId, input.serviceId, input.date, now);
+      const loaded = await this.load(tx, s.locationId, input.serviceId, input.date, now, { lockPacing: !input.outsideHours });
       const placed = this.placeForStaff(loaded, { ...input, partySize: input.partySize ?? 1 }, now);
       if (!placed.ok) return placed;
 
@@ -805,7 +805,7 @@ export class BookingService {
         await tx.query("ROLLBACK TO SAVEPOINT staff_move"); // la reserva original queda intacta
         return { ok: false as const, reason };
       };
-      const loaded = await this.load(tx, old.location_id, old.service_id, input.date, now);
+      const loaded = await this.load(tx, old.location_id, old.service_id, input.date, now, { lockPacing: !input.outsideHours });
       // el grupo de la reserva manda en la duración y la capacidad, salvo que se cambie a propósito
       const partySize: number = input.partySize ?? old.party_size;
       const placed = this.placeForStaff(loaded, { ...input, partySize }, now);
@@ -1347,7 +1347,14 @@ export class BookingService {
   // -------------------------------------------------------------------
 
   private async load(
-tx: Tx, locationId: string, serviceId: string, date: string, now: Date) {
+    tx: Tx,
+    locationId: string,
+    serviceId: string,
+    date: string,
+    now: Date,
+    /** true en los caminos que insertan una reserva por hora: serializa el ritmo (ver `lockPacing`) */
+    opts: { lockPacing?: boolean } = {},
+  ) {
     const timezone = await getLocationTimezone(tx, locationId);
     if (!timezone) throw new BookingError("location_not_found", "Sucursal no encontrada");
     if (!UUID.test(serviceId)) throw new BookingError("service_not_found", "Servicio no encontrado");
@@ -1359,6 +1366,8 @@ tx: Tx, locationId: string, serviceId: string, date: string, now: Date) {
     const range = serviceDayRange(date, timezone);
     // secuencial: una misma conexión no admite consultas en paralelo
     const policy = await getPolicy(tx, locationId, serviceId);
+    // el candado va ANTES de leer la ocupación (getBusy): así quien entra después ve lo ya confirmado
+    if (opts.lockPacing) await lockPacing(tx, locationId, policy, date);
     const resources = await getResources(tx, locationId);
     const rules = await getRules(tx, locationId);
     const exceptions = await getExceptions(tx, locationId, range);
@@ -1738,4 +1747,20 @@ async function customerNotice(tx: Tx, bookingId: string): Promise<CustomerNotice
   );
   const r = rows[0];
   return { email: r?.email ?? null, name: r?.name ?? null, locale: r?.locale === "en" ? "en" : "es", business: r?.business ?? "" };
+}
+
+/**
+ * Serializa las reservas por hora de una sucursal y un día cuando la política limita el ritmo
+ * (`pacing_max_covers`). Sin el candado, dos transacciones simultáneas leen la misma ocupación
+ * (no ven los inserts sin confirmar del otro), las dos pasan el límite y juntas lo exceden; la
+ * `EXCLUDE` solo evita doble uso de un mismo recurso, no este tope. El candado es de la
+ * transacción (se suelta al confirmar o deshacer) y solo se toma si hay límite, para no
+ * serializar a los negocios que no lo usan. `date` es el día de servicio, el mismo rango que
+ * lee `getBusy`, así que un turno que cruza medianoche queda bajo el día en que abre y no hace
+ * falta un segundo candado (si hiciera falta, se tomarían en orden de clave para no
+ * producir interbloqueos). La clave solo lleva ids y fechas generados por el servidor.
+ */
+export async function lockPacing(tx: Tx, locationId: string, policy: FullPolicy, date: string): Promise<void> {
+  if (policy.pacingMaxCovers == null) return;
+  await tx.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`pacing:${locationId}:${date}`]);
 }

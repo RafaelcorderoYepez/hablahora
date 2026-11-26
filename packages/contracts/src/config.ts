@@ -342,6 +342,8 @@ export const Closure = z.object({
   /** null = todo el local; si no, solo ese profesional (vacaciones) */
   staffId: Id.nullable(),
   reason: z.string().nullable(),
+  /** reservas activas (pendientes o confirmadas) que el cierre toca; no se cancelan solas */
+  affectedBookings: z.number().int().min(0),
 });
 export type Closure = z.infer<typeof Closure>;
 
