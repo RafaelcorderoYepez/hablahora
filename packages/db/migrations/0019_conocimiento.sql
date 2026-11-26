@@ -99,4 +99,6 @@ BEGIN
   RETURN n;
 END $$;
 
+-- Por defecto cualquiera podría ejecutarlas: solo la app.
+REVOKE EXECUTE ON FUNCTION knowledge_sources_due(timestamptz, integer), knowledge_expire_stuck(timestamptz, integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION knowledge_sources_due(timestamptz, integer), knowledge_expire_stuck(timestamptz, integer) TO app_user;

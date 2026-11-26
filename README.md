@@ -175,7 +175,7 @@ WhatsApp queda apagado salvo que estén sus variables de entorno.
 **http://localhost:5174** (con `npm run dev`). Ingresa con un usuario de desarrollo (abajo). Un negocio
 se configura entero desde aquí: negocio, servicios (con versión en inglés), equipo (o mesas) y su horario,
 horario del local y cierres, políticas, agente (tono, lo que debe saber, cuándo pasar con una
-persona), chat web (activarlo, enlace, estilo con vista previa y código para incrustar) y usuarios.
+persona), conocimiento (fuentes que el agente consulta), chat web (activarlo, enlace, estilo con vista previa y código para incrustar) y usuarios.
 El inicio muestra lo que falta para que el chat atienda y las reservas por confirmar. Idioma por
 usuario (menú de arriba).
 
@@ -375,7 +375,11 @@ Plataforma (`/api/platform/*`, solo `platform_admin`; escrituras desde un origen
 Fuentes que el agente va a buscar como en un Notebook: archivos (PDF, Word `.docx`, TXT, Markdown, HTML), enlaces
 y texto pegado. El núcleo está en `packages/core/src/knowledge/` (migración 0019); la API en
 `apps/api/src/routes/knowledge.ts`, el trabajo periódico en `apps/api/src/knowledge-jobs.ts` y la herramienta del agente
-en `packages/core/src/agent/`. La consola se suma después.
+en `packages/core/src/agent/`. La consola es la página **Conocimiento** (`apps/console/src/routes/Knowledge.tsx`): pestañas
+Archivo, Enlace y Texto, alcance por sitio, estado de cada fuente (Procesando, Lista, Con error), ver el texto extraído,
+volver a leer un enlace y borrar; solo el dueño (`merchant_admin`) escribe. Prueba de punta a punta en `e2e/flows.spec.ts`
+(texto y enlace a un servidor local, `E2E_FIXTURE_PORT`, 4320 por defecto; el modelo simulado de `e2e/knowledge-rule.mjs`
+cita la fuente cuando el cliente escribe "conocimiento e2e …").
 
 - **Datos.** `knowledge_sources` (una fila por fuente: tipo, título, estado `processing`/`ready`/`failed`, error para el
   negocio, conteos, `content_hash`, sincronización) y `knowledge_chunks` (fragmentos de ~800 caracteres con 100 de solape;
@@ -543,6 +547,10 @@ de humo: `E2E_CONSOLE_URL=… E2E_CHAT_URL=… E2E_EMAIL=… E2E_PASSWORD=… np
 
 ## Fuera de alcance
 
+- **Base de conocimiento:** embeddings y búsqueda por sentido (hoy es por palabras), Google Drive **privado** con OAuth
+  (solo se leen documentos públicos de Google), PDF escaneados (OCR), guardar los archivos originales (solo el texto
+  extraído), varias instancias del servidor (el trabajo periódico asume una; para varias, pg-boss) y los resúmenes,
+  audios o preguntas guiadas de Notebook.
 - Alojamiento: **mover estadías arrastrando** en el calendario (se usa el formulario de mover), **noches
   mínimas por fecha**, **noches huérfanas**, **temporadas y tarifas de fin de semana**, **pagos y abonos**,
   **varias habitaciones en una sola reserva** y un negocio con **habitaciones y servicios a la vez** (hoy,
