@@ -31,9 +31,9 @@ const DEFAULTS = {
 };
 const LABEL = { es: { one: "Barbero", other: "Barberos" }, en: { one: "Barber", other: "Barbers" } };
 const TYPES = [
-  { id: SALON_T, key: "salon", nameEs: "Salón de belleza", nameEn: "Hair salon", bookingModel: "staff", staffLabel: LABEL, agentInstructionsEs: null, agentInstructionsEn: null, defaults: DEFAULTS, isActive: true, sortOrder: 10, businesses: 1 },
-  { id: BARBER_T, key: "barberia", nameEs: "Barbería", nameEn: "Barbershop", bookingModel: "staff", staffLabel: LABEL, agentInstructionsEs: null, agentInstructionsEn: null, defaults: DEFAULTS, isActive: true, sortOrder: 20, businesses: 0 },
-  { id: OLD_T, key: "antiguo", nameEs: "Rubro antiguo", nameEn: "Old type", bookingModel: "staff", staffLabel: LABEL, agentInstructionsEs: null, agentInstructionsEn: null, defaults: DEFAULTS, isActive: false, sortOrder: 30, businesses: 0 },
+  { id: SALON_T, key: "salon", nameEs: "Salón de belleza", nameEn: "Hair salon", bookingModel: "staff", staffLabel: LABEL, hiddenPages: [], agentInstructionsEs: null, agentInstructionsEn: null, defaults: DEFAULTS, isActive: true, sortOrder: 10, businesses: 1 },
+  { id: BARBER_T, key: "barberia", nameEs: "Barbería", nameEn: "Barbershop", bookingModel: "staff", staffLabel: LABEL, hiddenPages: [], agentInstructionsEs: null, agentInstructionsEn: null, defaults: DEFAULTS, isActive: true, sortOrder: 20, businesses: 0 },
+  { id: OLD_T, key: "antiguo", nameEs: "Rubro antiguo", nameEn: "Old type", bookingModel: "staff", staffLabel: LABEL, hiddenPages: [], agentInstructionsEs: null, agentInstructionsEn: null, defaults: DEFAULTS, isActive: false, sortOrder: 30, businesses: 0 },
 ];
 const AURORA_ID = "00000000-0000-4000-8000-0000000000b1";
 

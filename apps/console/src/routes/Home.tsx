@@ -1,9 +1,10 @@
+import type { HideablePage } from "@hablahora/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Badge, Button, cn } from "@hablahora/ui";
 import { CircleCheck, CircleDashed } from "lucide-react";
 import { PageHeader } from "../components/AppShell.js";
-import { useBookingModel } from "../booking-model.js";
+import { useBookingModel, useHiddenPages } from "../booking-model.js";
 import { useI18n } from "../i18n.js";
 import { addDays, todayIn } from "../agenda.js";
 import { bookingsQuery, businessQuery, meQuery, readinessQuery } from "../queries.js";
@@ -15,12 +16,16 @@ const CHECK_LINKS: Record<string, string> = {
   agent_knowledge: "/agente",
 };
 
+/** La página opcional que cada paso usa: si el rubro la oculta, el paso sigue a la vista pero sin enlace. */
+const CHECK_PAGE: Record<string, HideablePage> = { hours: "hours", web_chat_slug: "webChat" };
+
 /** Inicio: qué falta para que el chat atienda. */
 export function HomePage() {
   const { t } = useI18n();
   const me = useQuery(meQuery).data!;
   const readiness = useQuery(readinessQuery);
   const admin = me.business?.role === "merchant_admin";
+  const hiddenPages = useHiddenPages();
   const stay = useBookingModel() === "stay";
   // un alojamiento no tiene horario diario: el servidor da ese paso por cumplido y no se muestra
   const checks = (readiness.data?.checks ?? []).filter((c) => !(stay && c.key === "hours"));
@@ -57,7 +62,7 @@ export function HomePage() {
                 <span className="min-w-0 flex-1">{(stay && c.key === "services" ? t.stay.home.services : t.home.checks[c.key]) ?? c.key}</span>
                 {!c.required ? <Badge>{t.home.recommended}</Badge> : null}
                 <Badge tone={c.ok ? "success" : c.required ? "warning" : "neutral"}>{c.ok ? t.home.done : t.home.pending}</Badge>
-                {!c.ok && admin ? (
+                {!c.ok && admin && !hiddenPages.includes(CHECK_PAGE[c.key] as HideablePage) ? (
                   <Link to={CHECK_LINKS[c.key]} className="text-sm font-semibold text-brand-text underline-offset-4 hover:underline">
                     {t.home.configure}
                   </Link>

@@ -26,8 +26,11 @@ marcarlo al terminar. No construir nada que el plan deje para después.
   noche congelado y el total calculado en el servidor. Los rubros son datos
   (tabla `business_types`, editada en Plataforma → Rubros): definen el modelo de reserva
   (`staff`, `table` o `stay`), horario, políticas, servicios y mesas o habitaciones de partida;
-  no hay rubros en el código.
-  Pedidos será otro módulo.
+  no hay rubros en el código. Pedidos será otro módulo. El menú de la consola también es dato del rubro: `business_types.hidden_pages`
+  oculta páginas opcionales (`HIDEABLE_PAGES` en contracts: métricas, horario, políticas, conocimiento, chat web)
+  con `PageVisible` y el filtro de `AppShell`. **Ocultar no es desactivar:** solo cambia el menú y el acceso por
+  URL de la consola; la API y la función siguen activas. Una página opcional nueva se agrega a esa lista, a la
+  migración (CHECK) y a `OPTIONAL_PAGE` de `AppShell`.
 - **Monolito modular en TypeScript + PostgreSQL.** Separar servicios solo cuando un módulo lo justifique.
 - **Multitenancy con RLS forzado.** Todo acceso pasa por `withTenant()`; la app usa
   un rol sin `BYPASSRLS`. `tenant_id` en todas las tablas.

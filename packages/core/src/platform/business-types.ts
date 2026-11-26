@@ -24,6 +24,7 @@ function mapType(r: any, defaults: BusinessTypeDefaults): BusinessType {
     nameEn: r.name_en,
     bookingModel: r.booking_model,
     staffLabel: r.staff_label,
+    hiddenPages: r.hidden_pages,
     agentInstructionsEs: r.agent_instructions_es,
     agentInstructionsEn: r.agent_instructions_en,
     defaults,
@@ -80,13 +81,14 @@ export async function saveBusinessType(db: Db, id: string | null, input: Busines
     JSON.stringify(input.defaults),
     input.isActive,
     input.sortOrder,
+    input.hiddenPages,
   ];
   try {
     if (id) {
       const { rowCount } = await db.query(
         `UPDATE business_types SET name_es = $2, name_en = $3, booking_model = $4, staff_label = $5::jsonb,
                 agent_instructions_es = $6, agent_instructions_en = $7, defaults = $8::jsonb, is_active = $9,
-                sort_order = $10, updated_at = now()
+                sort_order = $10, hidden_pages = $11::text[], updated_at = now()
           WHERE id = $1`,
         [id, ...values],
       );
@@ -94,8 +96,8 @@ export async function saveBusinessType(db: Db, id: string | null, input: Busines
     } else {
       const { rows } = await db.query(
         `INSERT INTO business_types (key, name_es, name_en, booking_model, staff_label, agent_instructions_es,
-                                     agent_instructions_en, defaults, is_active, sort_order)
-         VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8::jsonb, $9, $10) RETURNING id`,
+                                     agent_instructions_en, defaults, is_active, sort_order, hidden_pages)
+         VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8::jsonb, $9, $10, $11::text[]) RETURNING id`,
         [input.key, ...values],
       );
       id = rows[0].id as string;

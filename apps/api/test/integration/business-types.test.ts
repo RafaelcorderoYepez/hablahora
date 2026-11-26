@@ -170,6 +170,50 @@ describe("API de rubros", () => {
     expect((await admin.query("SELECT 1 FROM business_types WHERE key = 'prueba-b'")).rowCount).toBe(0);
   });
 
+  it("páginas ocultas: por defecto ninguna; se guardan, se cambian y se leen", async () => {
+    const p = await as("platformAdmin");
+    // sin el campo: lista vacía (rubros y clientes de antes)
+    const plain = await p.write("POST", "/api/platform/business-types", baseType("prueba-h0"));
+    expect(plain.statusCode).toBe(201);
+    expect(plain.json().hiddenPages).toEqual([]);
+    expect((await admin.query("SELECT hidden_pages FROM business_types WHERE key = 'prueba-h0'")).rows[0].hidden_pages).toEqual([]);
+
+    const created = await p.write("POST", "/api/platform/business-types", baseType("prueba-h1", { hiddenPages: ["metrics", "webChat"] }));
+    expect(created.statusCode).toBe(201);
+    const t = BusinessType.parse(created.json());
+    expect(t.hiddenPages).toEqual(["metrics", "webChat"]);
+    const listed = (await p.get("/api/platform/business-types")).json().find((x: BusinessType) => x.key === "prueba-h1");
+    expect(listed.hiddenPages).toEqual(["metrics", "webChat"]);
+
+    const put = await p.write("PUT", `/api/platform/business-types/${t.id}`, baseType("prueba-h1", { hiddenPages: ["hours", "policies", "knowledge"] }));
+    expect(put.statusCode).toBe(200);
+    expect(put.json().hiddenPages).toEqual(["hours", "policies", "knowledge"]);
+    const cleared = await p.write("PUT", `/api/platform/business-types/${t.id}`, baseType("prueba-h1"));
+    expect(cleared.json().hiddenPages).toEqual([]);
+  });
+
+  it("páginas ocultas inválidas: 400 (desconocida, repetida, no lista); el CHECK de la base también las rechaza", async () => {
+    const p = await as("platformAdmin");
+    const bad = (hiddenPages: unknown) => p.write("POST", "/api/platform/business-types", baseType("prueba-h2", { hiddenPages }));
+    expect((await bad(["agenda"])).statusCode).toBe(400); // lo esencial no se oculta
+    expect((await bad(["metrics", "metrics"])).statusCode).toBe(400);
+    expect((await bad("metrics")).statusCode).toBe(400);
+    expect((await bad([null])).statusCode).toBe(400);
+    expect((await admin.query("SELECT 1 FROM business_types WHERE key = 'prueba-h2'")).rowCount).toBe(0);
+
+    // la base no confía en la API
+    const insert = (pages: string) =>
+      admin.query(
+        `INSERT INTO business_types (key, name_es, name_en, booking_model, staff_label, defaults, hidden_pages)
+         VALUES ('prueba-sql', 'x', 'x', 'staff', '{}'::jsonb, '{}'::jsonb, ${pages})`,
+      );
+    await expect(insert("ARRAY['agenda']")).rejects.toMatchObject({ code: "23514" });
+    await expect(insert("ARRAY['metrics','metrics']")).rejects.toMatchObject({ code: "23514" });
+    await expect(insert("ARRAY['metrics', NULL]::text[]")).rejects.toMatchObject({ code: "23514" });
+    await insert("ARRAY['metrics','hours']");
+    expect((await admin.query("SELECT hidden_pages FROM business_types WHERE key = 'prueba-sql'")).rows[0].hidden_pages).toEqual(["metrics", "hours"]);
+  });
+
   it("un rubro con negocios no se borra: se desactiva", async () => {
     const p = await as("platformAdmin");
     const res = await p.write("DELETE", `/api/platform/business-types/${await typeId("salon")}`);
@@ -313,7 +357,23 @@ describe("el rubro en el negocio", () => {
       nameEn: "Hair salon",
       bookingModel: "staff",
       staffLabel: { es: { one: "Estilista", other: "Estilistas" }, en: { one: "Stylist", other: "Stylists" } },
+      hiddenPages: [],
     });
+  });
+
+  it("la configuración del negocio trae las páginas que su rubro oculta", async () => {
+    const p = await as("platformAdmin");
+    const res = await p.write("POST", "/api/platform/business-types", baseType("prueba-menu", { hiddenPages: ["metrics", "knowledge"] }));
+    expect(res.statusCode).toBe(201);
+    const { id } = res.json();
+    const original = (await admin.query("SELECT business_type_id FROM tenants WHERE id = $1", [AURORA.tenant])).rows[0].business_type_id;
+    await admin.query("UPDATE tenants SET business_type_id = $2 WHERE id = $1", [AURORA.tenant, id]);
+    try {
+      const v = await as("valeria");
+      expect((await v.get("/api/merchant/business")).json().businessType.hiddenPages).toEqual(["metrics", "knowledge"]);
+    } finally {
+      await admin.query("UPDATE tenants SET business_type_id = $2 WHERE id = $1", [AURORA.tenant, original]);
+    }
   });
 
   it("el prompt del agente nombra el rubro del negocio", async () => {

@@ -87,6 +87,10 @@ export const platformEs = {
   deleteType: "Eliminar rubro",
   deleteTypeBody: "No hay negocios con este rubro. Esta acción no se puede deshacer.",
   inactiveBadge: "Desactivado",
+  hiddenPagesTitle: "Páginas que se ocultan en el menú",
+  hiddenPagesHint:
+    "Solo cambia el menú de la consola de los negocios de este rubro (y el acceso por la dirección de la página): la función sigue activa y sus datos no se borran.",
+  hiddenPagesCount: (n: number) => (n === 1 ? "1 página oculta" : `${n} páginas ocultas`),
   bookingModels: { staff: "Con profesionales (citas)", table: "Con mesas", stay: "Con habitaciones por noche (alojamiento)" } as Record<string, string>,
   typeGeneral: "General",
   typeKey: "Clave",
@@ -371,6 +375,10 @@ export const platformEn: PlatformMessages = {
   deleteType: "Delete type",
   deleteTypeBody: "No businesses use this type. This can't be undone.",
   inactiveBadge: "Inactive",
+  hiddenPagesTitle: "Pages hidden from the menu",
+  hiddenPagesHint:
+    "This only changes the console menu for businesses of this type (and access by page address): the feature stays on and its data is kept.",
+  hiddenPagesCount: (n: number) => (n === 1 ? "1 page hidden" : `${n} pages hidden`),
   bookingModels: { staff: "With team members (appointments)", table: "With tables", stay: "With rooms by the night (lodging)" },
   typeGeneral: "General",
   typeKey: "Key",

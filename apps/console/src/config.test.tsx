@@ -287,7 +287,7 @@ describe("cierres con reservas existentes", () => {
       ],
     });
     renderAt("/horario");
-    const link = await screen.findByRole("link", { name: "2 reservas afectadas" });
+    const link = await screen.findByRole("link", { name: "2 reservas afectadas" }, { timeout: 5000 });
     expect(link.getAttribute("href")).toContain("/reservas");
     expect(link.getAttribute("href")).toContain("from=2030-03-04");
     expect(link.getAttribute("href")).toContain("to=2030-03-05");

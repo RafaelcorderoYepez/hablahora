@@ -288,6 +288,15 @@ Con `admin@hablahora.test`, la consola abre en **/plataforma**:
   queda como primer profesional, o se crean las mesas); después el negocio los edita y cambiar el
   rubro no toca a los negocios existentes. **Desactivar** un rubro lo saca de las altas nuevas y no
   afecta a sus negocios; **eliminar** solo se puede si ningún negocio lo usa.
+  **Menú por rubro:** el rubro también decide qué páginas opcionales aparecen en el menú de la consola del
+  negocio (`business_types.hidden_pages`, lista de **ocultas**; migración 0020). Se pueden ocultar Métricas,
+  Horario, Políticas, Conocimiento y Chat web (lista cerrada `HIDEABLE_PAGES` en `contracts`); lo esencial no.
+  A diferencia de los valores de partida, esto **no se copia** al negocio: se lee del rubro en cada carga, así
+  que cambiarlo afecta de inmediato a los negocios existentes. **Ocultar no desactiva:** es solo el menú y la
+  dirección de la página en la consola (que lleva al inicio); la API y la función siguen igual. Ocultar
+  Conocimiento no quita la herramienta del agente si ya hay fuentes; ocultar Chat web no apaga el chat;
+  ocultar Horario o Políticas no borra sus datos. En Inicio, un paso pendiente de una página oculta se sigue
+  mostrando pero sin enlace "Configurar". Para desactivar de verdad una función hace falta otro mecanismo (plan o interruptor).
 - **Planes**: conversaciones del agente por mes y profesionales activos (vacío = sin límite) y sitios.
   Todo se cuenta por empresa (todos sus sitios). Se aplican en el motor: no deja activar más
   profesionales ni crear más sitios que el plan; al 80 %

@@ -20,6 +20,7 @@ const HOTEL = {
   nameEn: "Hotel (lodging)",
   bookingModel: "stay",
   staffLabel: LABEL,
+  hiddenPages: [],
   agentInstructionsEs: null,
   agentInstructionsEn: null,
   defaults: {
@@ -134,6 +135,7 @@ describe("rubros de alojamiento", () => {
           { name: "Doble", nameEn: "Double", capacity: 2, count: 3, roomPrefix: "Doble", pricePerNight: { CLP: 60000, USD: 7000 }, minNights: 1, maxNights: null },
         ],
       },
+      hiddenPages: [],
       isActive: true,
       sortOrder: 0,
     });

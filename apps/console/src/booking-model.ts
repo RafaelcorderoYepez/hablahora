@@ -1,4 +1,4 @@
-import type { BookingModel } from "@hablahora/contracts";
+import type { BookingModel, HideablePage } from "@hablahora/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { businessQuery, roomsQuery, staffQuery, tablesQuery } from "./queries.js";
 
@@ -43,4 +43,9 @@ export function useResources(): Resource[] {
   const tables = useQuery({ ...tablesQuery, enabled: model === "table" }).data;
   const rooms = useQuery({ ...roomsQuery, enabled: model === "stay" }).data;
   return (model === "stay" ? rooms : model === "table" ? tables : staff) ?? [];
+}
+
+/** Las páginas opcionales que el rubro oculta; vacío mientras el negocio no carga (menú completo). */
+export function useHiddenPages(enabled = true): readonly HideablePage[] {
+  return useQuery({ ...businessQuery, enabled }).data?.businessType?.hiddenPages ?? [];
 }
