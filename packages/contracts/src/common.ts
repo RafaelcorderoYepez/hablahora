@@ -135,3 +135,16 @@ export type ApiError = z.infer<typeof ApiError>;
 export const BOOKING_MODELS = ["staff", "table", "stay"] as const;
 export const BookingModel = z.enum(BOOKING_MODELS);
 export type BookingModel = z.infer<typeof BookingModel>;
+
+/**
+ * Páginas opcionales de la consola que un rubro puede ocultar del menú lateral (lista cerrada; lo
+ * esencial no se oculta). Ocultar es solo de la consola: no desactiva la función ni cambia la API.
+ * La migración 0020 repite esta lista en su CHECK.
+ */
+export const HIDEABLE_PAGES = ["metrics", "hours", "policies", "knowledge", "webChat"] as const;
+export const HideablePage = z.enum(HIDEABLE_PAGES);
+export type HideablePage = z.infer<typeof HideablePage>;
+/** Sin repetidos (y en cualquier orden). */
+export const HiddenPages = z
+  .array(HideablePage)
+  .refine((a) => new Set(a).size === a.length, "Páginas repetidas");

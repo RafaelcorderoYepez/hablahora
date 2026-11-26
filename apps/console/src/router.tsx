@@ -10,7 +10,7 @@ import {
 } from "@tanstack/react-router";
 import { ApiError } from "./api.js";
 import { AppShell } from "./components/AppShell.js";
-import { ByModel, ModelOnly } from "./components/ModelGuard.js";
+import { ByModel, ModelOnly, PageVisible } from "./components/ModelGuard.js";
 import { meQuery } from "./queries.js";
 import { ChooseBusinessPage } from "./routes/ChooseBusiness.js";
 import { ForgotPage } from "./routes/Forgot.js";
@@ -250,9 +250,11 @@ const metricsRoute = createRoute({
   component: function Metrics() {
     const { dias } = metricsRoute.useSearch();
     return (
-      <Suspense fallback={null}>
-        <MetricsPage period={dias ?? 30} />
-      </Suspense>
+      <PageVisible page="metrics">
+        <Suspense fallback={null}>
+          <MetricsPage period={dias ?? 30} />
+        </Suspense>
+      </PageVisible>
     );
   },
 });
@@ -270,11 +272,11 @@ const appRoutes = [
   createRoute({ getParentRoute: parent, path: "/equipo", component: () => <ModelOnly model="staff"><StaffPage /></ModelOnly> }),
   createRoute({ getParentRoute: parent, path: "/mesas", component: () => <ModelOnly model="table"><TablesPage /></ModelOnly> }),
   createRoute({ getParentRoute: parent, path: "/habitaciones", component: () => <ModelOnly model="stay"><RoomsPage /></ModelOnly> }),
-  createRoute({ getParentRoute: parent, path: "/horario", component: HoursPage }),
-  createRoute({ getParentRoute: parent, path: "/politicas", component: PoliciesPage }),
+  createRoute({ getParentRoute: parent, path: "/horario", component: () => <PageVisible page="hours"><HoursPage /></PageVisible> }),
+  createRoute({ getParentRoute: parent, path: "/politicas", component: () => <PageVisible page="policies"><PoliciesPage /></PageVisible> }),
   createRoute({ getParentRoute: parent, path: "/agente", component: AgentPage }),
-  createRoute({ getParentRoute: parent, path: "/conocimiento", component: KnowledgePage }),
-  createRoute({ getParentRoute: parent, path: "/chat-web", component: WebChatPage }),
+  createRoute({ getParentRoute: parent, path: "/conocimiento", component: () => <PageVisible page="knowledge"><KnowledgePage /></PageVisible> }),
+  createRoute({ getParentRoute: parent, path: "/chat-web", component: () => <PageVisible page="webChat"><WebChatPage /></PageVisible> }),
 ] as const;
 
 const routeTree = rootRoute.addChildren([

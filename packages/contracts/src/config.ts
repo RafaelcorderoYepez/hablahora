@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ChatSettings } from "./chat.js";
-import { BookingModel, Country, Currency, Id, LocalDate, LocalTime, Locale, Slug, TimeZone, WeeklySchedule } from "./common.js";
+import { BookingModel, Country, HideablePage, Currency, Id, LocalDate, LocalTime, Locale, Slug, TimeZone, WeeklySchedule } from "./common.js";
 
 // ---------- Negocio ----------
 
@@ -40,7 +40,7 @@ export const Business = z.object({
   /** estilo del chat público */
   chatSettings: ChatSettings,
   /** rubro del negocio: define cómo se llama a quien atiende */
-  businessType: z.object({ key: z.string(), name: z.string(), nameEn: z.string(), bookingModel: BookingModel, staffLabel: StaffLabel }),
+  businessType: z.object({ key: z.string(), name: z.string(), nameEn: z.string(), bookingModel: BookingModel, staffLabel: StaffLabel, hiddenPages: z.array(HideablePage) }),
 });
 export type Business = z.infer<typeof Business>;
 

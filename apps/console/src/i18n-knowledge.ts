@@ -71,6 +71,7 @@ export const knowledgeEs = {
   close: "Cerrar",
   agentNote: "Aquí van las notas, el tono y las reglas. Los documentos largos (cartas, políticas, listas de precios) van mejor en",
   agentNoteLink: "Conocimiento",
+  agentNoteHidden: "Aquí van las notas, el tono y las reglas que debe seguir el agente.",
 };
 
 export const knowledgeEn: typeof knowledgeEs = {
@@ -142,6 +143,7 @@ export const knowledgeEn: typeof knowledgeEs = {
   close: "Close",
   agentNote: "Notes, tone and rules go here. Long documents (menus, policies, price lists) work better in",
   agentNoteLink: "Knowledge",
+  agentNoteHidden: "Notes, tone and rules for the agent to follow go here.",
 };
 
 export const knowledgeErrorsEs = {

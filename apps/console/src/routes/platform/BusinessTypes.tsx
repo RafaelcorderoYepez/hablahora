@@ -2,10 +2,12 @@ import { useQuery } from "@tanstack/react-query";
 import {
   BusinessTypeInput,
   CHAT_PALETTES,
+  HIDEABLE_PAGES,
   formatMoneyInput,
   parseMoney,
   type BookingModel,
   type BusinessType,
+  type HideablePage,
 } from "@hablahora/contracts";
 import { Badge, Button, ConfirmDialog, Field, Input, Select, Sheet, SwitchField, Textarea } from "@hablahora/ui";
 import { Plus, Trash2 } from "lucide-react";
@@ -44,6 +46,7 @@ export function PlatformBusinessTypesPage() {
                   </p>
                   <p className="text-sm text-muted">
                     <code>{bt.key}</code> · {p.bookingModels[bt.bookingModel]}
+                    {bt.hiddenPages.length ? <> · {p.hiddenPagesCount(bt.hiddenPages.length)}</> : null}
                   </p>
                 </div>
                 <span className="text-sm text-muted">{p.inUse(bt.businesses)}</span>
@@ -107,6 +110,7 @@ interface Draft {
   labelEnOther: string;
   isActive: boolean;
   sortOrder: string;
+  hiddenPages: HideablePage[];
   weekdays: number[];
   start: string;
   end: string;
@@ -169,6 +173,7 @@ function toDraft(bt: BusinessType | null): Draft {
     labelEnOther: bt?.staffLabel.en.other ?? "",
     isActive: bt?.isActive ?? true,
     sortOrder: String(bt?.sortOrder ?? 0),
+    hiddenPages: bt?.hiddenPages ?? [],
     weekdays: d?.hours?.weekdays ?? [1, 2, 3, 4, 5],
     start: d?.hours?.start ?? "09:00",
     end: d?.hours?.end ?? "18:00",
@@ -296,6 +301,7 @@ function toInput(f: Draft): unknown {
     agentInstructionsEn: f.agentEn.trim() || null,
     isActive: f.isActive,
     sortOrder: int(f.sortOrder) ?? 0,
+    hiddenPages: f.hiddenPages,
     defaults,
   };
 }
@@ -384,6 +390,22 @@ function TypeForm({ type, onDone }: { type: BusinessType | null; onDone: () => v
         <Field id="bt-order" label={p.sortOrder}>
           <Input id="bt-order" inputMode="numeric" className="sm:w-32" value={f.sortOrder} onChange={(e) => set({ sortOrder: e.target.value })} />
         </Field>
+        <fieldset className="flex flex-col gap-2">
+          <legend className="text-sm font-semibold">{p.hiddenPagesTitle}</legend>
+          <p className="text-sm text-muted">{p.hiddenPagesHint}</p>
+          <div className="flex flex-wrap gap-x-4 gap-y-2">
+            {HIDEABLE_PAGES.map((page) => (
+              <label key={page} className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={f.hiddenPages.includes(page)}
+                  onChange={(e) => set({ hiddenPages: e.target.checked ? [...f.hiddenPages, page] : f.hiddenPages.filter((x) => x !== page) })}
+                />
+                {t.nav[page]}
+              </label>
+            ))}
+          </div>
+        </fieldset>
       </Section>
 
       {stay ? (

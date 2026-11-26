@@ -95,7 +95,7 @@ export async function getBusiness(tx: Tx): Promise<Business> {
     `SELECT t.name, t.country, t.currency, l.name AS location_name, l.public_name, l.address, l.timezone, l.default_locale,
             l.agent_tone, l.agent_instructions, l.agent_instructions_en, l.agent_handoff, l.agent_handoff_en,
             l.web_chat_slug, l.chat_enabled, l.chat_settings,
-            bt.key AS type_key, bt.name_es AS type_name_es, bt.name_en AS type_name_en, bt.booking_model, bt.staff_label
+            bt.key AS type_key, bt.name_es AS type_name_es, bt.name_en AS type_name_en, bt.booking_model, bt.staff_label, bt.hidden_pages
        FROM locations l JOIN tenants t ON t.id = l.tenant_id JOIN business_types bt ON bt.id = t.business_type_id
       WHERE l.id = $1 AND t.id = ${CURRENT_TENANT}`,
     [loc.id],
@@ -124,6 +124,7 @@ export async function getBusiness(tx: Tx): Promise<Business> {
       nameEn: r.type_name_en,
       bookingModel: r.booking_model,
       staffLabel: r.staff_label,
+      hiddenPages: r.hidden_pages,
     },
   };
 }

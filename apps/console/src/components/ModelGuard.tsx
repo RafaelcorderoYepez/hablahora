@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Navigate } from "@tanstack/react-router";
-import type { BookingModel } from "@hablahora/contracts";
+import type { BookingModel, HideablePage } from "@hablahora/contracts";
 import type { ReactNode } from "react";
 import { asBookingModel } from "../booking-model.js";
 
@@ -28,4 +28,17 @@ export function ModelOnly({ model, children }: { model: BookingModel; children: 
 export function ByModel({ stay, other }: { stay: ReactNode; other: ReactNode }) {
   const business = useQuery(businessQuery);
   return <Loaded query={business}>{(b) => (modelOf(b) === "stay" ? <>{stay}</> : <>{other}</>)}</Loaded>;
+}
+
+/**
+ * Páginas opcionales que el rubro puede ocultar del menú: por la dirección también llevan al inicio.
+ * Es de experiencia, no de seguridad: la API no cambia. Mientras el negocio carga se espera; si no
+ * se puede leer, la página muestra sus propios errores.
+ */
+export function PageVisible({ page, children }: { page: HideablePage; children: ReactNode }) {
+  const { t } = useI18n();
+  const business = useQuery(businessQuery);
+  if (business.isPending) return <p className="text-muted">{t.common.loading}</p>;
+  if (business.data?.businessType?.hiddenPages?.includes(page)) return <Navigate to="/" replace />;
+  return <>{children}</>;
 }

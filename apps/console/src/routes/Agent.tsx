@@ -29,6 +29,7 @@ function AgentForm({ business }: { business: Business }) {
   const { t } = useI18n();
   const a = t.cfg.agent;
   const canEdit = useCanEdit();
+  const knowledgeHidden = business.businessType?.hiddenPages?.includes("knowledge") ?? false;
   const [v, setV] = useState<AgentFields>({
     agentTone: business.agentTone,
     agentInstructions: business.agentInstructions ?? "",
@@ -88,11 +89,16 @@ function AgentForm({ business }: { business: Business }) {
         </Card>
         <Card title={a.knowledge} hint={a.knowledgeHint}>
           <p className="text-sm text-muted">
-            {t.knowledge.agentNote}{" "}
-            <Link to="/conocimiento" className="font-semibold text-ink underline">
-              {t.knowledge.agentNoteLink}
-            </Link>
-            .
+            {knowledgeHidden ? t.knowledge.agentNoteHidden : t.knowledge.agentNote}
+            {knowledgeHidden ? null : (
+              <>
+                {" "}
+                <Link to="/conocimiento" className="font-semibold text-ink underline">
+                  {t.knowledge.agentNoteLink}
+                </Link>
+                .
+              </>
+            )}
           </p>
           <LangTabs
             id="knowledge"

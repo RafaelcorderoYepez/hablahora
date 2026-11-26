@@ -33,9 +33,9 @@ import {
   Users,
 } from "lucide-react";
 import { Fragment, useEffect, useState, useSyncExternalStore } from "react";
-import type { BookingModel } from "@hablahora/contracts";
+import type { BookingModel, HideablePage } from "@hablahora/contracts";
 import { authClient } from "../auth-client.js";
-import { useBookingModelState } from "../booking-model.js";
+import { useBookingModelState, useHiddenPages } from "../booking-model.js";
 import { useI18n, type Locale, type Messages } from "../i18n.js";
 import { handoffCountQuery, locationsQuery, meQuery, organizationsQuery } from "../queries.js";
 import { chooseSite, currentSite, loadSite, siteColor, subscribeSite } from "../site.js";
@@ -62,6 +62,15 @@ const NAV = [
 /** Las páginas de quien atiende: cada una es de un solo modelo de reserva. */
 const RESOURCE_PAGE: Record<string, BookingModel> = { "/equipo": "staff", "/mesas": "table", "/habitaciones": "stay" };
 
+/** Las páginas opcionales que un rubro puede ocultar (la lista cerrada está en contracts). */
+const OPTIONAL_PAGE: Record<string, HideablePage> = {
+  "/metricas": "metrics",
+  "/horario": "hours",
+  "/politicas": "policies",
+  "/conocimiento": "knowledge",
+  "/chat-web": "webChat",
+};
+
 const PLATFORM_NAV = [
   { to: "/plataforma", key: "overview", icon: LayoutDashboard },
   { to: "/plataforma/negocios", key: "businesses", icon: Store },
@@ -81,12 +90,15 @@ function NavLinks({ variant, onNavigate }: { variant: ShellVariant; onNavigate?:
   // conversaciones que esperan al equipo (se actualiza cada 30 s; la plataforma no tiene negocio)
   // sin cargar el negocio todavía se ve el menú de siempre (profesionales)
   const model = useBookingModelState(variant === "business") ?? "staff";
+  const hidden = useHiddenPages(variant === "business");
   const waiting = useQuery({ ...handoffCountQuery, enabled: variant === "business" }).data?.count ?? 0;
   const items =
     variant === "platform"
       ? PLATFORM_NAV.map((n) => ({ ...n, label: t.platform.nav[n.key] }))
       : // quien atiende se llama distinto según el modelo: Equipo, Mesas o Habitaciones; en alojamiento, la agenda es el calendario y los servicios son tipos de habitación
-        NAV.filter((n) => RESOURCE_PAGE[n.to] === undefined || RESOURCE_PAGE[n.to] === model).map((n) => ({
+        NAV.filter(
+          (n) => (RESOURCE_PAGE[n.to] === undefined || RESOURCE_PAGE[n.to] === model) && !hidden.includes(OPTIONAL_PAGE[n.to] as HideablePage),
+        ).map((n) => ({
           ...n,
           label: t.nav[model === "stay" && n.to === "/agenda" ? "calendar" : model === "stay" && n.to === "/servicios" ? "roomTypes" : n.key],
         }));

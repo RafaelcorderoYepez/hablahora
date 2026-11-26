@@ -134,6 +134,38 @@ test("la plataforma crea un rubro nuevo y da de alta un negocio con él", async 
   await expect(page.getByRole("dialog").getByText("Veterinaria", { exact: true })).toBeVisible();
 });
 
+test("el rubro oculta Métricas del menú: el dueño no la ve y su dirección lleva al inicio", async ({ page, browser }) => {
+  // la plataforma marca "Métricas" como oculta en el rubro Restaurante
+  const setHidden = async (hide: boolean) => {
+    await page.goto(`${CONSOLE}/plataforma/rubros`);
+    await page.getByRole("listitem").filter({ hasText: "restaurante" }).getByRole("button", { name: "Editar" }).click();
+    const form = page.getByRole("dialog");
+    const metrics = form.getByRole("group", { name: "Páginas que se ocultan en el menú" }).getByLabel("Métricas");
+    await (hide ? metrics.check() : metrics.uncheck());
+    await form.getByRole("button", { name: "Guardar", exact: true }).click();
+    await expect(page.getByText("Rubro guardado.")).toBeVisible();
+  };
+  await signInPlatform(page, USERS.admin);
+  await setHidden(true);
+  try {
+    // el dueño de un restaurante: el menú no la trae y por la dirección va al inicio; Horario sigue
+    const owner = await browser.newPage();
+    await signIn(owner, USERS.marco);
+    const nav = owner.getByRole("navigation");
+    await expect(nav.getByRole("link", { name: "Horario" })).toBeVisible();
+    await expect(nav.getByRole("link", { name: "Métricas" })).toHaveCount(0);
+    await owner.goto(`${CONSOLE}/metricas`);
+    await expect(owner.getByRole("heading", { name: /^Hola,/ })).toBeVisible();
+    await expect(owner).not.toHaveURL(/\/metricas/);
+    // otro rubro no cambia: el salón sigue con su menú completo
+    const salon = await browser.newPage();
+    await signIn(salon, USERS.valeria);
+    await expect(salon.getByRole("navigation").getByRole("link", { name: "Métricas" })).toBeVisible();
+  } finally {
+    await setHidden(false);
+  }
+});
+
 test("un restaurante: el dueño ve sus mesas, reserva para 4 desde la agenda y un cliente reserva para 4 por el chat", async ({ page, browser }) => {
   await signIn(page, USERS.marco);
   const nav = page.getByRole("navigation");

@@ -44,6 +44,7 @@ const BROKEN_NEW = source({ id: "00000000-0000-4000-8000-0000000000a5", kind: "f
 function api(extra: Record<string, Handler> = {}, opts: { me?: object; items?: unknown[]; maxSources?: number | null; sites?: boolean } = {}) {
   mockApi({
     "GET /api/me": () => opts.me ?? ME_ADMIN,
+    "GET /api/merchant/business": () => ({ businessType: { bookingModel: "staff", hiddenPages: [] } }),
     "GET /api/merchant/readiness": () => ({ ready: true, checks: [] }),
     ...(opts.sites ? { "GET /api/merchant/locations": () => TWO_SITES } : {}),
     "GET /api/merchant/knowledge": () => ({ items: opts.items ?? [NOTE, LINK], maxSources: opts.maxSources === undefined ? 5 : opts.maxSources }),
