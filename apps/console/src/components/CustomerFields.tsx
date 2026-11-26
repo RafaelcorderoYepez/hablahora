@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import type { CustomerSearchResult } from "@hablahora/contracts";
+import { COUNTRIES, type CustomerSearchResult } from "@hablahora/contracts";
 import { Button, Field, Input } from "@hablahora/ui";
 import { useState } from "react";
 import { useI18n } from "../i18n.js";
-import { customersQuery } from "../queries.js";
+import { businessQuery, customersQuery } from "../queries.js";
 
 export type CustomerChoice = CustomerSearchResult["items"][number];
 
@@ -49,8 +49,10 @@ export type CustomerChoiceState = ReturnType<typeof useCustomerChoice>;
 
 /** Buscar o crear al cliente de una reserva hecha por el equipo. */
 export function CustomerFields({ choice, errors }: { choice: CustomerChoiceState; errors: Record<string, string> }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const a = t.agenda;
+  const country = useQuery(businessQuery).data?.country;
+  const phoneHint = country ? a.phoneHint.replace("{country}", COUNTRIES[country][locale]) : a.phoneHintGeneric;
   const { mode, setMode, query, setQuery, picked, setPicked, contact, setContact, found } = choice;
   return (
     <fieldset className="flex flex-col gap-3">
@@ -102,7 +104,7 @@ export function CustomerFields({ choice, errors }: { choice: CustomerChoiceState
             <Input id="new-name" autoComplete="off" value={contact.name} onChange={(e) => setContact({ ...contact, name: e.target.value })} />
           </Field>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field id="new-phone" label={a.phone} error={errors.phone}>
+            <Field id="new-phone" label={a.phone} hint={phoneHint} error={errors.phone}>
               <Input id="new-phone" type="tel" autoComplete="off" value={contact.phone} onChange={(e) => setContact({ ...contact, phone: e.target.value })} />
             </Field>
             <Field id="new-email" label={a.email}>

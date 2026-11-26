@@ -13,6 +13,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^0.133.0",
     "@hablahora/contracts": "*",
+    "libphonenumber-js": "^1.13.17",
     "luxon": "^3.7.2",
     "pg": "^8.23.1"
   }

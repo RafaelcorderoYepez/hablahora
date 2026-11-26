@@ -1,4 +1,5 @@
 import { DateTime } from "luxon";
+import { parsePhoneNumberFromString } from "libphonenumber-js";
 import type { CountryCode } from "@hablahora/contracts";
 import {
   expireStaleHoldsAt,
@@ -1631,21 +1632,28 @@ async function lockOwnBooking(tx: Tx, bookingId: string, customerIds: string[]) 
 }
 
 /**
- * Teléfono a E.164. Con "+", se acepta tal cual (de cualquier país). Sin prefijo, se completa
- * con el del país del negocio: Chile, 9 dígitos (+56 9 1234 5678) o con 56 adelante;
- * EE.UU., 10 dígitos o con 1 adelante.
+ * Teléfono a E.164, con la validación de libphonenumber-js.
+ * - Forma internacional explícita ("+…" o "00…"): se acepta si el número es POSIBLE (país
+ *   conocido y largo plausible). Es laxo a propósito: un rango nuevo de numeración no se rechaza.
+ * - Forma nacional (sin "+"): se interpreta con el país del negocio y debe ser VÁLIDA ahí. No se
+ *   adivina otro país: un turista que escribe su número sin código queda sin resolver, y el
+ *   agente le pide el código. Ambigüedad inherente: un número extranjero sin código que además
+ *   sea válido en el país del negocio se lee como del negocio.
+ * Nunca lanza: devuelve null ante basura.
  */
 export function normalizePhone(raw: string, country: CountryCode): string | null {
-  const s = raw.trim().replace(/[\s().-]/g, "");
-  if (/^\+[1-9]\d{7,14}$/.test(s)) return s;
-  if (country === "CL") {
-    if (/^\d{9}$/.test(s)) return `+56${s}`;
-    if (/^56\d{9}$/.test(s)) return `+${s}`;
+  const s = raw.trim();
+  // Solo dígitos y separadores habituales: sin letras, extensiones ni "tel:".
+  if (!s || s.length > 40 || !/^[+\d\s().-]+$/.test(s)) return null;
+  const international = s.startsWith("+") || /^00\d/.test(s);
+  const input = /^00\d/.test(s) ? `+${s.slice(2)}` : s;
+  try {
+    const parsed = parsePhoneNumberFromString(input, country);
+    if (!parsed) return null;
+    return (international ? parsed.isPossible() : parsed.isValid()) ? parsed.number : null;
+  } catch {
     return null;
   }
-  if (/^\d{10}$/.test(s)) return `+1${s}`;
-  if (/^1\d{10}$/.test(s)) return `+${s}`;
-  return null;
 }
 
 async function tenantCountry(tx: Tx, tenantId: string): Promise<CountryCode> {
