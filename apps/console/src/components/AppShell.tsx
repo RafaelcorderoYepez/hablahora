@@ -65,10 +65,8 @@ const RESOURCE_PAGE: Record<string, BookingModel> = { "/equipo": "staff", "/mesa
 /** Las páginas opcionales que un rubro puede ocultar (la lista cerrada está en contracts). */
 const OPTIONAL_PAGE: Record<string, HideablePage> = {
   "/metricas": "metrics",
-  "/horario": "hours",
   "/politicas": "policies",
   "/conocimiento": "knowledge",
-  "/chat-web": "webChat",
 };
 
 const PLATFORM_NAV = [

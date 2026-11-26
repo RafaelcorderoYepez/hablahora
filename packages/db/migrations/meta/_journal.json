@@ -148,6 +148,13 @@
       "when": 1795719275926,
       "tag": "0020_menu-por-rubro",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1795732531593,
+      "tag": "0021_paginas-ocultables",
+      "breakpoints": true
     }
   ]
 }

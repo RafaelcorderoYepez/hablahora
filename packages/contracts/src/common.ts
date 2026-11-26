@@ -141,7 +141,7 @@ export type BookingModel = z.infer<typeof BookingModel>;
  * esencial no se oculta). Ocultar es solo de la consola: no desactiva la función ni cambia la API.
  * La migración 0020 repite esta lista en su CHECK.
  */
-export const HIDEABLE_PAGES = ["metrics", "hours", "policies", "knowledge", "webChat"] as const;
+export const HIDEABLE_PAGES = ["metrics", "policies", "knowledge"] as const;
 export const HideablePage = z.enum(HIDEABLE_PAGES);
 export type HideablePage = z.infer<typeof HideablePage>;
 /** Sin repetidos (y en cualquier orden). */

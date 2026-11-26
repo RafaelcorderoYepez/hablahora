@@ -6,7 +6,7 @@ import { json, ME_ADMIN, mockApi, renderAt, sent, setupBrowser, type Handler } f
 // Menú lateral por rubro: el rubro oculta páginas opcionales (dato de la plataforma).
 
 const SLOW = { timeout: 8000 };
-const OPTIONAL = ["Métricas", "Horario", "Políticas", "Conocimiento", "Chat web"];
+const OPTIONAL = ["Métricas", "Políticas", "Conocimiento"];
 const BUSINESS = {
   name: "Salón Aurora",
   locationName: "Brickell",
@@ -89,10 +89,8 @@ describe("menú por rubro", () => {
   });
 
   it.each([
-    ["hours", "/horario"],
     ["policies", "/politicas"],
     ["knowledge", "/conocimiento"],
-    ["webChat", "/chat-web"],
   ])("la guardia de %s lleva %s al inicio", async (page, path) => {
     api([page]);
     renderAt(path);
@@ -111,20 +109,21 @@ describe("menú por rubro", () => {
     expect((await screen.findByRole("link", { name: "Conocimiento" }, SLOW)).getAttribute("href")).toBe("/conocimiento");
   });
 
-  it("Inicio: el paso de una página oculta sigue a la vista pero sin enlace", async () => {
+  it("Horario y Chat web no se ocultan: aunque el rubro traiga valores viejos, siguen en el menú y su paso de Inicio enlaza", async () => {
     const checks = {
       ready: false,
       checks: [
-        { key: "services", ok: false, required: true },
         { key: "hours", ok: false, required: true },
         { key: "web_chat_slug", ok: false, required: true },
       ],
     };
-    api(["hours"], { "GET /api/merchant/readiness": () => checks });
+    api(["hours", "webChat"], { "GET /api/merchant/readiness": () => checks });
     renderAt("/");
     await screen.findByText("Falta configurar tu negocio", {}, SLOW);
+    expect(has("Horario")).toBe(true);
+    expect(has("Chat web")).toBe(true);
     const hrefs = screen.getAllByRole("link", { name: "Configurar" }).map((a) => a.getAttribute("href"));
-    expect(hrefs).toEqual(["/servicios", "/chat-web"]);
+    expect(hrefs).toEqual(["/horario", "/chat-web"]);
   });
 
   it("en inglés usa los nombres en inglés", async () => {
@@ -189,13 +188,15 @@ describe("rubros: páginas que se ocultan", () => {
     const group = within(within(dialog).getByRole("group", { name: "Páginas que se ocultan en el menú" }));
     expect((group.getByLabelText("Métricas") as HTMLInputElement).checked).toBe(true);
     expect((group.getByLabelText("Conocimiento") as HTMLInputElement).checked).toBe(false);
-    expect(group.getAllByRole("checkbox")).toHaveLength(5);
+    expect(group.getAllByRole("checkbox")).toHaveLength(3);
+    expect(group.queryByLabelText("Horario")).toBeNull();
+    expect(group.queryByLabelText("Chat web")).toBeNull();
     fireEvent.click(group.getByLabelText("Conocimiento"));
     fireEvent.click(group.getByLabelText("Métricas"));
-    fireEvent.click(group.getByLabelText("Chat web"));
+    fireEvent.click(group.getByLabelText("Políticas"));
     fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
     expect(await screen.findByText("Rubro guardado.", {}, SLOW)).toBeTruthy();
-    expect(sent("PUT", `/api/platform/business-types/${TYPE_ID}`)[0].body.hiddenPages).toEqual(["knowledge", "webChat"]);
+    expect(sent("PUT", `/api/platform/business-types/${TYPE_ID}`)[0].body.hiddenPages).toEqual(["knowledge", "policies"]);
   }, 30_000);
 
   it("en inglés", async () => {
@@ -206,6 +207,7 @@ describe("rubros: páginas que se ocultan", () => {
     const dialog = await screen.findByRole("dialog", {}, SLOW);
     const group = within(within(dialog).getByRole("group", { name: "Pages hidden from the menu" }));
     expect(group.getByLabelText("Insights")).toBeTruthy();
-    expect(group.getByLabelText("Web chat")).toBeTruthy();
+    expect(group.getByLabelText("Policies")).toBeTruthy();
+    expect(group.getAllByRole("checkbox")).toHaveLength(3);
   }, 30_000);
 });

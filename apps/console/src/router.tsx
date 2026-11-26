@@ -272,11 +272,11 @@ const appRoutes = [
   createRoute({ getParentRoute: parent, path: "/equipo", component: () => <ModelOnly model="staff"><StaffPage /></ModelOnly> }),
   createRoute({ getParentRoute: parent, path: "/mesas", component: () => <ModelOnly model="table"><TablesPage /></ModelOnly> }),
   createRoute({ getParentRoute: parent, path: "/habitaciones", component: () => <ModelOnly model="stay"><RoomsPage /></ModelOnly> }),
-  createRoute({ getParentRoute: parent, path: "/horario", component: () => <PageVisible page="hours"><HoursPage /></PageVisible> }),
+  createRoute({ getParentRoute: parent, path: "/horario", component: () => <HoursPage /> }),
   createRoute({ getParentRoute: parent, path: "/politicas", component: () => <PageVisible page="policies"><PoliciesPage /></PageVisible> }),
   createRoute({ getParentRoute: parent, path: "/agente", component: AgentPage }),
   createRoute({ getParentRoute: parent, path: "/conocimiento", component: () => <PageVisible page="knowledge"><KnowledgePage /></PageVisible> }),
-  createRoute({ getParentRoute: parent, path: "/chat-web", component: () => <PageVisible page="webChat"><WebChatPage /></PageVisible> }),
+  createRoute({ getParentRoute: parent, path: "/chat-web", component: () => <WebChatPage /> }),
 ] as const;
 
 const routeTree = rootRoute.addChildren([
