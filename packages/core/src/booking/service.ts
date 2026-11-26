@@ -1647,9 +1647,14 @@ async function lockOwnBooking(tx: Tx, bookingId: string, customerIds: string[]) 
  * - Forma nacional (sin "+"): se interpreta con el país del negocio y debe ser VÁLIDA ahí. No se
  *   adivina otro país: un turista que escribe su número sin código queda sin resolver, y el
  *   agente le pide el código. Ambigüedad inherente: un número extranjero sin código que además
- *   sea válido en el país del negocio se lee como del negocio.
+ *   sea válido en el país del negocio se lee como del negocio. Para reducirla, algunos países
+ *   (`STRICT_NATIONAL`) solo aceptan sin "+" las formas más comunes (en Chile, móviles y fijos de
+ *   Santiago); el resto exige el código de país.
  * Nunca lanza: devuelve null ante basura.
  */
+/** Sin "+", solo estas formas del número nacional (lo demás pide código de país). Países ausentes: cualquier número válido. */
+const STRICT_NATIONAL: Partial<Record<CountryCode, RegExp>> = { CL: /^[92]\d{8}$/ };
+
 export function normalizePhone(raw: string, country: CountryCode): string | null {
   const s = raw.trim();
   // Solo dígitos y separadores habituales: sin letras, extensiones ni "tel:".
@@ -1659,7 +1664,10 @@ export function normalizePhone(raw: string, country: CountryCode): string | null
   try {
     const parsed = parsePhoneNumberFromString(input, country);
     if (!parsed) return null;
-    return (international ? parsed.isPossible() : parsed.isValid()) ? parsed.number : null;
+    if (international) return parsed.isPossible() ? parsed.number : null;
+    if (!parsed.isValid()) return null;
+    const strict = STRICT_NATIONAL[country];
+    return strict && !strict.test(parsed.nationalNumber) ? null : parsed.number;
   } catch {
     return null;
   }
