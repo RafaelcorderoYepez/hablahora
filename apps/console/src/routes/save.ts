@@ -17,6 +17,8 @@ export function useSave<TInput, TResult>(opts: {
   invalidates?: QueryKey[];
   form?: UseFormReturn<FieldValues>;
   successText?: string | ((result: TResult) => string);
+  /** algo más que hacer con la respuesta (p. ej. un aviso extra) */
+  onResult?: (result: TResult) => void;
 }) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
@@ -29,6 +31,7 @@ export function useSave<TInput, TResult>(opts: {
       );
       const text = typeof opts.successText === "function" ? opts.successText(result) : opts.successText;
       toast.success(text ?? t.cfg.common.saved);
+      opts.onResult?.(result);
     },
     onError: (err) => {
       if (opts.form && err instanceof ApiError && err.issues?.length) {

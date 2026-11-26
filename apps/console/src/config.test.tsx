@@ -252,6 +252,49 @@ describe("horario", () => {
   });
 });
 
+describe("cierres con reservas existentes", () => {
+  const CLOSURE = { id: "c1", from: "2030-03-04", to: "2030-03-05", staffId: null, reason: "Fumigación" };
+
+  // el aviso del cierre con reservas se deja para el final: los avisos (toasts) persisten entre pruebas
+  it("sin reservas afectadas no hay aviso", async () => {
+    api({ "POST /api/merchant/closures": (b) => json({ id: "c2", reason: null, ...b, affectedBookings: 0 }, 201) });
+    renderAt("/horario");
+    fireEvent.change(await screen.findByLabelText("Desde"), { target: { value: "2030-04-01" } });
+    fireEvent.click(screen.getByRole("button", { name: "Agregar cierre" }));
+    expect(await screen.findByText("Cierre agregado.")).toBeTruthy();
+    expect(screen.queryByText(/reservas en esos días/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Ver reservas" })).toBeNull();
+  });
+
+  it("al crear un cierre sobre reservas avisa con un enlace a Reservas, sin bloquear", async () => {
+    api({
+      "POST /api/merchant/closures": (b) => json({ id: "c2", reason: null, ...b, affectedBookings: 3 }, 201),
+    });
+    renderAt("/horario");
+    fireEvent.change(await screen.findByLabelText("Desde"), { target: { value: "2030-04-01" } });
+    fireEvent.change(screen.getByLabelText(/^Hasta/), { target: { value: "2030-04-03" } });
+    fireEvent.click(screen.getByRole("button", { name: "Agregar cierre" }));
+    expect(await screen.findByText("Hay 3 reservas en esos días: revísalas en Reservas.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Ver reservas" })).toBeTruthy();
+    expect(sent("POST", "/api/merchant/closures")).toHaveLength(1);
+  });
+
+  it("en la lista, el cierre con reservas muestra cuántas y enlaza a Reservas de esos días", async () => {
+    api({
+      "GET /api/merchant/closures": () => [
+        { ...CLOSURE, affectedBookings: 2 },
+        { id: "c3", from: "2030-05-01", to: "2030-05-01", staffId: null, reason: null, affectedBookings: 0 },
+      ],
+    });
+    renderAt("/horario");
+    const link = await screen.findByRole("link", { name: "2 reservas afectadas" });
+    expect(link.getAttribute("href")).toContain("/reservas");
+    expect(link.getAttribute("href")).toContain("from=2030-03-04");
+    expect(link.getAttribute("href")).toContain("to=2030-03-05");
+    expect(screen.getAllByRole("link", { name: /afectada/ })).toHaveLength(1);
+  });
+});
+
 describe("políticas", () => {
   it("al apagar la confirmación automática avisa, y guarda", async () => {
     api({ "PUT /api/merchant/policies": (b) => b });

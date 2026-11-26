@@ -341,7 +341,8 @@ las reservas también `merchant_staff`; toda escritura, solo desde un origen de 
 | `POST /api/merchant/stays/:id/reschedule` | cambiar fechas y huéspedes de una estadía (atómico; conserva el precio por noche, recalcula el total) |
 | `GET /api/merchant/stays/calendar?from&to&locationId` | habitaciones y estadías que cruzan el rango (hasta 62 días) |
 | `GET`/`PUT /api/merchant/hours` | horario semanal del local (se reemplaza entero) |
-| `GET`/`POST /api/merchant/closures`, `DELETE /…/:id` | cierres por días completos, del sitio o de un profesional (en todos sus sitios) |
+| `GET`/`POST /api/merchant/closures`, `DELETE /…/:id` | cierres por días completos, del sitio o de un profesional (en todos sus sitios); cada cierre trae `affectedBookings` (reservas activas que toca; no se cancelan) |
+| `GET /api/merchant/closures/:id/bookings` | las primeras 50 reservas activas que ese cierre toca (`{ items }`, como `bookings`) |
 | `GET`/`PUT /api/merchant/policies` | grilla, anticipación, días hacia adelante, plazo para cancelar, confirmación automática; con mesas, `maxPartySize` y `pacingMaxCovers`; con alojamiento, `checkInTime`, `checkOutTime` y `maxPartySize` (huéspedes) |
 | `GET /api/merchant/web-chat` | slug y enlace público del chat (`CHAT_PUBLIC_URL`) |
 | `GET /api/merchant/bookings?from&to&status&staffId&locationId&source&q` | reservas por fechas locales (hasta 62 días), con su sitio; `q` busca por nombre, teléfono o email |
@@ -384,6 +385,23 @@ Plataforma (`/api/platform/*`, solo `platform_admin`; escrituras desde un origen
 - **Fallas visibles.** Si la API de Claude falla, el cliente recibe un aviso en lugar de silencio.
 - **Prompt caching.** El bloque fijo del system prompt (por negocio) lleva `cache_control`;
   la fecha y el nombre del cliente van en un bloque aparte.
+
+### Qué impide la sobreocupación
+
+- **Un recurso nunca se reserva dos veces:** la restricción `EXCLUDE` de `booking_resources` (recurso +
+  período) lo garantiza en la base, pase lo que pase en el código o con reservas simultáneas.
+- **El servidor revalida todo antes de insertar,** dentro de la misma transacción: horario, anticipación
+  mínima, cierres, capacidad de la mesa, máximo de personas por reserva y, en alojamiento, noches y huéspedes.
+  Lo que diga el agente o la consola no se toma por cierto.
+- **El ritmo (`pacingMaxCovers`) es estricto.** Cuando la política tiene tope de comensales por intervalo,
+  apartar, mover y las reservas del equipo toman un candado de la transacción por sucursal y día
+  (`pg_advisory_xact_lock`, `lockPacing`) antes de leer la ocupación: dos reservas simultáneas no pueden
+  pasar el tope juntas. Sin tope no hay candado. Las reservas del equipo marcadas "fuera de horario"
+  se saltan el horario y el ritmo a propósito.
+- **Los cierres avisan, no cancelan.** Un cierre solo deja de ofrecer horas; las reservas que ya había
+  siguen en pie. Al crearlo (y en la lista de cierres) la consola muestra cuántas reservas activas toca,
+  con un enlace a Reservas de esos días. Desactivar a un profesional o una habitación también avisa
+  si tiene reservas futuras (las mesas todavía no). Cancelarlas o moverlas es decisión del negocio.
 
 ## Despliegue
 

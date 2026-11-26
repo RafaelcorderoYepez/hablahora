@@ -16,7 +16,7 @@ import { DEV_PASSWORD, seedAuroraUsers } from "../apps/api/dist/seed-users.js";
 import { buildServer } from "../apps/api/dist/server.js";
 
 export const E2E_PORT = Number(process.env.E2E_PORT ?? 4319);
-const PG_PORT = 54339; // distinto del de Vitest (54329)
+const PG_PORT = Number(process.env.E2E_PG_PORT ?? 54339); // distinto del de Vitest (54329); configurable para correr dos ramas a la vez
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 const parent = mkdtempSync(join(tmpdir(), "hablahora-e2e-pg-"));

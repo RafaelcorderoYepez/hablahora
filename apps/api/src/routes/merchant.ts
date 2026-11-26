@@ -276,6 +276,12 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
 
   app.get("/api/merchant/closures", (req) => run(req, config.listClosures));
 
+  app.get("/api/merchant/closures/:id/bookings", async (req, reply) => {
+    const params = IdParam.safeParse(req.params);
+    if (!params.success) return notFound(reply, "Cierre no encontrado");
+    return run(req, (tx) => read.closureBookings(tx, params.data.id));
+  });
+
   app.post("/api/merchant/closures", async (req, reply) => {
     const input = parse(ClosureCreate, req.body, reply);
     if (!input) return;
