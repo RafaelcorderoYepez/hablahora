@@ -512,7 +512,8 @@ describe("inicio, reservas y métricas de un hotel", () => {
       }),
     });
     renderAt("/metricas");
-    expect(await screen.findByText("Ocupación de las habitaciones")).toBeTruthy();
+    // la página de métricas se carga diferida (trae los gráficos): con la suite cargada tarda más de 1 s
+    expect(await screen.findByText("Ocupación de las habitaciones", {}, { timeout: 10_000 })).toBeTruthy();
     expect(screen.getByText("10 % · 3 de 30 noches")).toBeTruthy();
     expect(screen.getByText("50 % · 15 de 30 noches")).toBeTruthy();
     expect(screen.queryByText(/ h$/)).toBeNull();
