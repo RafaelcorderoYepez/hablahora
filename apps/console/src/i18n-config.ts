@@ -143,6 +143,9 @@ export const configEs = {
     noServices: "Ningún servicio todavía",
     active: "Activa (recibe reservas)",
     created: "Mesa agregada.",
+    futureBookings: (n: number) =>
+      n === 1 ? "Tiene 1 reserva pendiente o en curso: sigue en pie." : `Tiene ${n} reservas pendientes o en curso: siguen en pie.`,
+    orphanServices: (list: string) => `Estos servicios quedaron sin mesas: ${list}.`,
     sites: "Sitios donde está",
     sitesHint: "Una reserva en una mesa ocupa esa mesa en todos sus sitios.",
     sitesRequired: "Elige al menos un sitio.",
@@ -413,6 +416,9 @@ export const configEn: ConfigMessages = {
     noServices: "No services yet",
     active: "Active (takes bookings)",
     created: "Table added.",
+    futureBookings: (n: number) =>
+      n === 1 ? "It has 1 pending or ongoing booking: it stays in place." : `It has ${n} pending or ongoing bookings: they stay in place.`,
+    orphanServices: (list: string) => `These services are left with no tables: ${list}.`,
     sites: "Locations where it is",
     sitesHint: "A booking on a table takes that table in all of its locations.",
     sitesRequired: "Choose at least one location.",

@@ -261,7 +261,7 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
     if (!params.success) return notFound(reply, "Mesa no encontrada");
     const patch = parse(TablePatch, req.body, reply);
     if (!patch) return;
-    return run(req, (tx) => config.updateTable(tx, params.data.id, patch));
+    return run(req, (tx) => config.updateTable(tx, params.data.id, patch, clock()));
   });
 
   // ---------- habitaciones (negocios de alojamiento) ----------

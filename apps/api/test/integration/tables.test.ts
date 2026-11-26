@@ -1,4 +1,4 @@
-import { DayAgenda, Metrics, MerchantBooking, Policies, Service, Table } from "@hablahora/contracts";
+import { DayAgenda, Metrics, MerchantBooking, Policies, Service, Table, TablePatchResult } from "@hablahora/contracts";
 import { createBusinessRecords, MemoryEmailSender } from "@hablahora/core";
 import { DateTime } from "luxon";
 import pg from "pg";
@@ -322,3 +322,64 @@ describe("mesas: reservas desde la consola", () => {
   });
 });
 
+
+describe("mesas: aviso al modificar o desactivar", () => {
+  const patch = (id: string, body: unknown) => send("PATCH", `/api/merchant/tables/${id}`, body);
+  const result = async (id: string, body: unknown) => {
+    const res = await patch(id, body);
+    expect(res.statusCode, res.body).toBe(200);
+    return TablePatchResult.parse(res.json());
+  };
+
+  it("sin reservas futuras el aviso es 0 y no hay servicios huérfanos", async () => {
+    const [t] = await tables();
+    expect(await result(t.id, { name: t.name })).toMatchObject({ futureBookings: 0, servicesWithoutTables: [] });
+    const off = await result(t.id, { active: false });
+    expect(off).toMatchObject({ active: false, futureBookings: 0, servicesWithoutTables: [] });
+    await patch(t.id, { active: true });
+  });
+
+  it("cuenta las reservas pendientes y confirmadas de esa mesa; ignora pasadas, canceladas y las de otra mesa", async () => {
+    const [a, b] = await tables();
+    const mk = async (staffId: string, time: string) => MerchantBooking.parse((await createBooking({ staffId, time })).json());
+    const confirmed = await mk(a.id, "19:00");
+    const pending = await mk(a.id, "21:00");
+    await admin.query("UPDATE bookings SET status = 'pending' WHERE id = $1", [pending.id]);
+    const cancelled = await mk(a.id, "13:00");
+    expect((await send("POST", `/api/merchant/bookings/${cancelled.id}/cancel`, {})).statusCode).toBe(200);
+    await mk(b.id, "19:00"); // de otra mesa
+
+    const off = await result(a.id, { active: false });
+    expect(off.futureBookings).toBe(2);
+    // las reservas siguen en pie
+    const rows = await admin.query("SELECT status FROM bookings WHERE id = ANY($1) ORDER BY status", [[confirmed.id, pending.id]]);
+    expect(rows.rows.map((r) => r.status).sort()).toEqual(["confirmed", "pending"]);
+    expect((await result(b.id, { name: b.name })).futureBookings).toBe(1);
+
+    // pasadas: ya no cuentan
+    const before = now;
+    now = DateTime.fromISO(`${DAY}T23:59`, { zone: TZ }).plus({ days: 1 }).toJSDate();
+    try {
+      expect((await result(a.id, { name: a.name })).futureBookings).toBe(0);
+    } finally {
+      now = before;
+    }
+    await patch(a.id, { active: true });
+  });
+
+  it("lista los servicios activos que se quedan sin mesas activas", async () => {
+    const all = await tables();
+    for (const t of all.slice(0, -1)) await patch(t.id, { active: false });
+    const last = await result(all.at(-1)!.id, { active: false });
+    expect(last.servicesWithoutTables).toContain("Mesa cena");
+    for (const t of all) await patch(t.id, { active: true });
+    expect((await result(all[0].id, { name: all[0].name })).servicesWithoutTables).not.toContain("Mesa cena");
+  });
+
+  it("no toca mesas de otro negocio (RLS): responde 404", async () => {
+    const [other] = (await admin.query("SELECT id FROM resources WHERE tenant_id <> $1 LIMIT 1", [tenantId])).rows;
+    const id = other?.id ?? "00000000-0000-4000-8000-0000000000bb";
+    expect((await patch(id, { active: false })).statusCode).toBe(404);
+    if (other) expect((await admin.query("SELECT is_active FROM resources WHERE id = $1", [id])).rows[0].is_active).toBe(true);
+  });
+});
