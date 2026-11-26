@@ -484,6 +484,11 @@ El procesamiento corre en `BackgroundTasks` y **nunca tumba el proceso**: lo que
 ## Decisiones importantes
 
 - **El LLM no maneja identidad.** Tenant, sucursal y teléfono los arma el webhook; ningún tool los recibe.
+- **Teléfonos internacionales.** `normalizePhone` (libphonenumber-js) guarda E.164. Con "+" o "00" acepta cualquier número
+  posible; sin "+" lo lee con el país del negocio y debe ser válido ahí. En Chile (`STRICT_NATIONAL`) sin "+" solo se aceptan
+  móviles (9…) y fijos de Santiago (2…): un fijo de otra región o un número extranjero sin código se rechaza y el agente pide
+  el código de país. Límite que queda: un número extranjero con la forma de un móvil chileno (9 dígitos que empiezan en 9)
+  se lee como chileno; por eso el agente lee de vuelta el número guardado.
 - **Responder 200 antes de procesar.** El agente tarda segundos; si el webhook tarda, Meta reintenta.
   Los reintentos se descartan por `wa_message_id`.
 - **Un mensaje a la vez por conversación.** Si el cliente manda dos seguidos, el segundo espera

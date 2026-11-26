@@ -62,12 +62,19 @@ describe("normalizePhone", () => {
     expect(normalizePhone("56 9 8765 4321", "CL")).toBe("+56987654321");
   });
 
-  it("ambigüedad inherente: un 9 dígitos extranjero que es válido en Chile se lee como chileno", () => {
-    // El español 612 345 678 sin "+34" también es un fijo chileno válido (código 61, Punta Arenas),
-    // así que no se puede distinguir sin el código. Por eso el agente pide siempre el código y
-    // muestra el número guardado. Este test documenta el límite, no lo celebra.
-    expect(normalizePhone("612 345 678", "CL")).toBe("+56612345678");
+  it("Chile estricto: sin \"+\" solo móviles (9…) y fijos de Santiago (2…); el resto pide el código", () => {
+    // El español 612 345 678 sin "+34" es un fijo chileno válido (Punta Arenas), pero ya no se lee como chileno
+    expect(normalizePhone("612 345 678", "CL")).toBeNull();
+    expect(normalizePhone("41 234 5678", "CL")).toBeNull(); // fijo de Concepción, sin código
+    expect(normalizePhone("+56 41 234 5678", "CL")).toBe("+56412345678"); // con código sí
+    expect(normalizePhone("0056 61 234 5678", "CL")).toBe("+56612345678");
+    expect(normalizePhone("22 123 4567", "CL")).toBe("+56221234567");
     expect(normalizePhone("612 345 678", "US")).toBeNull();
+  });
+
+  it("ambigüedad que queda: un número extranjero sin código con forma de móvil chileno se lee como chileno", () => {
+    // un fijo español de 9 dígitos que empieza en 9 tiene la forma de un móvil chileno; solo el código lo distingue
+    expect(normalizePhone("912 345 678", "CL")).toBe("+56912345678");
   });
 
   it("basura: sin letras, sin largos absurdos, sin lanzar", () => {
