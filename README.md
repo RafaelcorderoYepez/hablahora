@@ -50,6 +50,10 @@ or rate limits for their products, including agents built on the Claude Agent SD
 solo para tus pruebas locales y gasta los límites de tu plan, los mismos que usas en Claude Code. Por
 eso la API **no arranca** con `suscripcion` si `NODE_ENV=production`, si `CONSOLE_URL` o
 `CHAT_PUBLIC_URL` no apuntan a localhost ni si `SENTRY_ENVIRONMENT` declara un entorno desplegado (staging, production…).
+El SDK (`@anthropic-ai/claude-agent-sdk`) es **dependencia de desarrollo** de la API: la imagen de producción
+(`npm ci --omit=dev`) no la trae, y un test (`llm-sdk-solo-dev.test.ts`) vigila que no pase a `dependencies`. Su licencia
+es la de Anthropic ("todos los derechos reservados; uso sujeto a sus acuerdos legales y términos comerciales"), otro motivo
+para no distribuirla. Si se activara el modo sin la librería, la API no arranca y dice que es solo para desarrollo.
 
 Cómo funciona (`apps/api/src/llm/subscription.ts`): un `LlmClient` alternativo con el
 [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk) (devDependency, cargado con `import()`
