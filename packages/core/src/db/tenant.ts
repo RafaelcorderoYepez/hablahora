@@ -52,3 +52,16 @@ export const EXCLUSION_VIOLATION = "23P01";
 export function isExclusionViolation(err: unknown): boolean {
   return (err as { code?: string })?.code === EXCLUSION_VIOLATION;
 }
+
+export const DEADLOCK_DETECTED = "40P01";
+
+/**
+ * ¿Perdió esta inserción la carrera por un recurso? Dos transacciones que insertan reservas que se pisan a la
+ * vez pueden terminar en el choque normal de la EXCLUDE (23P01) o, si cada una espera a la otra, en un
+ * interbloqueo (40P01): Postgres aborta a una con un error que se deshace con el SAVEPOINT. Para quien reserva
+ * es lo mismo: la otra se quedó con el recurso, así que se prueba el siguiente.
+ */
+export function isBookingConflict(err: unknown): boolean {
+  const code = (err as { code?: string })?.code;
+  return code === EXCLUSION_VIOLATION || code === DEADLOCK_DETECTED;
+}

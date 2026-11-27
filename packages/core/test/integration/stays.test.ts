@@ -245,6 +245,51 @@ describe("apartar, confirmar y cancelar", () => {
     expect(["slot_taken", "fully_booked"]).toContain(!lost[0].ok && lost[0].reason);
   });
 
+  it("un interbloqueo (40P01) al insertar cuenta como choque: se prueba la siguiente habitación", async () => {
+    // Postgres puede abortar a una de dos inserciones que se pisan con "deadlock detected" en vez del choque
+    // normal de la EXCLUDE; para quien reserva es lo mismo (la otra ganó), así que no debe llegar como error.
+    let injected = 0;
+    const flaky = {
+      connect: async () => {
+        const client = await app.connect();
+        const query = client.query.bind(client) as (...a: unknown[]) => Promise<unknown>;
+        client.query = ((text: unknown, ...rest: unknown[]) => {
+          if (typeof text === "string" && text.includes("INSERT INTO booking_resources") && injected < 1) {
+            injected++;
+            return Promise.reject(Object.assign(new Error("deadlock detected"), { code: "40P01" }));
+          }
+          return query(text, ...rest);
+        }) as typeof client.query;
+        return client;
+      },
+    } as unknown as pg.Pool;
+    const flakySvc = new BookingService(flaky, () => now);
+    const r = await flakySvc.holdStay(ctx("+56944440001"), { serviceId: type.Familiar, checkIn: "2026-12-20", checkOut: "2026-12-22", guests: 3 });
+    expect(injected).toBe(1);
+    expect(r.ok).toBe(true); // la segunda familiar
+    if (r.ok) expect(r.booking.resourceNames).toHaveLength(1);
+    expect(await q("SELECT count(*)::int AS n FROM booking_resources WHERE tenant_id = $1 AND is_active", [hotel.tenantId])).toEqual([{ n: 1 }]);
+  });
+
+  it("las escrituras de estadías de un sitio van de a una (candado por sitio)", async () => {
+    const holder = await admin.connect();
+    try {
+      await holder.query("BEGIN");
+      await holder.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`stay:${hotel.locationId}`]);
+      let done = false;
+      const pending = hold(type.Familiar, "2026-12-20", "2026-12-22", 3, "+56944440002").then((r) => {
+        done = true;
+        return r;
+      });
+      await new Promise((r) => setTimeout(r, 400));
+      expect(done).toBe(false); // espera el candado
+      await holder.query("COMMIT");
+      expect((await pending).ok).toBe(true);
+    } finally {
+      holder.release();
+    }
+  });
+
   it("sin lugar: ofrece otras entradas con las mismas noches", async () => {
     for (const p of ["+56933330001", "+56933330002"]) {
       const h = await hold(type.Familiar, "2026-12-10", "2026-12-13", 3, p);

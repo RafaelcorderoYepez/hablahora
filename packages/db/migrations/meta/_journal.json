@@ -169,6 +169,13 @@
       "when": 1795775624440,
       "tag": "0023_escritura-plataforma",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1795782686585,
+      "tag": "0024_auditoria-solo-anadir",
+      "breakpoints": true
     }
   ]
 }
