@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { PaletteId } from "./chat.js";
-import { BookingModel, HideablePage, HiddenPages } from "./common.js";
+import { BookingModel, HideablePage, HiddenPages, ModuleKey, Modules } from "./common.js";
 import { PoliciesBase, StayTime, StaffLabel, stayTimesIssue, stayTimesOk } from "./config.js";
 import { Country, Currency, Id, LocalTime, Locale, Slug, TimeZone, Weekday } from "./common.js";
 
@@ -206,6 +206,8 @@ export const BusinessTypeInput = z
     staffLabel: StaffLabel,
     /** páginas opcionales que el rubro oculta del menú del negocio */
     hiddenPages: HiddenPages.default([]),
+    /** módulos que reciben los negocios nuevos de este rubro (se copian a tenants.modules al crearlos) */
+    modules: Modules.default(["booking"]),
     agentInstructionsEs: AgentInstructions.default(null),
     agentInstructionsEn: AgentInstructions.default(null),
     defaults: BusinessTypeDefaults,
@@ -226,6 +228,7 @@ export const BusinessType = z.object({
   bookingModel: BookingModel,
   staffLabel: StaffLabel,
   hiddenPages: z.array(HideablePage),
+  modules: z.array(ModuleKey),
   agentInstructionsEs: z.string().nullable(),
   agentInstructionsEn: z.string().nullable(),
   defaults: BusinessTypeDefaults,

@@ -124,6 +124,7 @@ describe("rubros de alojamiento", () => {
       nameEs: "Posada",
       nameEn: "Inn",
       bookingModel: "stay",
+      modules: ["booking"], // el esquema lo agrega por defecto; la consola lo edita en la fase de consola de Pedidos
       staffLabel: { es: { one: "Habitación", other: "Habitaciones" }, en: { one: "Room", other: "Rooms" } },
       agentInstructionsEs: null,
       agentInstructionsEn: null,

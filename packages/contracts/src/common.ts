@@ -119,6 +119,26 @@ export const ErrorReason = z.enum([
   "knowledge_not_found",
   "knowledge_processing",
   "plan_limit_knowledge",
+  // pedidos
+  "orders_disabled",
+  "orders_not_accepting",
+  "order_type_not_allowed",
+  "invalid_order",
+  "menu_item_unavailable",
+  "menu_limit_reached",
+  "option_invalid",
+  "order_minimum_not_met",
+  "order_total_too_high",
+  "order_not_found",
+  "order_invalid_transition",
+  "order_draft_expired",
+  "too_many_orders",
+  "table_required",
+  "table_not_found",
+  "address_required",
+  "contact_required",
+  "cancel_reason_required",
+  "requested_time_invalid",
 ]);
 export type ErrorReason = z.infer<typeof ErrorReason>;
 
@@ -148,3 +168,13 @@ export type HideablePage = z.infer<typeof HideablePage>;
 export const HiddenPages = z
   .array(HideablePage)
   .refine((a) => new Set(a).size === a.length, "Páginas repetidas");
+
+/** Módulos de un negocio (tenants.modules y business_types.modules). */
+export const MODULE_KEYS = ["booking", "orders"] as const;
+export const ModuleKey = z.enum(MODULE_KEYS);
+export type ModuleKey = z.infer<typeof ModuleKey>;
+/** Lista de módulos de un rubro o negocio: no vacía y sin repetidos. */
+export const Modules = z
+  .array(ModuleKey)
+  .min(1, "Elige al menos un módulo")
+  .refine((a) => new Set(a).size === a.length, "Módulos repetidos");

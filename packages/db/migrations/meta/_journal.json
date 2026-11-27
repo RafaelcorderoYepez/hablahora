@@ -176,6 +176,13 @@
       "when": 1795782686585,
       "tag": "0024_auditoria-solo-anadir",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1795797038073,
+      "tag": "0025_pedidos",
+      "breakpoints": true
     }
   ]
 }
