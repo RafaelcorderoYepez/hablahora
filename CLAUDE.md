@@ -165,7 +165,7 @@ Archivos estáticos: `@fastify/static`. Pruebas de punta a punta: Playwright (`e
 - Operación de la plataforma (`core/src/platform/operations.ts`, `support.ts`): panel, uso y salud se
   calculan recorriendo los negocios con su propio `withTenant()`. Soporte es solo lectura, siempre con
   motivo, por POST (el motivo no va en la URL) y cada acceso queda en `support_access_log` (sin RLS;
-  el negocio no lo ve). Los cambios de usuarios de la organización (invitar, rol, quitar, renombrar)
+  el negocio no lo ve; solo de añadir: `app_user` no puede modificarlo ni borrarlo, migración 0024). Los cambios de usuarios de la organización (invitar, rol, quitar, renombrar)
   se bloquean en los hooks de Better Auth según `tenants.status`, que `auth_user` lee con la función
   `organization_status()`; aceptar una invitación solo se bloquea si el negocio está dado de baja.
 - Métricas (`core/src/merchant/metrics.ts`): reservas por fecha de la cita; ocupación = minutos de

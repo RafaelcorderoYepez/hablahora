@@ -157,8 +157,9 @@ compose.yaml                  Postgres de desarrollo
   tablas y `SELECT` sobre `tenants` (contar negocios por rubro y plan); nada sobre reservas, clientes ni conversaciones.
   **Toda tabla nueva de plataforma sin RLS debe revocar la escritura a `app_user` en su propia migración.**
   Límite honesto: no protege si alguien ejecuta SQL arbitrario con la conexión de la API (podría hacer
-  `SET ROLE platform_writer`); una separación total exige credenciales distintas (segundo pool). Pendiente con este mismo
-  patrón: `support_access_log` (solo añadir) y las columnas de plataforma de `tenants`.
+  `SET ROLE platform_writer`); una separación total exige credenciales distintas (segundo pool). `support_access_log` es solo de añadir
+  (migración 0024: `app_user` solo hace INSERT y SELECT; sin UPDATE, DELETE ni TRUNCATE). Pendiente con este mismo patrón:
+  las columnas de plataforma de `tenants` (estado, plan, modelo).
 - **Desarrollo:** contenedor `hablahora-postgres` (`postgres:17`) en `127.0.0.1:5433`, volumen
   `hablahora-pgdata`. `npm run db:psql` abre una consola; `npm run db:down` lo detiene sin borrar datos.
 

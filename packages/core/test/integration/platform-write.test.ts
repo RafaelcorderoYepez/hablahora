@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { platform, withPlatformWrite } from "../../src/index.js";
-import { seed } from "../../../../test/support/fixtures.js";
+import { IDS, seed } from "../../../../test/support/fixtures.js";
 import { ADMIN_URL, APP_URL } from "../../../../test/support/global-setup.js";
 
 // Rubros, planes y ajustes de la plataforma: app_user solo lee; escribe únicamente
@@ -133,5 +133,18 @@ describe("withPlatformWrite", () => {
     await platform.setDefaultModel(app, before);
     const privacy = await platform.getPrivacy(app);
     await platform.setPrivacy(app, { es: privacy.es, en: privacy.en }, new Date());
+  });
+});
+
+// El registro de accesos de soporte es solo de añadir: app_user lo lee y le agrega filas, nada más.
+describe("support_access_log: solo añadir", () => {
+  it("app_user puede añadir y leer, pero no modificar ni borrar", async () => {
+    await app.query("INSERT INTO support_access_log (tenant_id, user_id, reason) VALUES ($1, $2, $3)", [IDS.tenantA, `${PREFIX}-u`, "revisar un reclamo"]);
+    const { rows } = await app.query("SELECT count(*)::int AS n FROM support_access_log WHERE user_id = $1", [`${PREFIX}-u`]);
+    expect(rows[0].n).toBe(1);
+    await expect(app.query("UPDATE support_access_log SET reason = 'otro motivo' WHERE user_id = $1", [`${PREFIX}-u`])).rejects.toMatchObject(denied);
+    await expect(app.query("DELETE FROM support_access_log WHERE user_id = $1", [`${PREFIX}-u`])).rejects.toMatchObject(denied);
+    await expect(app.query("TRUNCATE support_access_log")).rejects.toMatchObject(denied);
+    await admin.query("DELETE FROM support_access_log WHERE user_id = $1", [`${PREFIX}-u`]);
   });
 });
