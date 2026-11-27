@@ -16,6 +16,7 @@ export {
   type NoStayReason,
 } from "./stays.js";
 export { withTenant, type Db } from "./db/tenant.js";
+export { withPlatformWrite } from "./db/platform-write.js";
 export { BookingService, BookingError, normalizePhone, normalizeEmail } from "./booking/service.js";
 export type {
   ConversationContext,

@@ -162,6 +162,13 @@
       "when": 1795745788063,
       "tag": "0022_ficha-sitios",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1795775624440,
+      "tag": "0023_escritura-plataforma",
+      "breakpoints": true
     }
   ]
 }

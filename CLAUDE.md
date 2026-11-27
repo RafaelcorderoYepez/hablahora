@@ -149,6 +149,11 @@ Archivos estáticos: `@fastify/static`. Pruebas de punta a punta: Playwright (`e
   administradores cuando el cliente reserva, mueve o cancela una reserva firme, con sus datos y la agenda de
   ese día. Después de la transacción y sin romperla si falla. Lo que hace el equipo (`staff*`) no se avisa.
   El costo del modelo no se muestra al negocio (es de la consola del owner).
+- **Tablas de plataforma sin RLS (`business_types`, `plans`, `platform_settings`): `app_user` solo lee.** Se escriben
+  únicamente con `withPlatformWrite` (`core/src/db/platform-write.ts`, `SET LOCAL ROLE platform_writer`, migración 0023);
+  ninguna ruta ni código de negocio la usa. Toda tabla nueva de plataforma sin RLS debe revocar INSERT/UPDATE/DELETE a
+  `app_user` en su propia migración (los privilegios por defecto se los dan) y dárselos a `platform_writer`. Límite
+  honesto: no protege contra SQL arbitrario con la conexión de la API (podría hacer `SET ROLE`); eso exige otro pool.
 - Plataforma (`core/src/platform/*`, `apps/api/src/routes/platform.ts`, consola en `/plataforma`):
   `plans`, `platform_settings` y las columnas de estado, plan y modelo de `tenants` no tienen RLS
   (no son datos de un negocio). Lo que se lee de cada negocio pasa por su propio `withTenant()`; la

@@ -7,6 +7,7 @@ import {
   type CurrencyCode,
 } from "@hablahora/contracts";
 import type { Db, Tx } from "../db/tenant.js";
+import { withPlatformWrite } from "../db/platform-write.js";
 import { MerchantError } from "../merchant/common.js";
 
 // Rubros (tipos de negocio) de la plataforma (sin RLS): lo que recibe un negocio
@@ -85,21 +86,21 @@ export async function saveBusinessType(db: Db, id: string | null, input: Busines
   ];
   try {
     if (id) {
-      const { rowCount } = await db.query(
+      const { rowCount } = await withPlatformWrite(db, (tx) => tx.query(
         `UPDATE business_types SET name_es = $2, name_en = $3, booking_model = $4, staff_label = $5::jsonb,
                 agent_instructions_es = $6, agent_instructions_en = $7, defaults = $8::jsonb, is_active = $9,
                 sort_order = $10, hidden_pages = $11::text[], updated_at = now()
           WHERE id = $1`,
         [id, ...values],
-      );
+      ));
       if (!rowCount) throw new MerchantError("not_found", "Rubro no encontrado", "type_not_found");
     } else {
-      const { rows } = await db.query(
+      const { rows } = await withPlatformWrite(db, (tx) => tx.query(
         `INSERT INTO business_types (key, name_es, name_en, booking_model, staff_label, agent_instructions_es,
                                      agent_instructions_en, defaults, is_active, sort_order, hidden_pages)
          VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8::jsonb, $9, $10, $11::text[]) RETURNING id`,
         [input.key, ...values],
-      );
+      ));
       id = rows[0].id as string;
     }
   } catch (err) {
@@ -117,7 +118,7 @@ export async function deleteBusinessType(db: Db, id: string): Promise<void> {
   if (type.businesses > 0) {
     throw new MerchantError("conflict", "Hay negocios con este rubro: desactívalo en vez de borrarlo", "type_in_use");
   }
-  await db.query("DELETE FROM business_types WHERE id = $1", [id]);
+  await withPlatformWrite(db, (tx) => tx.query("DELETE FROM business_types WHERE id = $1", [id]));
 }
 
 /** El rubro listo para aplicarlo: si sus datos están dañados, falla con un mensaje claro. */
