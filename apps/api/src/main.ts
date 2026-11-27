@@ -119,9 +119,19 @@ async function subscriptionLlm(): Promise<LlmClient> {
     }
     throw err;
   }
-  const { loadAgentSdk, subscriptionLlm: create } = await import("./llm/subscription.js");
+  const { loadAgentSdk, subscriptionLlm: create, AgentSdkMissingError } = await import("./llm/subscription.js");
+  let sdk;
+  try {
+    sdk = await loadAgentSdk();
+  } catch (err) {
+    if (err instanceof AgentSdkMissingError) {
+      console.error(`[config] ${err.message}`);
+      process.exit(1);
+    }
+    throw err;
+  }
   console.info("[llm] Agente con tu suscripción de Claude (solo desarrollo): las llamadas no se facturan ni suman costo");
-  return create({ sdk: await loadAgentSdk(), log });
+  return create({ sdk, log });
 }
 
 const llm = config.anthropic.provider === "suscripcion" ? await subscriptionLlm() : apiKeyLlm();

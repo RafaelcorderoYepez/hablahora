@@ -28,8 +28,25 @@ export interface AgentSdk {
   createSdkMcpServer: typeof createSdkMcpServer;
 }
 
-export async function loadAgentSdk(): Promise<AgentSdk> {
-  const sdk = await import("@anthropic-ai/claude-agent-sdk");
+/** El SDK no está instalado: es dependencia de desarrollo y la imagen de producción no la trae. */
+export class AgentSdkMissingError extends Error {}
+
+/**
+ * Carga el SDK del agente. Es una dependencia de DESARROLLO (solo el modo suscripción la usa, y ese modo no
+ * arranca en un entorno desplegado): si falta, el error dice por qué, en vez de un "módulo no encontrado".
+ */
+export async function loadAgentSdk(importer: () => Promise<typeof import("@anthropic-ai/claude-agent-sdk")> = () => import("@anthropic-ai/claude-agent-sdk")): Promise<AgentSdk> {
+  let sdk;
+  try {
+    sdk = await importer();
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === "ERR_MODULE_NOT_FOUND") {
+      throw new AgentSdkMissingError(
+        "Falta @anthropic-ai/claude-agent-sdk: LLM_PROVEEDOR=suscripcion es solo para desarrollo y esa librería no se instala en producción (npm ci sin --omit=dev). Usa LLM_PROVEEDOR=api_key",
+      );
+    }
+    throw err;
+  }
   return { query: sdk.query, tool: sdk.tool, createSdkMcpServer: sdk.createSdkMcpServer };
 }
 
