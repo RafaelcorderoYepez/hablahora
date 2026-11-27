@@ -48,8 +48,8 @@ El agente usa uno de dos proveedores, según `LLM_PROVEEDOR`:
 ("Unless previously approved, Anthropic does not allow third party developers to offer claude.ai login
 or rate limits for their products, including agents built on the Claude Agent SDK"). La suscripción es
 solo para tus pruebas locales y gasta los límites de tu plan, los mismos que usas en Claude Code. Por
-eso la API **no arranca** con `suscripcion` si `NODE_ENV=production` ni si `CONSOLE_URL` o
-`CHAT_PUBLIC_URL` no apuntan a localhost.
+eso la API **no arranca** con `suscripcion` si `NODE_ENV=production`, si `CONSOLE_URL` o
+`CHAT_PUBLIC_URL` no apuntan a localhost ni si `SENTRY_ENVIRONMENT` declara un entorno desplegado (staging, production…).
 
 Cómo funciona (`apps/api/src/llm/subscription.ts`): un `LlmClient` alternativo con el
 [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk) (devDependency, cargado con `import()`
@@ -446,7 +446,8 @@ cita la fuente cuando el cliente escribe "conocimiento e2e …").
   negocio. Solo `text/html`, `text/plain` y PDF. Un enlace de Google Docs/Sheets/Slides **público** se lee por su
   exportación a texto; uno privado da "El documento no es público". `allowPrivate` (solo desarrollo y tests) abre
   localhost y cualquier puerto; en la API es `KNOWLEDGE_ALLOW_PRIVATE_URLS` y **la API no arranca con ella activa en
-  producción**. `localhost` y `*.localhost` se rechazan además al registrar el enlace.
+  un entorno desplegado** (`NODE_ENV=production`, URLs públicas que no son localhost o `SENTRY_ENVIRONMENT` distinto de
+  development/local/test: los candados no dependen solo de `NODE_ENV`). `localhost` y `*.localhost` se rechazan además al registrar el enlace.
 - **Búsqueda.** Sobre los fragmentos de fuentes `ready` del sitio y de la empresa: los términos de la pregunta (letras y
   dígitos normalizados, sin acentos, hasta 12) se combinan con OR y prefijo (`tok:*`) en `spanish` e `english`, se ordena
   por `ts_rank_cd` y salen hasta 5 pasajes de ≤ 1.200 caracteres con el título de su fuente. La consulta solo lleva esos
@@ -486,7 +487,7 @@ El procesamiento corre en `BackgroundTasks` y **nunca tumba el proceso**: lo que
   que ya tocan (`syncDue`). El temporizador no mantiene vivo el proceso, una pasada no se pisa con la anterior, los errores
   se registran sin lanzar, y se detiene al apagar. Con una sola instancia alcanza; con varias, pasar a pg-boss.
 - **Variable de entorno.** `KNOWLEDGE_ALLOW_PRIVATE_URLS` (por defecto `false`): permite enlaces a localhost, redes
-  privadas y cualquier puerto. Solo desarrollo y tests; **la API se niega a arrancar con ella en producción**.
+  privadas y cualquier puerto. Solo desarrollo y tests; **la API se niega a arrancar con ella en un entorno desplegado** (mismas señales que el candado de la suscripción).
 - **Herramienta del agente.** `search_business_info { query }` (1 a 300 caracteres), en todos los modelos de reserva y los
   dos canales, y **solo si el negocio tiene al menos una fuente utilizable para ese sitio** (las suyas o las de toda la
   empresa). Recibe únicamente la pregunta: negocio y sitio salen de la conversación. Devuelve

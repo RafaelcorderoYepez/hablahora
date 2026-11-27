@@ -71,6 +71,13 @@ describe("agente con la suscripción de Claude (solo desarrollo)", () => {
     ]);
   });
 
+  it("tampoco si SENTRY_ENVIRONMENT declara un entorno desplegado", () => {
+    expect(problems({ ...SUB, SENTRY_ENVIRONMENT: "staging" })).toEqual([
+      "LLM_PROVEEDOR=suscripcion es solo para desarrollo local: SENTRY_ENVIRONMENT=staging",
+    ]);
+    expect(problems({ ...SUB, SENTRY_ENVIRONMENT: "development" })).toEqual([]);
+  });
+
   it("un proveedor desconocido no arranca", () => {
     expect(problems({ ...BASE, LLM_PROVEEDOR: "gratis" })).toEqual(["LLM_PROVEEDOR debe ser api_key o suscripcion"]);
   });
@@ -94,9 +101,30 @@ describe("base de conocimiento: direcciones privadas (KNOWLEDGE_ALLOW_PRIVATE_UR
 
   it("en producción la API no arranca con ella activa", () => {
     for (const v of ["true", "1"]) {
-      expect(problems({ ...PROD, KNOWLEDGE_ALLOW_PRIVATE_URLS: v })).toEqual([expect.stringMatching(/^KNOWLEDGE_ALLOW_PRIVATE_URLS=true no se permite en producción/)]);
+      expect(problems({ ...PROD, KNOWLEDGE_ALLOW_PRIVATE_URLS: v })).toEqual([
+        expect.stringMatching(/^KNOWLEDGE_ALLOW_PRIVATE_URLS=true no se permite en un entorno desplegado \(NODE_ENV=production\)/),
+      ]);
     }
     expect(problems({ ...PROD, KNOWLEDGE_ALLOW_PRIVATE_URLS: "quizá" })).toHaveLength(1);
+  });
+
+  it("tampoco en un staging con otro NODE_ENV: lo delatan las URLs públicas o SENTRY_ENVIRONMENT", () => {
+    const ON = { KNOWLEDGE_ALLOW_PRIVATE_URLS: "true" };
+    // NODE_ENV de desarrollo, pero la consola o el chat están en un dominio público
+    expect(problems({ ...BASE, ...ON, CONSOLE_URL: "https://app.staging.hablahora.test" })).toEqual([
+      expect.stringMatching(/\(CONSOLE_URL no apunta a localhost\)/),
+    ]);
+    expect(problems({ ...BASE, ...ON, CHAT_PUBLIC_URL: "https://chat.staging.hablahora.test" })).toEqual([
+      expect.stringMatching(/\(CHAT_PUBLIC_URL no apunta a localhost\)/),
+    ]);
+    // URLs locales pero se declara un entorno desplegado
+    for (const env of ["staging", "production", "Preview"]) {
+      expect(problems({ ...BASE, ...ON, SENTRY_ENVIRONMENT: env })).toEqual([expect.stringMatching(/\(SENTRY_ENVIRONMENT=/)]);
+    }
+    // un entorno local declarado sigue pudiendo usarla
+    for (const env of ["development", "local", "test"]) {
+      expect(problems({ ...BASE, ...ON, SENTRY_ENVIRONMENT: env })).toEqual([]);
+    }
   });
 });
 
