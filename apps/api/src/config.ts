@@ -105,6 +105,20 @@ const originOf = (u: string) => new URL(u).origin;
 const isLocalUrl = (u: string) => ["localhost", "127.0.0.1", "[::1]"].includes(new URL(u).hostname);
 const hostOf = (u: string) => new URL(u).host;
 
+/**
+ * ¿Parece un entorno desplegado (staging o producción) y no la máquina del desarrollador? Los candados de
+ * las opciones solo para desarrollo no dependen de NODE_ENV (un staging puede arrancar con otro valor):
+ * basta una señal. Devuelve el motivo o null.
+ */
+function deployedReason(e: { NODE_ENV: string; CONSOLE_URL: string; CHAT_PUBLIC_URL: string; SENTRY_ENVIRONMENT?: string }): string | null {
+  if (e.NODE_ENV === "production") return "NODE_ENV=production";
+  if (!isLocalUrl(e.CONSOLE_URL)) return "CONSOLE_URL no apunta a localhost";
+  if (!isLocalUrl(e.CHAT_PUBLIC_URL)) return "CHAT_PUBLIC_URL no apunta a localhost";
+  const env = e.SENTRY_ENVIRONMENT?.trim().toLowerCase();
+  if (env && !["development", "dev", "local", "test"].includes(env)) return `SENTRY_ENVIRONMENT=${e.SENTRY_ENVIRONMENT}`;
+  return null;
+}
+
 /** Lee y valida la configuración; lanza ConfigError con todos los problemas juntos. */
 export function loadConfig(source: Record<string, string | undefined> = process.env): Config {
   // las variables vacías cuentan como no definidas (así un .env con `CLAVE=` no rompe los valores por defecto)
@@ -132,19 +146,22 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     ] as const) {
       if (!isLocalUrl(value)) problems.push(`LLM_PROVEEDOR=suscripcion es solo para desarrollo local: ${name} debe apuntar a localhost`);
     }
+    const sentryEnv = deployedReason({ ...e, NODE_ENV: "development", CONSOLE_URL: "http://localhost", CHAT_PUBLIC_URL: "http://localhost" });
+    if (sentryEnv) problems.push(`LLM_PROVEEDOR=suscripcion es solo para desarrollo local: ${sentryEnv}`);
     if (e.ANTHROPIC_API_KEY) {
       warnings.push("ANTHROPIC_API_KEY está definida pero no se usa: el agente usa tu sesión de Claude Code (LLM_PROVEEDOR=suscripcion)");
     }
   }
 
   const allowPrivateUrls = e.KNOWLEDGE_ALLOW_PRIVATE_URLS ?? false;
-  if (allowPrivateUrls && production) {
+  const deployed = deployedReason(e);
+  if (allowPrivateUrls && deployed) {
     // abriría la red interna del servidor (metadatos del hosting, base de datos) a quien cargue un enlace
     problems.push(
-      "KNOWLEDGE_ALLOW_PRIVATE_URLS=true no se permite en producción: dejaría que un enlace de la base de conocimiento lea la red interna del servidor. Quítala o ponla en false",
+      `KNOWLEDGE_ALLOW_PRIVATE_URLS=true no se permite en un entorno desplegado (${deployed}): dejaría que un enlace de la base de conocimiento lea la red interna del servidor. Quítala o ponla en false`,
     );
   }
-  if (allowPrivateUrls && !production) {
+  if (allowPrivateUrls && !deployed) {
     warnings.push("KNOWLEDGE_ALLOW_PRIVATE_URLS está activa: los enlaces de la base de conocimiento pueden apuntar a localhost y redes privadas (solo desarrollo)");
   }
 
