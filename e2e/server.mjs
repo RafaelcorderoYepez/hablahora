@@ -9,7 +9,7 @@ import { createServer } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
-import { AgentRunner, BookingService, KnowledgeService, MemoryEmailSender, WebChatProcessor } from "@hablahora/core";
+import { AgentRunner, BookingService, KnowledgeService, MemoryEmailSender, OrderService, WebChatProcessor } from "@hablahora/core";
 import { migrate, seedAuroraNorte, seedSalonAurora, AURORA } from "@hablahora/db";
 import { createAuth } from "../apps/api/dist/auth.js";
 import { createBusiness } from "../apps/api/dist/business-create.js";
@@ -17,6 +17,7 @@ import { DEV_PASSWORD, seedAuroraUsers } from "../apps/api/dist/seed-users.js";
 import { buildServer } from "../apps/api/dist/server.js";
 import { fichaRule } from "./ficha-rule.mjs";
 import { knowledgeRule } from "./knowledge-rule.mjs";
+import { orderRule } from "./order-rule.mjs";
 
 export const E2E_PORT = Number(process.env.E2E_PORT ?? 4319);
 export const E2E_FIXTURE_PORT = Number(process.env.E2E_FIXTURE_PORT ?? 4320); // página local que lee el e2e de la base de conocimiento
@@ -119,6 +120,12 @@ const llm = async (params, opts) => {
     if ("text" in knowledgeStep) return text(knowledgeStep.text);
     return reply([{ type: "tool_use", id: `toolu_e2e_${++seq}`, name: knowledgeStep.tool.name, input: knowledgeStep.tool.input }], "tool_use");
   }
+  // pedidos: si la herramienta está disponible y el cliente usa la marca, arma el pedido de retiro y lo confirma tras el "sí"
+  const orderStep = orderRule(params, askedText);
+  if (orderStep) {
+    if ("text" in orderStep) return text(orderStep.text);
+    return reply([{ type: "tool_use", id: `toolu_e2e_${++seq}`, name: orderStep.tool.name, input: orderStep.tool.input }], "tool_use");
+  }
   // ficha del sitio y notas de la empresa: repite lo que recibió en el prompt de sistema
   const fichaStep = fichaRule(params, askedText);
   if (fichaStep) return text(fichaStep.text);
@@ -184,7 +191,9 @@ const fixture = createServer((req, res) => {
 });
 await new Promise((ok) => fixture.listen(E2E_FIXTURE_PORT, "127.0.0.1", ok));
 const knowledge = new KnowledgeService({ db, allowPrivateUrls: true });
-const runner = new AgentRunner({ db, bookings: new BookingService(db), knowledge, chatPublicURL: `http://${chatHost}`, model: "claude-sonnet-5-5", llm });
+// pedidos: sin avisos por correo en los e2e (los de la consola de reservas tampoco los usan)
+const orders = new OrderService({ db });
+const runner = new AgentRunner({ db, bookings: new BookingService(db), knowledge, orders, chatPublicURL: `http://${chatHost}`, model: "claude-sonnet-5-5", llm });
 const { app } = buildServer({
   webChat: new WebChatProcessor({ db, runner, log: { info() {}, warn() {}, error: console.error } }),
   auth: { auth, authDb, db, trustedOrigins: [consoleURL], chatPublicURL: `http://${chatHost}`, consoleURL, knowledge },

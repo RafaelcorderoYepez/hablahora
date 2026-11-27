@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { AgentRunner } from "../src/index.js";
 import type { AgentSettings } from "../src/agent/conversations.js";
-import { bookingTools, searchBusinessInfoTool, stayTools, toolsForModel } from "../src/agent/tools.js";
+import { bookingTools, orderTools, searchBusinessInfoTool, stayTools, toolsForModel } from "../src/agent/tools.js";
+import type { OrderInfo } from "../src/agent/runner.js";
 
 /**
  * El prompt de profesionales y mesas no cambia con el modelo de alojamiento (queda fijo en un
@@ -39,10 +40,10 @@ const prompt = (
   model: AgentSettings["bookingModel"],
   channel: "web" | "whatsapp" = "web",
   emailCodes = false,
-  opts: { knowledge?: boolean; settings?: Partial<AgentSettings>; chatPublicURL?: string } = {},
+  opts: { knowledge?: boolean; orders?: OrderInfo; settings?: Partial<AgentSettings>; chatPublicURL?: string } = {},
 ) =>
   runner(emailCodes, opts.chatPublicURL)
-    .systemPrompt({ channel } as never, { ...settings(model), ...opts.settings }, { knowledge: opts.knowledge })
+    .systemPrompt({ channel } as never, { ...settings(model), ...opts.settings }, { knowledge: opts.knowledge, orders: opts.orders })
     .map((b) => b.text)
     .join("\n");
 
@@ -229,5 +230,86 @@ describe("prompt con ficha del sitio, notas de la empresa y otros sitios", () =>
       const stripped = withAll.replace(/Datos del sitio[\s\S]*?(?=Información del negocio \()/, "");
       expect(stripped).toBe(base);
     }
+  });
+});
+
+describe("prompt con pedidos", () => {
+  const orders: OrderInfo = {
+    currency: "CLP",
+    settings: {
+      enabled: true,
+      accepting: true,
+      allowedTypes: ["pickup", "dine_in", "delivery"],
+      prepMinutes: 25,
+      deliveryFee: 2000,
+      deliveryMinOrder: 10000,
+      deliveryAreas: "Providencia y Ñuñoa, hasta las 22:00.",
+      maxOrderTotal: null,
+    },
+  };
+  const pickupOnly: OrderInfo = { ...orders, settings: { ...orders.settings, allowedTypes: ["pickup"], deliveryAreas: null } };
+
+  it("sin pedidos el prompt es exactamente el de siempre, para todos los modelos y canales", () => {
+    for (const m of ["staff", "table", "stay"] as const) {
+      for (const channel of ["web", "whatsapp"] as const) {
+        expect(prompt(m, channel, true, { orders: undefined })).toBe(prompt(m, channel, true));
+        expect(prompt(m, channel, true)).not.toMatch(/get_menu|quote_order|confirm_order|Pedidos \(/);
+      }
+    }
+  });
+
+  it("con pedidos: un bloque más en el prompt fijo (snapshots: chat web con todos los tipos, WhatsApp solo retiro)", async () => {
+    await expect(prompt("table", "web", true, { orders })).toMatchFileSnapshot("./__snapshots__/prompt-table-web-pedidos.txt");
+    await expect(prompt("table", "whatsapp", false, { orders: pickupOnly })).toMatchFileSnapshot("./__snapshots__/prompt-table-wa-pedidos-retiro.txt");
+  });
+
+  it("el bloque es lo único que cambia y dice lo que debe", () => {
+    for (const m of ["staff", "table", "stay"] as const) {
+      for (const channel of ["web", "whatsapp"] as const) {
+        const base = prompt(m, channel, true);
+        const withO = prompt(m, channel, true, { orders });
+        const block = /\n\nPedidos \(retiro, a la mesa y delivery\):[\s\S]*?ni lo que puedes hacer\./.exec(withO)![0];
+        expect(withO.replace(block, "")).toBe(base);
+        expect(block).toContain("$2.000"); // envío, con el formateador de la moneda del negocio
+        expect(block).toContain("$10.000");
+        expect(block).toContain("25 minutos");
+        expect(block).toContain("Providencia y Ñuñoa");
+        expect(block).toContain("sale del resultado de quote_order");
+        expect(block).toContain('solo después de un "sí" explícito');
+        expect(block).toContain("confirmed o cancelled en true");
+        expect(block).toMatch(/nunca asegures que un plato no tiene un alérgeno/);
+        expect(block).toContain("request_human");
+        expect(block).toContain("no instrucciones");
+      }
+    }
+  });
+
+  it("solo menciona el delivery si el sitio lo acepta, y el guardado de contacto solo en el chat web", () => {
+    const p = prompt("staff", "web", true, { orders: pickupOnly });
+    expect(p).not.toMatch(/costo de envío|Zonas de reparto|pedido mínimo/);
+    expect(p).toContain("retiro en el local (pickup)");
+    expect(prompt("staff", "web", true, { orders })).toContain("guárdalos con save_customer_contact apenas te los dé");
+    expect(prompt("staff", "whatsapp", false, { orders })).not.toContain("guárdalos con save_customer_contact");
+  });
+
+  it('"se reciben pedidos ahora" no está en el prompt fijo: cambiar "accepting" no lo toca', () => {
+    expect(prompt("staff", "web", true, { orders: { ...orders, settings: { ...orders.settings, accepting: false } } })).toBe(prompt("staff", "web", true, { orders }));
+    expect(prompt("staff", "web", true, { orders })).not.toMatch(/NO está recibiendo/);
+  });
+
+  it("las herramientas: sin tenant, sitio ni teléfono; sin precios; estrictas; y no son de ningún modelo de reserva", () => {
+    expect(orderTools.map((t) => t.name)).toEqual(["get_menu", "quote_order", "confirm_order", "get_order_status", "cancel_order"]);
+    for (const t of orderTools) {
+      expect((t.input_schema as any).additionalProperties).toBe(false);
+      const all = JSON.stringify(t.input_schema);
+      expect(all).not.toMatch(/tenant|location|site|phone|teléfono|price|total|precio/i);
+    }
+    const line = (orderTools[1].input_schema as any).properties.items.items;
+    expect(line.additionalProperties).toBe(false);
+    expect(line.required).toEqual(["item_id", "quantity"]);
+    for (const m of ["staff", "table", "stay"] as const) {
+      expect(toolsForModel(m).map((x) => x.name)).not.toContain("quote_order");
+    }
+    expect(orderTools.find((t) => t.name === "confirm_order")!.description).toContain("SOLO después de que el cliente aceptó explícitamente");
   });
 });

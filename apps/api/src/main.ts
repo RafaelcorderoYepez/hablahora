@@ -10,6 +10,7 @@ import {
   InboundProcessor,
   KnowledgeService,
   LogEmailSender,
+  OrderService,
   organizationLocale,
   PostmarkEmailSender,
   WebChatProcessor,
@@ -22,6 +23,8 @@ import { bookingNotifier } from "./booking-notify.js";
 import { handoffNotifier } from "./handoff-notify.js";
 import { startKnowledgeJob } from "./knowledge-jobs.js";
 import { initMonitoring } from "./monitoring.js";
+import { orderNotifier } from "./order-notify.js";
+import { startOrderExpiryJob } from "./order-jobs.js";
 import { usageNotifier } from "./usage-notify.js";
 import { buildServer } from "./server.js";
 
@@ -75,6 +78,8 @@ const knowledge = new KnowledgeService({
 });
 const notifyHandoff = handoffNotifier({ db, authDb, email, consoleURL, log });
 const bookings = new BookingService(db, undefined, bookingNotifier({ db, authDb, email, consoleURL, log }));
+// pedidos: aviso por correo a los administradores (pedido nuevo) y al cliente (listo o cancelado)
+const orders = new OrderService({ db, onChange: orderNotifier({ db, authDb, email, consoleURL, log }) });
 for (const warning of config.warnings) console.warn(`[config] ${warning}`);
 
 /** El modelo vía la API de Anthropic con ANTHROPIC_API_KEY (producción, staging y desarrollo por defecto). */
@@ -142,6 +147,7 @@ const runner = new AgentRunner({
   emailCodes: new EmailCodeService({ db, email }),
   llm,
   knowledge,
+  orders,
   chatPublicURL,
   // el de la plataforma o el del negocio, si los fijaron desde la consola del owner, tienen prioridad
   model: serverModel,
@@ -213,11 +219,15 @@ const expiry = setInterval(() => {
   db.query("SELECT expire_stale_holds()").catch((err) => app.log.error({ err }, "expire_stale_holds falló"));
 }, 60_000);
 
+// Pedidos: los borradores sin confirmar vencen (cada minuto, como los apartados).
+const orderJob = startOrderExpiryJob({ orders, log: { error: (err, message) => app.log.error({ err }, message) }, background });
+
 // Base de conocimiento: al arrancar, lo atascado en "processing"; cada hora, también los enlaces que ya tocan.
 const knowledgeJob = startKnowledgeJob({ knowledge, log: { error: (err, message) => app.log.error({ err }, message) }, background });
 
 const shutdown = async () => {
   clearInterval(expiry);
+  orderJob.stop();
   knowledgeJob.stop();
   await app.close(); // espera a que terminen las conversaciones en curso
   await db.end();

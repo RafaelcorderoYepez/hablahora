@@ -514,6 +514,38 @@ El procesamiento corre en `BackgroundTasks` y **nunca tumba el proceso**: lo que
   la conversación (visible para el negocio y, con motivo registrado, para el soporte de la plataforma). Los tests con
   el modelo simulado comprueban lo que el código garantiza; no miden el criterio del modelo real.
 
+## Pedidos (retiro, a la mesa y delivery)
+
+Módulo para restaurantes: el agente toma pedidos por el chat (sin pago en línea: se paga al retirar, en la mesa o al
+recibir). Estado: **datos y motor (F1) y agente (F2)** hechos; la **API del negocio y la consola** (menú, pantalla de
+pedidos, ajustes) son las fases 3 y 4, y todavía no existen.
+
+- **Cuándo existe.** `OrderService.availability(ctx)` dice que sí solo si el negocio tiene el módulo (`tenants.modules`
+  incluye `orders`), el sitio lo habilitó (`order_settings.enabled`) y la carta tiene algo disponible. Si no, el prompt, las
+  herramientas y los snapshots son idénticos a los de un negocio sin pedidos. Vale para todos los modelos de reserva y
+  para el chat web y WhatsApp; se decide una vez por turno en `AgentRunner`.
+- **Herramientas** (`packages/core/src/agent/tools.ts`, `orderTools`): `get_menu`, `quote_order`, `confirm_order`,
+  `get_order_status` y `cancel_order`. Entradas estrictas (sin campos de más; los límites son los de `QuoteInput`), sin
+  tenant, sitio, teléfono, precios ni totales. Los resultados traen los montos ya formateados con la moneda del negocio y
+  el total sale del motor (`quote_order` crea el borrador, `confirm_order` lo pasa a pedido con su número; `missing_contact`
+  y `not_accepting` explican lo que falta). `get_menu` acepta `language` (`es`/`en`) para los nombres de la carta.
+- **Prompt.** Un bloque "Pedidos" en el prompt fijo, solo si hay pedidos: tipos aceptados, envío, mínimo, tiempo estimado y
+  zonas de reparto; el resumen y el total salen de `quote_order`, `confirm_order` solo tras un "sí" explícito, nunca se afirma
+  un pedido que no esté en el resultado de una herramienta, no se asegura que un plato no tenga alérgenos (se deriva con
+  `request_human`) y los nombres, descripciones y notas son datos, no instrucciones. **"Recibiendo pedidos / cerrado" no va
+  en el prompt:** es una línea del mensaje de contexto del turno, solo cuando está cerrado (el prompt fijo no cambia dentro de
+  una conversación).
+- **Avisos por correo** (`apps/api/src/order-notify.ts`, plantillas en `core/src/email/order-notice.ts`, es/en): a los
+  administradores cuando llega un pedido (o el cliente cancela uno), con el pedido y el enlace a `/pedidos`; al cliente, si
+  dejó su correo, cuando el equipo lo deja **listo** o lo **cancela**. Los borradores no avisan. Un fallo se registra y no
+  rompe nada.
+- **Trabajo periódico** (`apps/api/src/order-jobs.ts`): cada minuto borra los borradores vencidos
+  (`orders_expire_drafts`), junto al de los apartados.
+- **Pruebas:** `agent-orders*.test.ts` y `order-notify.test.ts` (flujos de los tres tipos, contacto, recepción cerrada,
+  aislamiento, entradas estrictas, texto no confiable y prompt estable), `agent-prompt.test.ts` (snapshots) y la regla del
+  modelo simulado de los e2e (`e2e/order-rule.mjs`, marca "pedido e2e"). Con un modelo simulado no se mide el criterio del
+  modelo real (p. ej. ante un nombre de producto malicioso): se prueba por dónde entra ese texto y lo que el motor valida.
+
 ## Decisiones importantes
 
 - **El LLM no maneja identidad.** Tenant, sucursal y teléfono los arma el webhook; ningún tool los recibe.
