@@ -39,7 +39,9 @@ marcarlo al terminar. No construir nada que el plan deje para después.
 - **La lógica de negocio vive en el backend.** El modelo decide qué hacer; disponibilidad,
   validaciones y totales los calcula el código y se exponen como tools.
 - **Sin doble reserva por construcción:** restricción `EXCLUDE` en `booking_resources`.
-  `hold_slot` reintenta con el siguiente recurso al capturar `23P01`.
+  `hold_slot` reintenta con el siguiente recurso al capturar `23P01` **o `40P01`** (`isBookingConflict`: dos inserciones que
+  se pisan pueden terminar en interbloqueo en vez de choque, y Postgres aborta a una; se deshace con el SAVEPOINT). Las
+  escrituras de estadías de un sitio se serializan con `lockStays` (candado de aviso por sitio).
 - **Flujo de reserva en el chat:** check_availability → el cliente elige → hold_slot
   (TTL ~5 min) → resumen → confirm_booking solo tras un "sí" explícito.
 - **Día de servicio:** un turno que cruza medianoche pertenece al día en que abre.

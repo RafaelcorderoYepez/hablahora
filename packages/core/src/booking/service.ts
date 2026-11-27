@@ -18,7 +18,7 @@ import {
   type FullPolicy,
   type ServiceRow,
 } from "../db/repository.js";
-import { isExclusionViolation, savepoint, withTenant, type Db, type Tx } from "../db/tenant.js";
+import { isBookingConflict, savepoint, withTenant, type Db, type Tx } from "../db/tenant.js";
 import { findAvailableSlots, serviceDurationMin } from "../slots.js";
 import {
   addDays as addDaysIso,
@@ -452,7 +452,7 @@ export class BookingService {
             },
           };
         } catch (err) {
-          if (!isExclusionViolation(err)) throw err;
+          if (!isBookingConflict(err)) throw err;
           // otro cliente tomó este recurso en el intervalo: probar el siguiente
         }
       }
@@ -597,7 +597,7 @@ export class BookingService {
           await logEvent(tx, ctx, newId, "rescheduled_from", { old_booking_id: old.id });
           return { ok: true, booking: await this.view(tx, newId), previousBookingId: old.id };
         } catch (err) {
-          if (!isExclusionViolation(err)) throw err;
+          if (!isBookingConflict(err)) throw err;
         }
       }
       return giveUp("slot_taken");
@@ -715,7 +715,7 @@ export class BookingService {
           });
           return { ok: true, booking: await this.view(tx, id), notice: await customerNotice(tx, id) };
         } catch (err) {
-          if (!isExclusionViolation(err)) throw err;
+          if (!isBookingConflict(err)) throw err;
         }
       }
       return { ok: false, reason: "slot_taken" };
@@ -838,7 +838,7 @@ export class BookingService {
           await logEvent(tx, ctx, newId, "rescheduled_from", { old_booking_id: old.id, outside_hours: !!input.outsideHours });
           return { ok: true, booking: await this.view(tx, newId), notice: await customerNotice(tx, newId) };
         } catch (err) {
-          if (!isExclusionViolation(err)) throw err;
+          if (!isBookingConflict(err)) throw err;
         }
       }
       return giveUp("slot_taken");
@@ -964,7 +964,7 @@ export class BookingService {
       }
       const guestName = await guestNameFor(tx, customerId, input.customerName);
 
-      const loaded = await this.loadStay(tx, ctx.locationId, input.serviceId, input.checkIn, input.checkOut, now);
+      const loaded = await this.loadStay(tx, ctx.locationId, input.serviceId, input.checkIn, input.checkOut, now, { lock: true });
       const baseQuery: StayQuery = { ...loaded.query, checkIn: input.checkIn, checkOut: input.checkOut, guests: input.guests };
       const result = findAvailableRooms(baseQuery);
       if (!result.stay) return { ok: false, reason: result.reason ?? "fully_booked", alternatives: result.alternatives };
@@ -990,7 +990,7 @@ export class BookingService {
           );
           return { ok: true, booking: await this.view(tx, bookingId) };
         } catch (err) {
-          if (!isExclusionViolation(err)) throw err;
+          if (!isBookingConflict(err)) throw err;
           // otro cliente tomó esta habitación en esas noches: probar la siguiente
         }
       }
@@ -1034,7 +1034,7 @@ export class BookingService {
         return { ok: false as const, reason, alternatives };
       };
 
-      const loaded = await this.loadStay(tx, old.location_id, old.service_id, input.checkIn, input.checkOut, now);
+      const loaded = await this.loadStay(tx, old.location_id, old.service_id, input.checkIn, input.checkOut, now, { lock: true });
       const baseQuery: StayQuery = { ...loaded.query, checkIn: input.checkIn, checkOut: input.checkOut, guests };
       const found = findAvailableRooms(baseQuery);
       if (!found.stay) return giveUp(found.reason ?? "fully_booked", found.alternatives);
@@ -1067,7 +1067,7 @@ export class BookingService {
           await logEvent(tx, ctx, newId, "rescheduled_from", { old_booking_id: old.id });
           return { ok: true, booking: await this.view(tx, newId), previousBookingId: old.id };
         } catch (err) {
-          if (!isExclusionViolation(err)) throw err;
+          if (!isBookingConflict(err)) throw err;
         }
       }
       const fresh = findAvailableRooms({ ...baseQuery, busy: await getStayBusy(tx, old.location_id, loaded.stayRange, now) });
@@ -1094,7 +1094,7 @@ export class BookingService {
       const customerId = await staffCustomer(tx, s.tenantId, input.customer);
       if (!customerId) return { ok: false, reason: "invalid_customer" };
 
-      const loaded = await this.loadStay(tx, s.locationId, input.serviceId, input.checkIn, input.checkOut, now);
+      const loaded = await this.loadStay(tx, s.locationId, input.serviceId, input.checkIn, input.checkOut, now, { lock: true });
       const placed = this.placeStayForStaff(loaded, input, now);
       if (!placed.ok) return placed;
 
@@ -1120,7 +1120,7 @@ export class BookingService {
           });
           return { ok: true, booking: await this.view(tx, id), notice: await customerNotice(tx, id) };
         } catch (err) {
-          if (!isExclusionViolation(err)) throw err;
+          if (!isBookingConflict(err)) throw err;
         }
       }
       return { ok: false, reason: "slot_taken" };
@@ -1151,7 +1151,7 @@ export class BookingService {
         await tx.query("ROLLBACK TO SAVEPOINT staff_move"); // la reserva original queda intacta
         return { ok: false as const, reason };
       };
-      const loaded = await this.loadStay(tx, old.location_id, old.service_id, input.checkIn, input.checkOut, now);
+      const loaded = await this.loadStay(tx, old.location_id, old.service_id, input.checkIn, input.checkOut, now, { lock: true });
       const guests: number = input.guests ?? old.party_size;
       const placed = this.placeStayForStaff(loaded, { ...input, guests }, now);
       if (!placed.ok) return giveUp(placed.reason);
@@ -1184,7 +1184,7 @@ export class BookingService {
           await logEvent(tx, ctx, newId, "rescheduled_from", { old_booking_id: old.id });
           return { ok: true, booking: await this.view(tx, newId), notice: await customerNotice(tx, newId) };
         } catch (err) {
-          if (!isExclusionViolation(err)) throw err;
+          if (!isBookingConflict(err)) throw err;
         }
       }
       return giveUp("slot_taken");
@@ -1314,7 +1314,17 @@ export class BookingService {
    * salida), habitaciones, cierres y ocupación. El rango cubre las fechas pedidas y las
    * alternativas (una semana más).
    */
-  private async loadStay(tx: Tx, locationId: string, serviceId: string, checkIn: string, checkOut: string, now: Date) {
+  private async loadStay(
+    tx: Tx,
+    locationId: string,
+    serviceId: string,
+    checkIn: string,
+    checkOut: string,
+    now: Date,
+    /** true en los caminos que escriben una estadía: serializa las escrituras del sitio (ver `lockStays`) */
+    opts: { lock?: boolean } = {},
+  ) {
+    if (opts.lock) await lockStays(tx, locationId);
     const timezone = await getLocationTimezone(tx, locationId);
     if (!timezone) throw new BookingError("location_not_found", "Sucursal no encontrada");
     if (!UUID.test(serviceId)) throw new BookingError("service_not_found", "Servicio no encontrado");
@@ -1776,6 +1786,18 @@ async function customerNotice(tx: Tx, bookingId: string): Promise<CustomerNotice
  * falta un segundo candado (si hiciera falta, se tomarían en orden de clave para no
  * producir interbloqueos). La clave solo lleva ids y fechas generados por el servidor.
  */
+/**
+ * Serializa las escrituras de estadías de un sitio. Dos clientes que apartan las mismas noches prueban las
+ * habitaciones en el mismo orden, pero la EXCLUDE (gist) hace que quien inserta espere al otro: si uno se
+ * queda con la habitación A y el otro con la B y luego cada uno quiere la del otro, Postgres detecta un
+ * interbloqueo (40P01) y aborta a uno con un error. Con este candado la búsqueda y el insert de cada
+ * estadía van de a uno por sitio (se libera al terminar la transacción); la EXCLUDE sigue siendo la red
+ * de seguridad. La clave solo lleva el id del sitio, generado por el servidor.
+ */
+export async function lockStays(tx: Tx, locationId: string): Promise<void> {
+  await tx.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`stay:${locationId}`]);
+}
+
 export async function lockPacing(tx: Tx, locationId: string, policy: FullPolicy, date: string): Promise<void> {
   if (policy.pacingMaxCovers == null) return;
   await tx.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`pacing:${locationId}:${date}`]);
