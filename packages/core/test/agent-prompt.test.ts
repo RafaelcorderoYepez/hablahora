@@ -26,15 +26,22 @@ const settings = (bookingModel: AgentSettings["bookingModel"]): AgentSettings =>
   model: null,
 });
 
-const runner = (emailCodes = false) =>
-  new AgentRunner({ db: undefined as never, bookings: undefined as never, llm: undefined as never, model: "x", emailCodes: emailCodes ? ({} as never) : undefined });
+const runner = (emailCodes = false, chatPublicURL?: string) =>
+  new AgentRunner({
+    db: undefined as never,
+    bookings: undefined as never,
+    llm: undefined as never,
+    model: "x",
+    emailCodes: emailCodes ? ({} as never) : undefined,
+    chatPublicURL,
+  });
 const prompt = (
   model: AgentSettings["bookingModel"],
   channel: "web" | "whatsapp" = "web",
   emailCodes = false,
-  opts: { knowledge?: boolean; settings?: Partial<AgentSettings> } = {},
+  opts: { knowledge?: boolean; settings?: Partial<AgentSettings>; chatPublicURL?: string } = {},
 ) =>
-  runner(emailCodes)
+  runner(emailCodes, opts.chatPublicURL)
     .systemPrompt({ channel } as never, { ...settings(model), ...opts.settings }, { knowledge: opts.knowledge })
     .map((b) => b.text)
     .join("\n");
@@ -145,5 +152,82 @@ describe("prompt con fuentes de conocimiento", () => {
     expect(t.input_schema.properties.query).toMatchObject({ type: "string", minLength: 1, maxLength: 300 });
     // no forma parte de las herramientas fijas de ningún modelo de reserva
     for (const m of ["staff", "table", "stay"] as const) expect(toolsForModel(m).map((x) => x.name)).not.toContain(t.name);
+  });
+});
+
+describe("prompt con ficha del sitio, notas de la empresa y otros sitios", () => {
+  const ficha: Partial<AgentSettings> = {
+    address: "Av. Providencia 1234, Santiago",
+    phone: "+56 2 2345 6789",
+    directions: "A una cuadra del metro Los Leones.",
+    parking: "Estacionamiento gratis para clientes.",
+    publicHours: "Lunes a sábado, 9 a 19 h.",
+    website: "https://aurora.example",
+    social: "@salonaurora",
+  };
+  const company = { companyInstructions: "Aceptamos todas las tarjetas en todos los sitios." };
+  const siblings = {
+    siblings: [
+      { name: "Aurora Norte", address: "Av. Recoleta 456", phone: "+56 2 2999 0000", chatSlug: "aurora-norte" },
+      { name: "Aurora Sur", address: null, phone: null, chatSlug: null },
+    ],
+  };
+  const URL = "https://chat.hablahora.test/";
+
+  it("campos vacíos o ausentes no cambian el prompt de siempre", () => {
+    const base = prompt("staff", "web", true);
+    const empty = { address: "  ", phone: null, companyInstructions: "", companyInstructionsEn: " ", siblings: [] };
+    expect(prompt("staff", "web", true, { settings: empty })).toBe(base);
+    expect(prompt("staff", "web", true, { settings: empty, chatPublicURL: URL })).toBe(base);
+  });
+
+  it("solo la ficha (snapshot)", async () => {
+    const p = prompt("staff", "web", true, { settings: ficha });
+    await expect(p).toMatchFileSnapshot("./__snapshots__/prompt-staff-web-ficha.txt");
+    expect(p).toContain("- Estacionamiento: Estacionamiento gratis para clientes.");
+    expect(p).toContain("tradúcelos");
+    expect(p).not.toContain("Otros sitios de la empresa");
+    expect(p).not.toContain("Información de la empresa");
+  });
+
+  it("solo los campos que existen aparecen", () => {
+    const p = prompt("staff", "web", true, { settings: { phone: "123" } });
+    expect(p).toContain("- Teléfono: 123");
+    expect(p).not.toMatch(/- (Dirección|Cómo llegar|Estacionamiento|Sitio web|Redes):/);
+  });
+
+  it("solo notas de la empresa (snapshot): van antes de las notas del sitio, el inglés tal cual", async () => {
+    const p = prompt("staff", "web", true, { settings: company });
+    await expect(p).toMatchFileSnapshot("./__snapshots__/prompt-staff-web-empresa.txt");
+    expect(p.indexOf("Información de la empresa")).toBeLessThan(p.indexOf("Información del negocio (Rubro de prueba)"));
+    expect(p).not.toContain("Datos del sitio");
+    const en = prompt("staff", "web", true, { settings: { ...company, companyInstructionsEn: "We take all cards." } });
+    expect(en).toContain("Información de la empresa en inglés (úsala tal cual con clientes que escriben en inglés):\nWe take all cards.");
+  });
+
+  it("otros sitios (snapshot): enlaces con chatPublicURL y la regla de no operar en ellos", async () => {
+    const p = prompt("staff", "web", true, { settings: siblings, chatPublicURL: URL });
+    await expect(p).toMatchFileSnapshot("./__snapshots__/prompt-staff-web-sitios.txt");
+    expect(p).toContain("- Aurora Norte (Dirección: Av. Recoleta 456 · Teléfono: +56 2 2999 0000 · Chat: https://chat.hablahora.test/aurora-norte)");
+    expect(p).toContain("- Aurora Sur\n");
+    expect(p).toContain("no reserves, muevas ni consultes disponibilidad de otro sitio");
+    // sin chatPublicURL no se inventa un enlace
+    expect(prompt("staff", "web", true, { settings: siblings })).not.toContain("Chat:");
+  });
+
+  it("todo junto (snapshot)", async () => {
+    const all = { ...ficha, ...company, companyInstructionsEn: "We take all cards.", ...siblings, instructionsEn: "Open daily." };
+    await expect(prompt("staff", "whatsapp", false, { settings: all, chatPublicURL: URL, knowledge: true })).toMatchFileSnapshot(
+      "./__snapshots__/prompt-staff-wa-todo.txt",
+    );
+  });
+
+  it("también en alojamiento y mesas, sin tocar el resto del prompt", () => {
+    for (const m of ["table", "stay"] as const) {
+      const base = prompt(m, "web", true);
+      const withAll = prompt(m, "web", true, { settings: { ...ficha, ...company, ...siblings }, chatPublicURL: URL });
+      const stripped = withAll.replace(/Datos del sitio[\s\S]*?(?=Información del negocio \()/, "");
+      expect(stripped).toBe(base);
+    }
   });
 });

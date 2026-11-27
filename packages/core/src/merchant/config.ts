@@ -93,7 +93,9 @@ export async function assertBookingModel(tx: Tx, model: BookingModel) {
 export async function getBusiness(tx: Tx): Promise<Business> {
   const loc = await currentLocation(tx);
   const { rows } = await tx.query(
-    `SELECT t.name, t.country, t.currency, l.name AS location_name, l.public_name, l.address, l.timezone, l.default_locale,
+    `SELECT t.name, t.country, t.currency, l.name AS location_name, l.public_name, l.address, l.phone, l.directions, l.parking, l.public_hours, l.website, l.social,
+            t.agent_instructions AS company_instructions, t.agent_instructions_en AS company_instructions_en,
+            l.timezone, l.default_locale,
             l.agent_tone, l.agent_instructions, l.agent_instructions_en, l.agent_handoff, l.agent_handoff_en,
             l.web_chat_slug, l.chat_enabled, l.chat_settings,
             bt.key AS type_key, bt.name_es AS type_name_es, bt.name_en AS type_name_en, bt.booking_model, bt.staff_label, bt.hidden_pages
@@ -107,6 +109,12 @@ export async function getBusiness(tx: Tx): Promise<Business> {
     locationName: r.location_name,
     publicName: r.public_name,
     address: r.address,
+    phone: r.phone,
+    directions: r.directions,
+    parking: r.parking,
+    publicHours: r.public_hours,
+    website: r.website,
+    social: r.social,
     country: r.country,
     currency: r.currency,
     timezone: r.timezone,
@@ -116,6 +124,8 @@ export async function getBusiness(tx: Tx): Promise<Business> {
     agentInstructionsEn: r.agent_instructions_en,
     agentHandoff: r.agent_handoff,
     agentHandoffEn: r.agent_handoff_en,
+    companyInstructions: r.company_instructions,
+    companyInstructionsEn: r.company_instructions_en,
     webChatSlug: r.web_chat_slug,
     chatEnabled: r.chat_enabled,
     chatSettings: parseChatSettings(r.chat_settings),
@@ -141,10 +151,24 @@ export async function updateBusiness(tx: Tx, patch: BusinessPatch): Promise<Busi
   if (patch.name !== undefined) {
     await tx.query(`UPDATE tenants SET name = $1 WHERE id = ${CURRENT_TENANT}`, [patch.name]);
   }
+  // notas comunes de la empresa: son del negocio (tenants), no del sitio elegido; vacío = sin notas
+  for (const [key, column] of [
+    ["companyInstructions", "agent_instructions"],
+    ["companyInstructionsEn", "agent_instructions_en"],
+  ] as const) {
+    if (patch[key] === undefined) continue;
+    await tx.query(`UPDATE tenants SET ${column} = $1 WHERE id = ${CURRENT_TENANT}`, [patch[key]?.trim() || null]);
+  }
   const columns: [keyof BusinessPatch, string][] = [
     ["locationName", "name"],
     ["publicName", "public_name"],
     ["address", "address"],
+    ["phone", "phone"],
+    ["directions", "directions"],
+    ["parking", "parking"],
+    ["publicHours", "public_hours"],
+    ["website", "website"],
+    ["social", "social"],
     ["timezone", "timezone"],
     ["defaultLocale", "default_locale"],
     ["agentTone", "agent_tone"],

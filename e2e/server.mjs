@@ -180,7 +180,7 @@ const fixture = createServer((req, res) => {
 });
 await new Promise((ok) => fixture.listen(E2E_FIXTURE_PORT, "127.0.0.1", ok));
 const knowledge = new KnowledgeService({ db, allowPrivateUrls: true });
-const runner = new AgentRunner({ db, bookings: new BookingService(db), knowledge, model: "claude-sonnet-5-5", llm });
+const runner = new AgentRunner({ db, bookings: new BookingService(db), knowledge, chatPublicURL: `http://${chatHost}`, model: "claude-sonnet-5-5", llm });
 const { app } = buildServer({
   webChat: new WebChatProcessor({ db, runner, log: { info() {}, warn() {}, error: console.error } }),
   auth: { auth, authDb, db, trustedOrigins: [consoleURL], chatPublicURL: `http://${chatHost}`, consoleURL, knowledge },

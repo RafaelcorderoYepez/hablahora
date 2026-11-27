@@ -62,6 +62,8 @@ export interface AgentRunnerOptions {
   maxTokens?: number;
   /** esfuerzo del modelo; sin definir, el valor por defecto del modelo */
   effort?: Effort;
+  /** URL pública del chat (por ejemplo https://chat.hablahora.cl): con ella el agente da el enlace de los otros sitios */
+  chatPublicURL?: string;
   /** aviso al negocio cuando el agente pide un humano (email, Slack, panel...) */
   onHandoff?: (conv: ConversationRow, reason: string) => void | Promise<void>;
   /** dónde registrar fallas internas (una herramienta que lanza); por defecto, la consola */
@@ -347,7 +349,7 @@ Límites:
 - Temas ajenos al negocio: decláralo con amabilidad y vuelve a lo que puedes ayudar.
 - Si el cliente pide una persona, está molesto o necesita algo que no puedes resolver, usa request_human.${handoffRules(s)}${opts.knowledge ? `\n\n${KNOWLEDGE_RULES}` : ""}
 
-Información del negocio (${s.businessType}):
+${this.siteBlocks(s)}Información del negocio (${s.businessType}):
 ${s.instructions?.trim() || "Sin información adicional. Si te preguntan algo que no sabes, ofrece pasar con una persona."}${
       s.instructionsEn?.trim()
         ? `
@@ -360,6 +362,58 @@ ${s.instructionsEn.trim()}`
 
     // fijo durante toda la conversación: lo que cambia va en contextMessage()
     return [{ type: "text", text: fixed, cache_control: { type: "ephemeral" } }];
+  }
+
+  /**
+   * Bloques opcionales del prompt fijo, solo con los datos que existan: ficha del sitio, otros sitios de la
+   * empresa y notas comunes (estas antes de las notas del sitio, que siguen en el prompt). Sin datos, cadena
+   * vacía: el prompt queda igual que antes. Con datos, termina en línea en blanco.
+   */
+  private siteBlocks(s: AgentSettings): string {
+    const clean = (v?: string | null) => v?.trim() || "";
+    const blocks: string[] = [];
+
+    const fields: [string, string][] = [
+      ["Dirección", clean(s.address)],
+      ["Teléfono", clean(s.phone)],
+      ["Cómo llegar", clean(s.directions)],
+      ["Estacionamiento", clean(s.parking)],
+      ["Horario de atención al público", clean(s.publicHours)],
+      ["Sitio web", clean(s.website)],
+      ["Redes", clean(s.social)],
+    ];
+    const present = fields.filter(([, v]) => v);
+    if (present.length) {
+      blocks.push(`Datos del sitio (${s.publicName || s.locationName}):
+Los escribió el negocio en su idioma: si el cliente escribe en otro idioma, tradúcelos al responder (sin cambiar nombres propios, direcciones ni números). El horario de atención al público es informativo; para reservar manda lo que devuelven las herramientas.
+${present.map(([k, v]) => `- ${k}: ${v}`).join("\n")}`);
+    }
+
+    const base = this.opts.chatPublicURL?.replace(/\/+$/, "");
+    const siblings = s.siblings ?? [];
+    if (siblings.length) {
+      const lines = siblings.map((o) => {
+        const parts = [
+          clean(o.address) && `Dirección: ${clean(o.address)}`,
+          clean(o.phone) && `Teléfono: ${clean(o.phone)}`,
+          o.chatSlug && base && `Chat: ${base}/${o.chatSlug}`,
+        ].filter(Boolean);
+        return `- ${o.name}${parts.length ? ` (${parts.join(" · ")})` : ""}`;
+      });
+      blocks.push(`Otros sitios de la empresa:
+${lines.join("\n")}
+Tú atiendes solo ESTE sitio: tus herramientas reservan y consultan disponibilidad únicamente aquí. Si el cliente pide algo que este sitio no ofrece o le queda más cerca otro sitio, puedes informarle de ese sitio y darle su enlace de chat, pero no reserves, muevas ni consultes disponibilidad de otro sitio, ni prometas que lo harás.`);
+    }
+
+    if (clean(s.companyInstructions)) {
+      blocks.push(`Información de la empresa (vale para todos sus sitios):
+${clean(s.companyInstructions)}`);
+    }
+    if (clean(s.companyInstructionsEn)) {
+      blocks.push(`Información de la empresa en inglés (úsala tal cual con clientes que escriben en inglés):
+${clean(s.companyInstructionsEn)}`);
+    }
+    return blocks.length ? `${blocks.join("\n\n")}\n\n` : "";
   }
 
   /**
