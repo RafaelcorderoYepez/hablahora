@@ -15,6 +15,7 @@ import { createAuth } from "../apps/api/dist/auth.js";
 import { createBusiness } from "../apps/api/dist/business-create.js";
 import { DEV_PASSWORD, seedAuroraUsers } from "../apps/api/dist/seed-users.js";
 import { buildServer } from "../apps/api/dist/server.js";
+import { fichaRule } from "./ficha-rule.mjs";
 import { knowledgeRule } from "./knowledge-rule.mjs";
 
 export const E2E_PORT = Number(process.env.E2E_PORT ?? 4319);
@@ -118,6 +119,9 @@ const llm = async (params, opts) => {
     if ("text" in knowledgeStep) return text(knowledgeStep.text);
     return reply([{ type: "tool_use", id: `toolu_e2e_${++seq}`, name: knowledgeStep.tool.name, input: knowledgeStep.tool.input }], "tool_use");
   }
+  // ficha del sitio y notas de la empresa: repite lo que recibió en el prompt de sistema
+  const fichaStep = fichaRule(params, askedText);
+  if (fichaStep) return text(fichaStep.text);
   if (askedText.includes("mesa para 4")) {
     const uses = new Map();
     for (const m of params.messages) for (const b of Array.isArray(m.content) ? m.content : []) if (b.type === "tool_use") uses.set(b.id, b);

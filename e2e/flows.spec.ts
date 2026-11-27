@@ -415,3 +415,31 @@ test("el dueño carga un texto y un enlace, y el cliente recibe respuestas citan
   const none = await ask("conocimiento e2e zzxqv");
   await expect(none.getByText("No encontré información sobre eso en las fuentes del negocio.")).toBeVisible();
 });
+
+test("el dueño llena la ficha del sitio y una nota de empresa, y el agente los usa en el chat", async ({ page, browser }) => {
+  await signIn(page, USERS.valeria);
+  await page.goto(`${CONSOLE}/negocio`);
+  await expect(page.getByRole("heading", { name: "Ficha del sitio" })).toBeVisible();
+  await page.getByLabel(/^Teléfono/).fill("+1 305 555 0142");
+  await page.getByLabel(/^Estacionamiento/).fill("Gratis en el edificio, primer sótano");
+  await page.getByLabel(/^Sitio web/).fill("aurora.test");
+  await page.getByRole("button", { name: "Guardar" }).click();
+  await expect(page.getByText(/empiece con http/)).toBeVisible();
+  await page.getByLabel(/^Sitio web/).fill("https://aurora.test");
+  await page.getByRole("button", { name: "Guardar" }).click();
+  await expect(page.getByText("Guardado.")).toBeVisible();
+
+  await page.goto(`${CONSOLE}/agente`);
+  await expect(page.getByRole("heading", { name: "Para todos los sitios" })).toBeVisible();
+  await page.getByLabel("Para todos los sitios (Español)").fill("Aceptamos tarjeta y efectivo en todas las sucursales.");
+  await page.getByRole("button", { name: "Guardar" }).click();
+  await expect(page.getByText("Guardado.")).toBeVisible();
+
+  const customer = await (await browser.newContext({ locale: "es-MX" })).newPage();
+  await customer.goto(`${CHAT}/salon-aurora`);
+  await customer.getByRole("textbox").fill("ficha e2e ¿dónde estacionan y cómo pago?");
+  await customer.getByRole("button", { name: /enviar/i }).click();
+  await expect(
+    customer.getByText("Ficha: teléfono +1 305 555 0142; estacionamiento Gratis en el edificio, primer sótano. Empresa: Aceptamos tarjeta y efectivo en todas las sucursales."),
+  ).toBeVisible({ timeout: 20_000 });
+});

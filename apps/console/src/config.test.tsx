@@ -16,6 +16,14 @@ const BUSINESS = {
   agentTone: "warm",
   agentInstructions: "Estacionamiento en el edificio.",
   agentInstructionsEn: null,
+  companyInstructions: null,
+  companyInstructionsEn: null,
+  phone: null,
+  directions: null,
+  parking: null,
+  publicHours: null,
+  website: null,
+  social: null,
   agentHandoff: null,
   agentHandoffEn: null,
   webChatSlug: "salon-aurora",
@@ -120,11 +128,53 @@ describe("negocio", () => {
     });
   });
 
+  it("la ficha del sitio muestra sus valores y guarda solo lo que cambió, con vacío como null", async () => {
+    api({
+      "GET /api/merchant/business": () => ({ ...BUSINESS, phone: "+1 305 555 0100", parking: "En el edificio", website: "https://aurora.test" }),
+      "PATCH /api/merchant/business": (b) => ({ ...BUSINESS, ...b }),
+    });
+    renderAt("/negocio");
+    expect(await screen.findByRole("heading", { name: "Ficha del sitio" })).toBeTruthy();
+    expect(screen.getByText(/Lo que el agente siempre sabe de este sitio/)).toBeTruthy();
+    expect((screen.getByLabelText(/^Teléfono/) as HTMLInputElement).value).toBe("+1 305 555 0100");
+    expect((screen.getByLabelText(/^Estacionamiento/) as HTMLTextAreaElement).value).toBe("En el edificio");
+    fireEvent.change(screen.getByLabelText(/^Estacionamiento/), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText(/^Cómo llegar/), { target: { value: "Frente al metro." } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar" }));
+    expect(await screen.findByText("Guardado.")).toBeTruthy();
+    expect(sent("PATCH", "/api/merchant/business")[0].body).toEqual({
+      name: "Salón Aurora",
+      locationName: "Brickell",
+      address: "1250 Brickell Ave",
+      timezone: "America/New_York",
+      defaultLocale: "es",
+      parking: null,
+      directions: "Frente al metro.",
+    });
+  });
+
+  it("no deja guardar un sitio web que no sea http o https", async () => {
+    api({ "PATCH /api/merchant/business": (b) => ({ ...BUSINESS, ...b }) });
+    renderAt("/negocio");
+    const site = await screen.findByLabelText(/^Sitio web/);
+    for (const bad of ["aurora.test", "ftp://aurora.test", "https://user:pw@aurora.test"]) {
+      fireEvent.change(site, { target: { value: bad } });
+      fireEvent.click(screen.getByRole("button", { name: "Guardar" }));
+      expect(await screen.findByText(/empiece con http:\/\/ o https:\/\//, { exact: false })).toBeTruthy();
+    }
+    expect(sent("PATCH", "/api/merchant/business")).toHaveLength(0);
+    fireEvent.change(site, { target: { value: "https://aurora.test" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(sent("PATCH", "/api/merchant/business")).toHaveLength(1));
+    expect(sent("PATCH", "/api/merchant/business")[0].body).toMatchObject({ website: "https://aurora.test" });
+  });
+
   it("el staff ve todo desactivado y sin botón de guardar", async () => {
     api({}, ME_STAFF);
     renderAt("/negocio");
     // desactivado por el fieldset: la propiedad disabled no lo refleja, :disabled sí
     expect((await screen.findByLabelText("Nombre del negocio")).matches(":disabled")).toBe(true);
+    expect(screen.getByLabelText(/^Teléfono/).matches(":disabled")).toBe(true);
     expect(screen.getByText("Tu rol es staff: puedes ver la configuración, pero no cambiarla.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Guardar" })).toBeNull();
   });
@@ -325,7 +375,43 @@ describe("agente", () => {
       agentInstructionsEn: "",
       agentHandoff: "",
       agentHandoffEn: "- Bridal quotes.",
+      companyInstructions: "",
+      companyInstructionsEn: "",
     });
+  });
+
+  it("las notas de la empresa tienen su propia sección, aclaran que valen para todos los sitios y se guardan", async () => {
+    api({
+      "GET /api/merchant/business": () => ({ ...BUSINESS, companyInstructions: "Pagos: tarjeta.", companyInstructionsEn: null }),
+      "PATCH /api/merchant/business": (b) => ({ ...BUSINESS, ...b }),
+    });
+    renderAt("/agente");
+    const company = await screen.findByRole("heading", { name: "Para todos los sitios" });
+    const site = screen.getByRole("heading", { name: "Solo para este sitio" });
+    // la caja de la empresa va encima de la del sitio
+    expect(company.compareDocumentPosition(site) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByText(/no cambia con el sitio elegido/)).toBeTruthy();
+    expect(screen.getByText(/las ve el agente de todos los sitios/)).toBeTruthy();
+    expect((screen.getByLabelText("Para todos los sitios (Español)") as HTMLTextAreaElement).value).toBe("Pagos: tarjeta.");
+    fireEvent.change(screen.getByLabelText("Para todos los sitios (Español)"), { target: { value: "Pagos: tarjeta y efectivo." } });
+    fireEvent.click(screen.getAllByRole("tab", { name: "Inglés" })[0]);
+    fireEvent.change(screen.getByLabelText("Para todos los sitios (Inglés)"), { target: { value: "Payment: card and cash." } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(sent("PATCH", "/api/merchant/business")).toHaveLength(1));
+    expect(sent("PATCH", "/api/merchant/business")[0].body).toMatchObject({
+      companyInstructions: "Pagos: tarjeta y efectivo.",
+      companyInstructionsEn: "Payment: card and cash.",
+      agentInstructions: "Estacionamiento en el edificio.",
+    });
+  });
+
+  it("en inglés usa los textos en inglés y el staff solo lo ve", async () => {
+    api({}, { ...ME_STAFF, user: { ...ME_STAFF.user, locale: "en" } });
+    renderAt("/agente");
+    expect(await screen.findByRole("heading", { name: "For all locations" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Only for this location" })).toBeTruthy();
+    expect(screen.getByLabelText("For all locations (Spanish)").matches(":disabled")).toBe(true);
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
   });
 });
 

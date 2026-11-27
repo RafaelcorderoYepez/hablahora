@@ -193,7 +193,9 @@ comparten la zona horaria del negocio. La **agenda, las reservas y las conversac
 empresa**, con filtro por sitio; las métricas, del sitio elegido. Con un solo sitio, la consola no
 muestra nada de esto.
 
-**Información exclusiva por sitio** (migración 0022; la consola se agrega en una fase aparte, hoy se escribe por la API):
+**Información exclusiva por sitio** (migración 0022). En la consola: la **Ficha del sitio** es una tarjeta en Negocio (por sitio;
+solo lectura para staff) y las **notas de la empresa** son la caja "Para todos los sitios" en Agente, encima de "Solo para este
+sitio" (no cambia con el selector de sitio; solo la edita `merchant_admin`). Por la API:
 - **Ficha del sitio** (`PATCH /api/merchant/business`, por sitio): además de la dirección, `phone` (≤ 40), `directions`
   (cómo llegar, ≤ 400), `parking` (≤ 300), `publicHours` (horario de atención al público en texto libre, ≤ 400),
   `website` (http o https, sin usuario ni contraseña, ≤ 300) y `social` (≤ 300). Todos son opcionales; vacío = sin dato.
