@@ -144,6 +144,17 @@ compose.yaml                  Postgres de desarrollo
 - **Rol de la app:** `app_user`, sin `BYPASSRLS`. La migración base lo crea sin login si no existe
   y le da los permisos; cada entorno le pone LOGIN y contraseña (en Docker lo hace
   `docker/postgres/init/`, en los tests `test/support/global-setup.ts`).
+- **Datos de la plataforma de solo lectura para la app:** `business_types`, `plans` y `platform_settings` no tienen RLS
+  (no son de un negocio) y, como los privilegios por defecto dan escritura a `app_user`, la migración 0023 se la quita
+  y crea el rol `platform_writer` (sin login, `GRANT ... WITH INHERIT FALSE, SET TRUE`). Solo `withPlatformWrite`
+  (`core/src/db/platform-write.ts`: transacción con `SET LOCAL ROLE platform_writer`, el rol no sale de la transacción)
+  escribe esas tablas; lo usan las seis funciones de `core/src/platform/` (`saveBusinessType`, `deleteBusinessType`,
+  `savePlan`, `deletePlan`, `setDefaultModel`, `setPrivacy`). `platform_writer` solo tiene escritura sobre esas tres
+  tablas y `SELECT` sobre `tenants` (contar negocios por rubro y plan); nada sobre reservas, clientes ni conversaciones.
+  **Toda tabla nueva de plataforma sin RLS debe revocar la escritura a `app_user` en su propia migración.**
+  Límite honesto: no protege si alguien ejecuta SQL arbitrario con la conexión de la API (podría hacer
+  `SET ROLE platform_writer`); una separación total exige credenciales distintas (segundo pool). Pendiente con este mismo
+  patrón: `support_access_log` (solo añadir) y las columnas de plataforma de `tenants`.
 - **Desarrollo:** contenedor `hablahora-postgres` (`postgres:17`) en `127.0.0.1:5433`, volumen
   `hablahora-pgdata`. `npm run db:psql` abre una consola; `npm run db:down` lo detiene sin borrar datos.
 

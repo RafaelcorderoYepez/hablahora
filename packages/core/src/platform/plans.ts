@@ -1,5 +1,6 @@
 import type { Plan, PlanInput } from "@hablahora/contracts";
 import type { Db } from "../db/tenant.js";
+import { withPlatformWrite } from "../db/platform-write.js";
 import { MerchantError } from "../merchant/common.js";
 
 // Planes de la plataforma (sin RLS). No cobran: en la v1 no hay pagos.
@@ -34,37 +35,33 @@ async function getPlan(db: Db, id: string): Promise<Plan> {
 
 /** Crea o modifica un plan; marcarlo por defecto le quita la marca al anterior. */
 export async function savePlan(db: Db, id: string | null, input: PlanInput): Promise<Plan> {
-  const client = await db.connect();
   try {
-    await client.query("BEGIN");
-    if (input.isDefault) await client.query("UPDATE plans SET is_default = false WHERE is_default AND id IS DISTINCT FROM $1", [id]);
-    if (id) {
-      const current = await client.query("SELECT is_default FROM plans WHERE id = $1 FOR UPDATE", [id]);
-      if (!current.rows[0]) throw new MerchantError("not_found", "Plan no encontrado", "plan_not_found");
-      // siempre tiene que haber un plan por defecto (el de las altas)
-      const isDefault = input.isDefault || current.rows[0].is_default;
-      await client.query(
-        `UPDATE plans SET name = $2, max_conversations_per_month = $3, max_active_staff = $4, max_locations = $5, max_knowledge_sources = CASE WHEN $8 THEN $7 ELSE max_knowledge_sources END, is_default = $6
-          WHERE id = $1`,
-        [id, input.name, input.maxConversationsPerMonth, input.maxActiveStaff, input.maxLocations, isDefault, input.maxKnowledgeSources ?? null, input.maxKnowledgeSources !== undefined],
-      );
-    } else {
-      const { rows } = await client.query(
-        `INSERT INTO plans (name, max_conversations_per_month, max_active_staff, max_locations, is_default, max_knowledge_sources)
-         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-        [input.name, input.maxConversationsPerMonth, input.maxActiveStaff, input.maxLocations, input.isDefault, input.maxKnowledgeSources ?? null],
-      );
-      id = rows[0].id as string;
-    }
-    await client.query("COMMIT");
+    await withPlatformWrite(db, async (client) => {
+      if (input.isDefault) await client.query("UPDATE plans SET is_default = false WHERE is_default AND id IS DISTINCT FROM $1", [id]);
+      if (id) {
+        const current = await client.query("SELECT is_default FROM plans WHERE id = $1 FOR UPDATE", [id]);
+        if (!current.rows[0]) throw new MerchantError("not_found", "Plan no encontrado", "plan_not_found");
+        // siempre tiene que haber un plan por defecto (el de las altas)
+        const isDefault = input.isDefault || current.rows[0].is_default;
+        await client.query(
+          `UPDATE plans SET name = $2, max_conversations_per_month = $3, max_active_staff = $4, max_locations = $5, max_knowledge_sources = CASE WHEN $8 THEN $7 ELSE max_knowledge_sources END, is_default = $6
+            WHERE id = $1`,
+          [id, input.name, input.maxConversationsPerMonth, input.maxActiveStaff, input.maxLocations, isDefault, input.maxKnowledgeSources ?? null, input.maxKnowledgeSources !== undefined],
+        );
+      } else {
+        const { rows } = await client.query(
+          `INSERT INTO plans (name, max_conversations_per_month, max_active_staff, max_locations, is_default, max_knowledge_sources)
+           VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+          [input.name, input.maxConversationsPerMonth, input.maxActiveStaff, input.maxLocations, input.isDefault, input.maxKnowledgeSources ?? null],
+        );
+        id = rows[0].id as string;
+      }
+    });
   } catch (err) {
-    await client.query("ROLLBACK").catch(() => {});
     if ((err as { code?: string }).code === "23505") {
       throw new MerchantError("conflict", "Ya hay un plan con ese nombre", "plan_name_taken");
     }
     throw err;
-  } finally {
-    client.release();
   }
   return getPlan(db, id!);
 }
@@ -75,5 +72,5 @@ export async function deletePlan(db: Db, id: string): Promise<void> {
   if (plan.businesses > 0 || plan.isDefault) {
     throw new MerchantError("conflict", "El plan está en uso", "plan_in_use");
   }
-  await db.query("DELETE FROM plans WHERE id = $1", [id]);
+  await withPlatformWrite(db, (tx) => tx.query("DELETE FROM plans WHERE id = $1", [id]));
 }

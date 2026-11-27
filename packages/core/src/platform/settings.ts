@@ -1,4 +1,5 @@
 import type { Db } from "../db/tenant.js";
+import { withPlatformWrite } from "../db/platform-write.js";
 
 /** Modelo por defecto de la plataforma; null = el de la variable CLAUDE_MODEL. */
 export async function getDefaultModel(db: Db): Promise<string | null> {
@@ -7,7 +8,7 @@ export async function getDefaultModel(db: Db): Promise<string | null> {
 }
 
 export async function setDefaultModel(db: Db, model: string | null): Promise<void> {
-  await db.query("UPDATE platform_settings SET default_model = $1, updated_at = now()", [model]);
+  await withPlatformWrite(db, (tx) => tx.query("UPDATE platform_settings SET default_model = $1, updated_at = now()", [model]));
 }
 
 export interface PrivacyNotice {
@@ -23,9 +24,7 @@ export async function getPrivacy(db: Db): Promise<PrivacyNotice> {
 }
 
 export async function setPrivacy(db: Db, p: { es: string | null; en: string | null }, now: Date): Promise<void> {
-  await db.query("UPDATE platform_settings SET privacy_es = $1, privacy_en = $2, privacy_updated_at = $3, updated_at = $3", [
-    p.es,
-    p.en,
-    now,
-  ]);
+  await withPlatformWrite(db, (tx) =>
+    tx.query("UPDATE platform_settings SET privacy_es = $1, privacy_en = $2, privacy_updated_at = $3, updated_at = $3", [p.es, p.en, now]),
+  );
 }
