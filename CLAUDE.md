@@ -212,6 +212,16 @@ Detalle en el README ("Base de conocimiento"). Lo que no se rompe:
   `KNOWLEDGE_ALLOW_PRIVATE_URLS` es solo para desarrollo y tests; la API no arranca con ella en producción.
 - Solo se guarda el texto extraído; los archivos originales no se guardan ni se sirven.
 
+## Información por sitio y de la empresa (convenciones)
+- Los datos propios de un sitio (teléfono, cómo llegar, estacionamiento, horario público, web, redes) van en la **ficha del sitio**
+  (Negocio), no repetidos dentro de las notas del agente. Lo común a toda la empresa va en las **notas de la empresa** (Agente → "Para
+  todos los sitios"); las notas del sitio son solo para lo que vale ahí.
+- Todos estos textos son libres y en el idioma del negocio: no hay versión en inglés de la ficha, el agente traduce al hablar.
+- El agente atiende solo el sitio de la conversación: puede informar de otros sitios y dar su enlace, pero sus herramientas nunca
+  reservan ni consultan disponibilidad en otro sitio. Un sitio de otra empresa nunca llega al prompt (RLS).
+- Un campo nuevo de la ficha toca: migración, `Business`/`BusinessPatch`, `getBusiness`/`updateBusiness`, `getAgentSettings`,
+  el bloque "Datos del sitio" del prompt, la tarjeta de Negocio (es/en) y sus tests.
+
 ## Referencia de comportamiento
 
 La demo "Salón Aurora" (chat + traza de herramientas + agenda) es la referencia de cómo

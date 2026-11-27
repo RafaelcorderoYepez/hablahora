@@ -132,6 +132,7 @@ const runner = new AgentRunner({
   emailCodes: new EmailCodeService({ db, email }),
   llm,
   knowledge,
+  chatPublicURL,
   // el de la plataforma o el del negocio, si los fijaron desde la consola del owner, tienen prioridad
   model: serverModel,
   effort: config.anthropic.effort,

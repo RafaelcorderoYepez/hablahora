@@ -23,7 +23,7 @@ export function AgentPage() {
   );
 }
 
-type AgentFields = Pick<Business, "agentTone" | "agentInstructions" | "agentInstructionsEn" | "agentHandoff" | "agentHandoffEn">;
+type AgentFields = Pick<Business, "agentTone" | "agentInstructions" | "agentInstructionsEn" | "agentHandoff" | "agentHandoffEn" | "companyInstructions" | "companyInstructionsEn">;
 
 function AgentForm({ business }: { business: Business }) {
   const { t } = useI18n();
@@ -36,6 +36,8 @@ function AgentForm({ business }: { business: Business }) {
     agentInstructionsEn: business.agentInstructionsEn ?? "",
     agentHandoff: business.agentHandoff ?? "",
     agentHandoffEn: business.agentHandoffEn ?? "",
+    companyInstructions: business.companyInstructions ?? "",
+    companyInstructionsEn: business.companyInstructionsEn ?? "",
   });
   const save = useSave({
     mutation: (x: AgentFields) => write<Business>("PATCH", "/api/merchant/business", x),
@@ -86,6 +88,22 @@ function AgentForm({ business }: { business: Business }) {
               );
             })}
           </div>
+        </Card>
+        <Card title={a.company} hint={a.companyHint}>
+          <p className="rounded-lg border border-line bg-raised px-3 py-2 text-sm">{a.companyShared}</p>
+          <LangTabs
+            id="company"
+            es={
+              <Field id="companyInstructions" label={`${a.company} (${t.cfg.common.spanish})`}>
+                <Textarea id="companyInstructions" rows={6} maxLength={8000} placeholder={a.companyPlaceholder} {...text("companyInstructions")} />
+              </Field>
+            }
+            en={
+              <Field id="companyInstructionsEn" label={`${a.company} (${t.cfg.common.english})`} hint={a.enHint}>
+                <Textarea id="companyInstructionsEn" rows={6} maxLength={8000} {...text("companyInstructionsEn")} />
+              </Field>
+            }
+          />
         </Card>
         <Card title={a.knowledge} hint={a.knowledgeHint}>
           <p className="text-sm text-muted">

@@ -22,6 +22,13 @@ export const Business = z.object({
   /** nombre que ven los clientes de este sitio (chat, agente, correos); null = el del negocio */
   publicName: z.string().nullable(),
   address: z.string().nullable(),
+  /** ficha del sitio: datos propios de esta sucursal que el agente siempre conoce (texto libre, en el idioma del negocio) */
+  phone: z.string().nullable(),
+  directions: z.string().nullable(),
+  parking: z.string().nullable(),
+  publicHours: z.string().nullable(),
+  website: z.string().nullable(),
+  social: z.string().nullable(),
   /** se fijan en el alta (solo lectura): la moneda de los precios */
   country: Country,
   currency: Currency,
@@ -34,6 +41,9 @@ export const Business = z.object({
   /** cuándo pasar la conversación a una persona */
   agentHandoff: z.string().nullable(),
   agentHandoffEn: z.string().nullable(),
+  /** notas comunes a todos los sitios de la empresa (se editan con el administrador; valen igual en cada sitio) */
+  companyInstructions: z.string().nullable(),
+  companyInstructionsEn: z.string().nullable(),
   webChatSlug: z.string().nullable(),
   /** el chat público atiende (solo se activa con lo mínimo configurado) */
   chatEnabled: z.boolean(),
@@ -44,12 +54,36 @@ export const Business = z.object({
 });
 export type Business = z.infer<typeof Business>;
 
+/** URL http o https, sin usuario ni contraseña; vacío = sin dato. */
+const WebsiteUrl = z
+  .string()
+  .trim()
+  .max(300)
+  .refine(
+    (v) => {
+      if (!v) return true;
+      try {
+        const u = new URL(v);
+        return (u.protocol === "http:" || u.protocol === "https:") && !u.username && !u.password;
+      } catch {
+        return false;
+      }
+    },
+    { message: "Escribe una dirección web que empiece con http:// o https://, sin usuario ni contraseña" },
+  );
+
 export const BusinessPatch = z
   .object({
     name: z.string().trim().min(1).max(120),
     locationName: z.string().trim().min(1).max(120),
     publicName: z.string().trim().max(120).nullable(),
     address: z.string().trim().max(300).nullable(),
+    phone: z.string().trim().max(40).nullable(),
+    directions: z.string().trim().max(400).nullable(),
+    parking: z.string().trim().max(300).nullable(),
+    publicHours: z.string().trim().max(400).nullable(),
+    website: WebsiteUrl.nullable(),
+    social: z.string().trim().max(300).nullable(),
     timezone: TimeZone,
     defaultLocale: Locale,
     agentTone: AgentTone,
@@ -57,6 +91,8 @@ export const BusinessPatch = z
     agentInstructionsEn: z.string().trim().max(8000).nullable(),
     agentHandoff: z.string().trim().max(2000).nullable(),
     agentHandoffEn: z.string().trim().max(2000).nullable(),
+    companyInstructions: z.string().trim().max(8000).nullable(),
+    companyInstructionsEn: z.string().trim().max(8000).nullable(),
     webChatSlug: Slug.nullable(),
     chatEnabled: z.boolean(),
     chatSettings: ChatSettings,

@@ -193,6 +193,22 @@ comparten la zona horaria del negocio. La **agenda, las reservas y las conversac
 empresa**, con filtro por sitio; las métricas, del sitio elegido. Con un solo sitio, la consola no
 muestra nada de esto.
 
+**Información exclusiva por sitio** (migración 0022). En la consola: la **Ficha del sitio** es una tarjeta en Negocio (por sitio;
+solo lectura para staff) y las **notas de la empresa** son la caja "Para todos los sitios" en Agente, encima de "Solo para este
+sitio" (no cambia con el selector de sitio; solo la edita `merchant_admin`). Por la API:
+- **Ficha del sitio** (`PATCH /api/merchant/business`, por sitio): además de la dirección, `phone` (≤ 40), `directions`
+  (cómo llegar, ≤ 400), `parking` (≤ 300), `publicHours` (horario de atención al público en texto libre, ≤ 400),
+  `website` (http o https, sin usuario ni contraseña, ≤ 300) y `social` (≤ 300). Todos son opcionales; vacío = sin dato.
+  El agente los recibe en un bloque "Datos del sitio" solo con los que existan. Son texto libre en el idioma del negocio
+  (no hay versión en inglés): el agente los traduce al hablar. El horario real para reservar sigue siendo el de Horario.
+- **Notas de la empresa** (`companyInstructions` y `companyInstructionsEn`, ≤ 8.000 cada una, en `tenants`): lo común a
+  todos los sitios. Se mandan en el mismo parche pero valen para toda la empresa (solo `merchant_admin` escribe). El agente
+  las lee antes de las notas del sitio; las de inglés siguen la misma regla de las notas del sitio.
+- **Otros sitios de la empresa**: si hay más de un sitio, el agente conoce a los otros con el chat activo (nombre público,
+  dirección, teléfono y enlace `CHAT_PUBLIC_URL/slug`). Atiende solo el suyo: puede informar de otro sitio y dar su enlace,
+  pero no reserva ni consulta disponibilidad allí (las herramientas están atadas al sitio de la conversación). Un sitio de
+  otra empresa nunca aparece (RLS), y no se comparten datos de clientes ni de reservas.
+
 **Restaurantes (rubros con mesas).** Un negocio cuyo rubro reserva por mesas ve **Mesas** donde otro ve
 Equipo: cada mesa tiene capacidad mínima y máxima, los sitios donde está y los servicios que atiende,
 y no tiene horario propio (vale el del local). Cada servicio puede tener **duración según el grupo**
@@ -340,7 +356,7 @@ las reservas también `merchant_staff`; toda escritura, solo desde un origen de 
 | Endpoint | |
 |---|---|
 | `GET`/`POST /api/merchant/locations` | sitios de la empresa y `maxLocations` del plan; alta (zona horaria, idioma y políticas del sitio elegido) |
-| `GET`/`PATCH /api/merchant/business` | nombre, sitio, `publicName` (nombre que ven sus clientes), dirección, zona horaria (de todos los sitios), idioma, instrucciones del agente, slug del chat |
+| `GET`/`PATCH /api/merchant/business` | nombre, sitio, `publicName` (nombre que ven sus clientes), dirección y ficha del sitio (teléfono, cómo llegar, estacionamiento, horario público, web, redes), zona horaria (de todos los sitios), idioma, instrucciones del agente (del sitio y comunes de la empresa), slug del chat |
 | `GET`/`POST /api/merchant/services`, `PATCH /…/:id` | servicios (se desactivan, no se borran); un servicio activo necesita un profesional activo |
 | `GET`/`POST /api/merchant/staff`, `PATCH /…/:id`, `PUT /…/:id/schedule` | equipo de la empresa: `locationIds` (dónde atiende), servicios que hace en el sitio elegido y horario propio, el mismo en todos sus sitios (`null` = el de cada sitio) |
 | `GET`/`POST /api/merchant/tables`, `PATCH /…/:id` | mesas (rubros con mesas; solo `merchant_admin` escribe): capacidad mínima y máxima, `locationIds` y servicios que atiende; desactivar una con reservas avisa (`futureBookings`, `servicesWithoutTables`) sin bloquear; en un rubro de profesionales, `wrong_booking_model` (y al revés con `staff`) |

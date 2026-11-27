@@ -22,7 +22,28 @@ export interface ConversationRow {
   locale: Locale | null;
 }
 
-export interface AgentSettings {
+/** Otro sitio de la misma empresa que el agente puede mencionar (nunca datos de clientes ni de reservas). */
+export interface SiblingSite {
+  /** nombre público del sitio (o su nombre interno si no tiene) */
+  name: string;
+  address: string | null;
+  phone: string | null;
+  /** enlace del chat de ese sitio (`web_chat_slug`) */
+  chatSlug: string | null;
+}
+
+/** Ficha del sitio: datos propios de esta sucursal (texto libre en el idioma del negocio). */
+export interface SiteProfile {
+  address?: string | null;
+  phone?: string | null;
+  directions?: string | null;
+  parking?: string | null;
+  publicHours?: string | null;
+  website?: string | null;
+  social?: string | null;
+}
+
+export interface AgentSettings extends SiteProfile {
   tenantName: string;
   /** nombre que ven los clientes de este sitio (null = el del negocio) */
   publicName?: string | null;
@@ -41,6 +62,11 @@ export interface AgentSettings {
   /** cuándo pasar a una persona */
   handoff: string | null;
   handoffEn: string | null;
+  /** notas comunes a todos los sitios de la empresa (opcionales: sin ellas el prompt no cambia) */
+  companyInstructions?: string | null;
+  companyInstructionsEn?: string | null;
+  /** otros sitios de la misma empresa con el chat activo (no incluye este) */
+  siblings?: SiblingSite[];
   defaultLocale: string;
   /** modelo del negocio o, si no tiene, el de la plataforma; null = el del servidor (CLAUDE_MODEL) */
   model: string | null;
@@ -139,11 +165,26 @@ function mapConversation(r: any): ConversationRow {
   };
 }
 
+/**
+ * Otros sitios de la misma empresa con el chat activo. Corre bajo RLS (solo ve su negocio) y lee únicamente
+ * datos públicos del sitio: nada de clientes ni de reservas.
+ */
+export async function listSiblingSites(tx: Tx, locationId: string): Promise<SiblingSite[]> {
+  const { rows } = await tx.query(
+    `SELECT coalesce(public_name, name) AS name, address, phone, web_chat_slug
+       FROM locations WHERE id <> $1 AND chat_enabled ORDER BY created_at, id`,
+    [locationId],
+  );
+  return rows.map((r) => ({ name: r.name, address: r.address, phone: r.phone, chatSlug: r.web_chat_slug }));
+}
+
 export async function getAgentSettings(tx: Tx, locationId: string): Promise<AgentSettings | null> {
   const { rows } = await tx.query(
     `SELECT t.name AS tenant_name, l.public_name, t.country, t.currency, bt.name_es AS business_type, bt.booking_model, l.name AS location_name, l.timezone,
             l.agent_tone, l.agent_instructions, l.agent_instructions_en, l.agent_handoff, l.agent_handoff_en,
             l.default_locale,
+            l.address, l.phone, l.directions, l.parking, l.public_hours, l.website, l.social,
+            t.agent_instructions AS company_instructions, t.agent_instructions_en AS company_instructions_en,
             coalesce(t.agent_model, (SELECT default_model FROM platform_settings)) AS model
        FROM locations l JOIN tenants t ON t.id = l.tenant_id JOIN business_types bt ON bt.id = t.business_type_id
       WHERE l.id = $1`,
@@ -169,6 +210,16 @@ export async function getAgentSettings(tx: Tx, locationId: string): Promise<Agen
     instructionsEn: r.agent_instructions_en,
     handoff: r.agent_handoff,
     handoffEn: r.agent_handoff_en,
+    companyInstructions: r.company_instructions,
+    companyInstructionsEn: r.company_instructions_en,
+    address: r.address,
+    phone: r.phone,
+    directions: r.directions,
+    parking: r.parking,
+    publicHours: r.public_hours,
+    website: r.website,
+    social: r.social,
+    siblings: await listSiblingSites(tx, locationId),
     defaultLocale: r.default_locale,
     model: r.model,
   };

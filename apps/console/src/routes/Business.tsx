@@ -1,7 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery } from "@tanstack/react-query";
 import { COUNTRIES, type Business, type Location } from "@hablahora/contracts";
-import { Badge, Button, Field, Input, Select } from "@hablahora/ui";
+import { Badge, Button, Field, Input, Select, Textarea } from "@hablahora/ui";
 import { MapPin, Plus } from "lucide-react";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
@@ -12,6 +12,19 @@ import { useI18n } from "../i18n.js";
 import { businessQuery, locationsQuery, write } from "../queries.js";
 import { siteColor } from "../site.js";
 import { useSave } from "./save.js";
+
+const FICHA = ["phone", "directions", "parking", "publicHours", "website", "social"] as const;
+
+/** http o https, sin usuario ni contraseña (igual que el servidor); vacío = sin dato. */
+function isWebUrl(v: string): boolean {
+  if (!v) return true;
+  try {
+    const u = new URL(v);
+    return (u.protocol === "http:" || u.protocol === "https:") && !u.username && !u.password;
+  } catch {
+    return false;
+  }
+}
 
 const TIME_ZONES: string[] = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
 
@@ -129,6 +142,12 @@ function BusinessForm({ business }: { business: Business }) {
     address: z.string().trim().max(300),
     timezone: z.string().refine((tz) => TIME_ZONES.length === 0 || TIME_ZONES.includes(tz) || tz === "UTC", c.timezoneInvalid),
     defaultLocale: z.enum(["es", "en"]),
+    phone: z.string().trim().max(40, c.tooLong(40)),
+    directions: z.string().trim().max(400, c.tooLong(400)),
+    parking: z.string().trim().max(300, c.tooLong(300)),
+    publicHours: z.string().trim().max(400, c.tooLong(400)),
+    website: z.string().trim().max(300, c.tooLong(300)).refine(isWebUrl, c.websiteInvalid),
+    social: z.string().trim().max(300, c.tooLong(300)),
   });
   const form = useForm({
     resolver: zodResolver(schema),
@@ -138,10 +157,24 @@ function BusinessForm({ business }: { business: Business }) {
       address: business.address ?? "",
       timezone: business.timezone,
       defaultLocale: business.defaultLocale,
+      phone: business.phone ?? "",
+      directions: business.directions ?? "",
+      parking: business.parking ?? "",
+      publicHours: business.publicHours ?? "",
+      website: business.website ?? "",
+      social: business.social ?? "",
     },
   });
   const save = useSave({
-    mutation: (v: z.infer<typeof schema>) => write<Business>("PATCH", "/api/merchant/business", { ...v, address: v.address || null }),
+    mutation: (v: z.infer<typeof schema>) => {
+      const { phone, directions, parking, publicHours, website, social, ...rest } = v;
+      // de la ficha solo viajan los campos que cambiaron; vacío = null (sin dato)
+      const ficha: Partial<Record<(typeof FICHA)[number], string | null>> = {};
+      for (const [k, val] of Object.entries({ phone, directions, parking, publicHours, website, social }) as [(typeof FICHA)[number], string][]) {
+        if (val !== (business[k] ?? "")) ficha[k] = val || null;
+      }
+      return write<Business>("PATCH", "/api/merchant/business", { ...rest, address: rest.address || null, ...ficha });
+    },
     updates: businessQuery.queryKey,
     invalidates: [["me"], locationsQuery.queryKey],
     form: form as never,
@@ -181,6 +214,26 @@ function BusinessForm({ business }: { business: Business }) {
               <option value="es">Español</option>
               <option value="en">English</option>
             </Select>
+          </Field>
+        </Card>
+        <Card title={c.ficha} hint={c.fichaHint}>
+          <Field id="phone" label={`${c.phone} (${t.cfg.common.optional.toLowerCase()})`} error={err.phone?.message}>
+            <Input id="phone" type="tel" autoComplete="tel" maxLength={40} aria-invalid={!!err.phone} {...form.register("phone")} />
+          </Field>
+          <Field id="directions" label={`${c.directions} (${t.cfg.common.optional.toLowerCase()})`} error={err.directions?.message}>
+            <Textarea id="directions" rows={3} maxLength={400} aria-invalid={!!err.directions} {...form.register("directions")} />
+          </Field>
+          <Field id="parking" label={`${c.parking} (${t.cfg.common.optional.toLowerCase()})`} error={err.parking?.message}>
+            <Textarea id="parking" rows={2} maxLength={300} aria-invalid={!!err.parking} {...form.register("parking")} />
+          </Field>
+          <Field id="publicHours" label={`${c.publicHours} (${t.cfg.common.optional.toLowerCase()})`} hint={c.publicHoursHint} error={err.publicHours?.message}>
+            <Textarea id="publicHours" rows={3} maxLength={400} aria-invalid={!!err.publicHours} {...form.register("publicHours")} />
+          </Field>
+          <Field id="website" label={`${c.website} (${t.cfg.common.optional.toLowerCase()})`} error={err.website?.message}>
+            <Input id="website" type="url" inputMode="url" maxLength={300} placeholder="https://" aria-invalid={!!err.website} {...form.register("website")} />
+          </Field>
+          <Field id="social" label={`${c.social} (${t.cfg.common.optional.toLowerCase()})`} error={err.social?.message}>
+            <Textarea id="social" rows={2} maxLength={300} aria-invalid={!!err.social} {...form.register("social")} />
           </Field>
         </Card>
         {canEdit ? (
