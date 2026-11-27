@@ -202,6 +202,7 @@ const { app, background } = buildServer({
     consoleURL,
     serverModel,
     knowledge,
+    orders,
   },
   logger: { level: "info", hooks: monitoring.loggerHooks },
   trustProxy: config.trustProxy,

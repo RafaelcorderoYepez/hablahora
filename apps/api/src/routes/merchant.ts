@@ -48,6 +48,7 @@ import {
   merchantRead as read,
   merchantInbox as inbox,
   merchantLogo as logo,
+  OrderService,
   currentLocation,
   withTenant,
   type BookingNoticeKind,
@@ -62,6 +63,7 @@ import { z } from "zod";
 import type { Auth } from "../auth.js";
 import { resolveIdentity, type Identity } from "../identity.js";
 import { knowledgeErrorReply, knowledgeRoutes } from "./knowledge.js";
+import { ordersRoutes } from "./orders.js";
 import { parse } from "./validate.js";
 
 export interface MerchantRoutesOptions {
@@ -79,6 +81,8 @@ export interface MerchantRoutesOptions {
   email?: EmailSender;
   /** base de conocimiento; si no se indica, se crea uno con `db` y `clock` (sin direcciones privadas) */
   knowledge?: KnowledgeService;
+  /** menú y pedidos; si no se indica, se crea uno con `db` y `clock` (sin avisos) */
+  orders?: OrderService;
   /** trabajo en segundo plano (procesar archivos y enlaces); lo comparte el servidor para el apagado ordenado */
   background?: BackgroundTasks;
 }
@@ -117,6 +121,7 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
   const trusted = new Set(opts.trustedOrigins);
   const bookings = opts.bookings ?? new BookingService(opts.db, clock);
   const knowledge = opts.knowledge ?? new KnowledgeService({ db: opts.db, clock });
+  const orders = opts.orders ?? new OrderService({ db: opts.db, clock });
   const background = opts.background ?? new BackgroundTasks();
   app.decorateRequest("merchant", null as unknown as Business);
   app.decorateRequest("merchantUserId", "");
@@ -582,6 +587,15 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
 
   // ---------- base de conocimiento ----------
   app.register(async (scope) => knowledgeRoutes(scope, { knowledge, background, guard }));
+
+  // ---------- menú y pedidos ----------
+  app.register(async (scope) =>
+    ordersRoutes(scope, {
+      orders,
+      scope: (req) => ({ tenantId: req.merchant.tenantId, locationId: chosenLocation(req) }),
+      staff: (req) => staffContext(req),
+    }),
+  );
 
   // ---------- errores ----------
   app.setErrorHandler((err, req, reply) => {

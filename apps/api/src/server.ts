@@ -5,6 +5,7 @@ import {
   type EmailSender,
   type InboundProcessor,
   type KnowledgeService,
+  type OrderService,
   type WebChatProcessor,
 } from "@hablahora/core";
 import type pg from "pg";
@@ -41,6 +42,8 @@ export interface ServerOptions {
     email?: EmailSender;
     /** base de conocimiento (si no se indica, se crea con db y clock, sin direcciones privadas) */
     knowledge?: KnowledgeService;
+    /** menú y pedidos (si no se indica, se crea con db y clock, sin avisos) */
+    orders?: OrderService;
     /** consola: enlaces de los correos de alta */
     consoleURL?: string;
     /** modelo de CLAUDE_MODEL (lo que usa el agente si la plataforma no fija otro) */

@@ -287,6 +287,15 @@ export const OrderSettingsPatch = z
   .strict();
 export type OrderSettingsPatch = z.infer<typeof OrderSettingsPatch>;
 
+/** GET/PUT /orders/settings: los ajustes del sitio y si el negocio tiene el módulo (lo enciende la plataforma). */
+export const OrderSettingsInfo = z.object({
+  settings: OrderSettings,
+  /** `tenants.modules` incluye 'orders'; sin esto, la carta y los ajustes no se pueden cambiar */
+  moduleEnabled: z.boolean(),
+  currency: z.string(),
+});
+export type OrderSettingsInfo = z.infer<typeof OrderSettingsInfo>;
+
 /** Interruptor diario "Recibiendo pedidos". */
 export const OrderAcceptingInput = z.object({ accepting: z.boolean() }).strict();
 export type OrderAcceptingInput = z.infer<typeof OrderAcceptingInput>;
@@ -401,6 +410,9 @@ export const OrderStatusChangeInput = z
   .refine((v) => v.status !== "cancelled" || !!v.reason, { message: "Indica el motivo de la cancelación", path: ["reason"] });
 export type OrderStatusChangeInput = z.infer<typeof OrderStatusChangeInput>;
 
+/** El rango de fechas de la lista de pedidos no pasa de esto. */
+export const MAX_ORDER_LIST_RANGE_DAYS = 93;
+
 /** GET /orders?status&from&to: un pedido nunca es borrador aquí. */
 export const OrderListQuery = z
   .object({
@@ -411,5 +423,20 @@ export const OrderListQuery = z
     to: z.iso.datetime({ offset: true }).optional(),
     limit: z.coerce.number().int().min(1).max(200).default(100),
   })
-  .strict();
+  .strict()
+  .superRefine((q, ctx) => {
+    if (!q.from || !q.to) return;
+    const span = Date.parse(q.to) - Date.parse(q.from);
+    if (span <= 0) ctx.addIssue({ code: "custom", path: ["to"], message: "La fecha final debe ser posterior a la inicial" });
+    else if (span > MAX_ORDER_LIST_RANGE_DAYS * 86_400_000) {
+      ctx.addIssue({ code: "custom", path: ["to"], message: `El rango puede ser de hasta ${MAX_ORDER_LIST_RANGE_DAYS} días` });
+    }
+  });
 export type OrderListQuery = z.infer<typeof OrderListQuery>;
+
+export const OrderList = z.object({ items: z.array(Order) });
+export type OrderList = z.infer<typeof OrderList>;
+
+/** GET /orders/count: pedidos nuevos (sin atender) del sitio, para el contador del menú. */
+export const OrderCount = z.object({ count: z.number().int() });
+export type OrderCount = z.infer<typeof OrderCount>;

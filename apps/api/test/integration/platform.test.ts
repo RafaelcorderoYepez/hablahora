@@ -88,7 +88,7 @@ afterEach(async () => {
 async function removeBusiness(name: string, ownerEmail: string) {
   const { rows } = await admin.query("SELECT id, auth_organization_id FROM tenants WHERE name = $1", [name]);
   for (const t of rows) {
-    for (const table of ["service_resources", "services", "availability_rules", "resources", "booking_policies", "locations"]) {
+    for (const table of ["service_resources", "services", "availability_rules", "resource_locations", "resources", "booking_policies", "locations"]) {
       await admin.query(`DELETE FROM ${table} WHERE tenant_id = $1`, [t.id]);
     }
     await admin.query("DELETE FROM tenants WHERE id = $1", [t.id]);
@@ -261,6 +261,67 @@ describe("negocios", () => {
     expect((await server.app.inject({ url: `/api/chat/${AURORA.slug}` })).json()).toMatchObject({ available: false });
     const services = await admin.query("SELECT count(*)::int AS n FROM services WHERE tenant_id = $1", [AURORA.tenant]);
     expect(services.rows[0].n).toBeGreaterThan(0);
+  });
+});
+
+describe("módulos del negocio", () => {
+  const patch = (p: Awaited<ReturnType<typeof platformAdmin>>, body: unknown, id: string = AURORA.tenant) => p.write("PATCH", `/api/platform/businesses/${id}`, body);
+
+  it("la plataforma enciende y apaga pedidos por negocio; se ve en el listado, en el detalle y en la consola del negocio", async () => {
+    const p = await platformAdmin();
+    expect((await aurora(p)).modules).toEqual(["booking"]);
+    const on = await patch(p, { modules: ["booking", "orders"] });
+    expect(on.statusCode).toBe(200);
+    expect(PlatformBusiness.parse(on.json()).modules).toEqual(["booking", "orders"]);
+    expect((await admin.query("SELECT modules FROM tenants WHERE id = $1", [AURORA.tenant])).rows[0].modules).toEqual(["booking", "orders"]);
+    expect((await aurora(p)).modules).toEqual(["booking", "orders"]);
+    const list = (await p.get("/api/platform/businesses")).json().map((b: unknown) => PlatformBusiness.parse(b));
+    expect(list.find((b: PlatformBusiness) => b.id === AURORA.tenant).modules).toEqual(["booking", "orders"]);
+    const valeria = await as("valeria");
+    expect((await valeria.get("/api/merchant/business")).json().modules).toEqual(["booking", "orders"]);
+    // encenderlo no crea ajustes: el dueño los habilita en su consola
+    expect((await admin.query("SELECT 1 FROM order_settings WHERE tenant_id = $1", [AURORA.tenant])).rowCount).toBe(0);
+    const settings = (await valeria.get("/api/merchant/orders/settings")).json();
+    expect(settings).toMatchObject({ moduleEnabled: true, settings: { enabled: false, accepting: false } });
+
+    // un PATCH sin `modules` no los toca; y se puede combinar con lo demás
+    expect((await patch(p, { agentModel: null })).json().modules).toEqual(["booking", "orders"]);
+    const off = await patch(p, { modules: ["booking"], status: "active" });
+    expect(off.json().modules).toEqual(["booking"]);
+    expect((await valeria.get("/api/merchant/orders/settings")).json().moduleEnabled).toBe(false);
+  });
+
+  it("validación: debe incluir 'booking', sin repetidos ni módulos desconocidos; negocio inexistente 404", async () => {
+    const p = await platformAdmin();
+    for (const modules of [[], ["orders"], ["booking", "booking"], ["booking", "pedidos"], "orders", null]) {
+      const res = await patch(p, { modules });
+      expect([JSON.stringify(modules), res.statusCode, res.json().error]).toEqual([JSON.stringify(modules), 400, "invalid_input"]);
+    }
+    const noBooking = await patch(p, { modules: ["orders"] });
+    expect(noBooking.json().issues[0]).toMatchObject({ path: "modules", message: "El módulo de reservas es obligatorio" });
+    expect((await admin.query("SELECT modules FROM tenants WHERE id = $1", [AURORA.tenant])).rows[0].modules).toEqual(["booking"]);
+    expect((await patch(p, { modules: ["booking"] }, "00000000-0000-4000-8000-000000000999")).statusCode).toBe(404);
+    expect((await patch(p, { modules: ["booking"] }, "no-es-uuid")).statusCode).toBe(404);
+  });
+
+  it("solo la plataforma lo cambia, desde un origen de confianza", async () => {
+    const valeria = await as("valeria");
+    expect((await patch(valeria as never, { modules: ["booking", "orders"] })).statusCode).toBe(403);
+    const p = await platformAdmin();
+    expect((await p.write("PATCH", `/api/platform/businesses/${AURORA.tenant}`, { modules: ["booking", "orders"] }, null)).statusCode).toBe(403);
+    expect((await admin.query("SELECT modules FROM tenants WHERE id = $1", [AURORA.tenant])).rows[0].modules).toEqual(["booking"]);
+  });
+
+  it("el alta desde un rubro con pedidos copia sus módulos; una plantilla sin ellos, solo reservas", async () => {
+    const p = await platformAdmin();
+    const rest = await p.write("POST", "/api/platform/businesses", { name: NORTE.name, businessTypeId: await typeId("restaurante"), owner: NORTE.owner, planId: await planId("Inicial") });
+    expect(rest.statusCode).toBe(201);
+    expect(PlatformBusiness.parse(rest.json()).modules).toEqual(["booking", "orders"]);
+    // sin ajustes: los pedidos no se aceptan hasta que el dueño los habilite
+    expect((await admin.query("SELECT 1 FROM order_settings WHERE tenant_id = $1", [rest.json().id])).rowCount).toBe(0);
+    await removeBusiness(NORTE.name, NORTE.owner.email);
+    const salon = await p.write("POST", "/api/platform/businesses", { name: NORTE.name, businessTypeId: await typeId("barberia"), owner: NORTE.owner, planId: await planId("Inicial") });
+    expect(PlatformBusiness.parse(salon.json()).modules).toEqual(["booking"]);
   });
 });
 

@@ -53,6 +53,7 @@ async function withUsage(db: Db, t: any, now: Date): Promise<PlatformBusinessRow
     statusChangedAt: t.status_changed_at?.toISOString() ?? null,
     plan: { id: t.plan_id, name: t.plan_name },
     agentModel: t.agent_model,
+    modules: t.modules,
     slug: usage.slug,
     chatEnabled: usage.chatEnabled,
     createdAt: t.created_at.toISOString(),
@@ -67,7 +68,7 @@ async function withUsage(db: Db, t: any, now: Date): Promise<PlatformBusinessRow
   };
 }
 
-/** Plan, modelo del agente y estado (suspender, reactivar, dar de baja). */
+/** Plan, modelo del agente, módulos y estado (suspender, reactivar, dar de baja). */
 export async function updateBusiness(db: Db, id: string, patch: PlatformBusinessPatch, now: Date): Promise<PlatformBusinessRow> {
   const { rows } = await db.query("SELECT status FROM tenants WHERE id = $1", [id]);
   if (!rows[0]) throw new MerchantError("not_found", "Negocio no encontrado");
@@ -78,6 +79,10 @@ export async function updateBusiness(db: Db, id: string, patch: PlatformBusiness
   }
   if (patch.agentModel !== undefined) {
     await db.query("UPDATE tenants SET agent_model = $2 WHERE id = $1", [id, patch.agentModel]);
+  }
+  if (patch.modules !== undefined) {
+    // tenants es columna de plataforma (sin RLS); la lista ya viene validada (con 'booking', sin repetidos)
+    await db.query("UPDATE tenants SET modules = $2::text[] WHERE id = $1", [id, patch.modules]);
   }
   if (patch.status && patch.status !== (rows[0].status as BusinessStatus)) {
     await db.query("UPDATE tenants SET status = $2, status_changed_at = $3 WHERE id = $1", [id, patch.status, now]);

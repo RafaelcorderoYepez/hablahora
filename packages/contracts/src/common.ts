@@ -178,3 +178,5 @@ export const Modules = z
   .array(ModuleKey)
   .min(1, "Elige al menos un módulo")
   .refine((a) => new Set(a).size === a.length, "Módulos repetidos");
+/** Lo que se guarda desde la plataforma: las reservas son el núcleo, siempre presentes. */
+export const PlatformModules = Modules.refine((a) => a.includes("booking"), "El módulo de reservas es obligatorio");

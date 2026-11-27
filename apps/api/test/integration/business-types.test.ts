@@ -398,6 +398,25 @@ describe("el rubro en el negocio", () => {
     }
   });
 
+  it("módulos del rubro: se editan por la API; errores claros (desconocido, sin reservas, repetidos)", async () => {
+    const p = await as("platformAdmin");
+    const created = await p.write("POST", "/api/platform/business-types", baseType("prueba-mod", { modules: ["booking", "orders"] }));
+    expect(created.statusCode).toBe(201);
+    expect(created.json().modules).toEqual(["booking", "orders"]);
+    const id = created.json().id;
+    expect((await p.write("PUT", `/api/platform/business-types/${id}`, baseType("prueba-mod", { modules: ["booking"] }))).json().modules).toEqual(["booking"]);
+    expect((await p.get("/api/platform/business-types")).json().find((t: { key: string }) => t.key === "prueba-mod").modules).toEqual(["booking"]);
+    // sin indicar: solo reservas
+    expect((await p.write("PUT", `/api/platform/business-types/${id}`, baseType("prueba-mod"))).json().modules).toEqual(["booking"]);
+    for (const modules of [[], ["orders"], ["booking", "orders", "orders"], ["booking", "pedidos"]]) {
+      const res = await p.write("PUT", `/api/platform/business-types/${id}`, baseType("prueba-mod", { modules }));
+      expect([JSON.stringify(modules), res.statusCode, res.json().error]).toEqual([JSON.stringify(modules), 400, "invalid_input"]);
+      expect(res.json().issues[0].path).toMatch(/^modules/);
+    }
+    expect((await p.write("PUT", `/api/platform/business-types/${id}`, baseType("prueba-mod", { modules: ["orders"] }))).json().issues[0].message).toBe("El módulo de reservas es obligatorio");
+    expect((await p.get("/api/platform/business-types")).json().find((t: { key: string }) => t.key === "prueba-mod").modules).toEqual(["booking"]);
+  });
+
   it("el prompt del agente nombra el rubro del negocio", async () => {
     const settings = await withTenant(app, AURORA.tenant, (tx) => getAgentSettings(tx, AURORA.location));
     expect(settings?.businessType).toBe("Salón de belleza");
