@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { inboxEn, inboxEs } from "./i18n-inbox.js";
 import { json, ME_ADMIN, ME_STAFF, mockApi, renderAt, sent, setupBrowser, type Handler } from "./test-api.js";
 
 // ---------- datos de ejemplo ----------
@@ -214,5 +215,46 @@ describe("conversaciones", () => {
     fireEvent.change(await screen.findByLabelText("Tu respuesta"), { target: { value: "Hola" } });
     fireEvent.click(screen.getByRole("button", { name: "Enviar" }));
     expect(await screen.findByText("Toma la conversación antes de responder.")).toBeTruthy();
+  });
+
+  it("en WhatsApp y otros canales también se responde, con el aviso de la ventana de 24 horas", async () => {
+    api({
+      [`GET /api/merchant/conversations/${CONV}`]: () => detail({ conversation: { channel: "whatsapp" } }),
+      [`POST /api/merchant/conversations/${CONV}/reply`]: (body) =>
+        detail({ conversation: { channel: "whatsapp" }, extra: [msg(3, "staff", body.text, "2026-10-12T16:02:00.000Z", "u-camila")] }),
+    });
+    renderAt(`/conversaciones/${CONV}`);
+    expect(await screen.findByText("WhatsApp")).toBeTruthy();
+    expect(screen.getByText(/solo se puede responder durante las 24 horas/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Tu respuesta"), { target: { value: "Hola desde el equipo" } });
+    fireEvent.click(screen.getByRole("button", { name: "Enviar" }));
+    expect(await screen.findByText("Respuesta enviada.")).toBeTruthy();
+    expect(sent("POST", `/api/merchant/conversations/${CONV}/reply`)[0].body).toEqual({ text: "Hola desde el equipo" });
+  });
+
+  it("Instagram y Messenger se muestran con su nombre, no con la clave", async () => {
+    api({ [`GET /api/merchant/conversations/${CONV}`]: () => detail({ conversation: { channel: "instagram" } }) });
+    renderAt(`/conversaciones/${CONV}`);
+    expect(await screen.findByText("Instagram")).toBeTruthy();
+    expect(inboxEs.channel.messenger).toBe("Messenger");
+    expect(inboxEn.channel.instagram).toBe("Instagram");
+  });
+
+  it("ventana vencida y envío fallido se explican en la consola", async () => {
+    api({
+      [`GET /api/merchant/conversations/${CONV}`]: () => detail({ conversation: { channel: "whatsapp" } }),
+      [`POST /api/merchant/conversations/${CONV}/reply`]: () => json({ error: "conflict", reason: "reply_window_expired", message: "x" }, 409),
+    });
+    renderAt(`/conversaciones/${CONV}`);
+    fireEvent.change(await screen.findByLabelText("Tu respuesta"), { target: { value: "Hola" } });
+    fireEvent.click(screen.getByRole("button", { name: "Enviar" }));
+    expect(await screen.findByText(/Pasó el plazo para responder en este canal/)).toBeTruthy();
+  });
+
+  it("los motivos nuevos tienen texto en español y en inglés", () => {
+    for (const reason of ["reply_window_expired", "channel_send_failed", "channel_not_supported"]) {
+      expect(inboxEs.errors[reason]).toBeTruthy();
+      expect(inboxEn.errors[reason]).toBeTruthy();
+    }
   });
 });

@@ -5,6 +5,8 @@ import { fileURLToPath } from "node:url";
 import {
   AgentRunner,
   BookingService,
+  ChannelConnectionService,
+  ChannelDelivery,
   EmailCodeService,
   GraphWhatsAppSender,
   InboundProcessor,
@@ -13,6 +15,7 @@ import {
   OrderService,
   organizationLocale,
   PostmarkEmailSender,
+  whatsappAccessToken,
   WebChatProcessor,
   type EmailSender,
   type LlmClient,
@@ -171,13 +174,24 @@ const runner = new AgentRunner({
   },
 });
 
+// Credenciales por sitio de los canales: solo con INTEGRATIONS_KEY (sin ella, WhatsApp usa el token global).
+const connections = new ChannelConnectionService(db, config.integrationsKey);
+
 // WhatsApp queda apagado en la v1: solo se activa si están sus tres variables.
 function whatsapp() {
   const wa = config.whatsapp;
   if (!wa) return undefined;
-  // MVP: un token para todos los números. Con Embedded Signup, buscar el token del negocio.
-  const sender = new GraphWhatsAppSender({ graphVersion: wa.graphVersion, accessToken: async () => wa.accessToken });
-  return { processor: new InboundProcessor({ db, runner, sender, log }), appSecret: wa.appSecret, verifyToken: wa.verifyToken };
+  // El token del sitio (cifrado, con INTEGRATIONS_KEY) si la cuenta tiene conexión; si no, el global de siempre.
+  const sender = new GraphWhatsAppSender({ graphVersion: wa.graphVersion, accessToken: whatsappAccessToken(connections, wa.accessToken) });
+  const processor = new InboundProcessor({
+    db,
+    runner,
+    sender,
+    log,
+    connections,
+    onUsageWarning: usageNotifier({ db, authDb, email, consoleURL, log }),
+  });
+  return { processor, appSecret: wa.appSecret, verifyToken: wa.verifyToken };
 }
 
 // la consola y el chat compilados (npm run build), servidos por la API en su dominio
@@ -191,8 +205,10 @@ const sites = config.serveStatic
 const browserSentry = config.sentry ? new URL(config.sentry.dsn) : null;
 
 const wa = whatsapp();
+// respuestas del equipo desde la consola por los canales activos (hoy WhatsApp)
+const channels = wa ? new ChannelDelivery([wa.processor.adapter], config.integrationsKey) : undefined;
 const { app, background } = buildServer({
-  whatsapp: wa,
+  whatsapp: wa ? { processor: wa.processor, appSecret: wa.appSecret, verifyToken: wa.verifyToken } : undefined,
   webChat: new WebChatProcessor({
     db,
     runner,
@@ -215,6 +231,7 @@ const { app, background } = buildServer({
     knowledge,
     orders,
     google: google?.routes,
+    channels,
   },
   logger: { level: "info", hooks: monitoring.loggerHooks },
   trustProxy: config.trustProxy,

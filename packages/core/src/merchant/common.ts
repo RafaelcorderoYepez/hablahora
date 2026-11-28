@@ -2,10 +2,10 @@ import type { ErrorReason, WeeklySchedule } from "@hablahora/contracts";
 import { DateTime } from "luxon";
 import type { Tx } from "../db/tenant.js";
 
-/** Error de negocio de la consola: la API lo traduce a 404, 409 o 422. */
+/** Error de negocio de la consola: la API lo traduce a 404, 409, 422 o 502 (un canal externo falló). */
 export class MerchantError extends Error {
   constructor(
-    public code: "not_found" | "conflict" | "unprocessable",
+    public code: "not_found" | "conflict" | "unprocessable" | "bad_gateway",
     message: string,
     /** motivo para que la consola lo explique en su idioma */
     public reason: ErrorReason = code === "not_found" ? "not_found" : "chat_not_ready",

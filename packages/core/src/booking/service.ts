@@ -45,7 +45,7 @@ export interface ConversationContext {
   tenantId: string;
   locationId: string;
   conversationId?: string;
-  channel: "whatsapp" | "voice" | "web" | "staff";
+  channel: "whatsapp" | "voice" | "web" | "staff" | "instagram" | "messenger";
   /** cliente ya asociado a la conversación (en la web, tras save_customer_contact) */
   customerId?: string | null;
   /** teléfono E.164 probado por el canal (WhatsApp): identifica al cliente */

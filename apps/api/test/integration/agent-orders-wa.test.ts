@@ -43,7 +43,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await admin.query("TRUNCATE orders, order_items, order_events, order_counters, conversations, conversation_messages, customers, wa_inbound_events, llm_usage, tool_calls CASCADE");
+  await admin.query("TRUNCATE orders, order_items, order_events, order_counters, conversations, conversation_messages, customers, wa_inbound_events, inbound_events, llm_usage, tool_calls CASCADE");
   llm.reset();
   llm.thinking = false;
   sent = [];

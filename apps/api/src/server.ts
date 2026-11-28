@@ -1,6 +1,7 @@
 import Fastify, { type FastifyInstance, type FastifyLoggerOptions } from "fastify";
 import {
   BackgroundTasks,
+  type ChannelDelivery,
   type BookingService,
   type EmailSender,
   type InboundProcessor,
@@ -51,6 +52,8 @@ export interface ServerOptions {
     google?: GoogleRoutesDeps;
     /** modelo de CLAUDE_MODEL (lo que usa el agente si la plataforma no fija otro) */
     serverModel?: string;
+    /** respuestas del equipo por WhatsApp y otros canales (sin él, la consola solo responde en el chat web) */
+    channels?: ChannelDelivery;
   };
   /** opciones de pino; `hooks.logMethod` permite reportar los errores (monitoring.ts) */
   logger?: boolean | (FastifyLoggerOptions & { level?: string; hooks?: { logMethod?: (this: unknown, args: unknown[], method: (...a: unknown[]) => void, level: number) => void } });

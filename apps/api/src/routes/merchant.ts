@@ -39,6 +39,7 @@ import {
   BookingError,
   BackgroundTasks,
   BookingService,
+  type ChannelDelivery,
   bookingNoticeEmail,
   getMetrics,
   getReadiness,
@@ -90,6 +91,8 @@ export interface MerchantRoutesOptions {
   google?: GoogleRoutesDeps;
   /** consola: a dónde vuelve el callback de Google */
   consoleURL?: string;
+  /** entrega de las respuestas del equipo por los canales de mensajería; sin él solo se responde en el chat web */
+  channels?: ChannelDelivery;
 }
 
 type Business = NonNullable<Identity["business"]>;
@@ -572,7 +575,7 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
     const input = parse(StaffReply, req.body, reply);
     if (!input) return;
     const conversationId = params.data.id;
-    await run(req, (tx) => inbox.staffReply(tx, { conversationId, userId: req.merchantUserId, text: input.text, now: clock() }));
+    await run(req, (tx) => inbox.staffReply(tx, { conversationId, userId: req.merchantUserId, text: input.text, now: clock() }, opts.channels));
     return run(req, (tx) => read.getConversationDetail(tx, conversationId));
   });
 
@@ -622,7 +625,7 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
     if (knowledgeErrorReply(err, req, reply)) return;
     if (googleErrorReply(err, reply)) return;
     if (err instanceof MerchantError) {
-      const status = { not_found: 404, conflict: 409, unprocessable: 422 }[err.code];
+      const status = { not_found: 404, conflict: 409, unprocessable: 422, bad_gateway: 502 }[err.code];
       return reply
         .code(status)
         .send({ error: err.code, reason: err.reason, message: err.message, ...(err.details ? { details: err.details } : {}) });

@@ -1,5 +1,6 @@
 import { releaseHandoff, setHandoff } from "../agent/conversations.js";
 import type { Tx } from "../db/tenant.js";
+import { ChannelSendError, type ChannelDelivery } from "../channels/delivery.js";
 import { MerchantError } from "./common.js";
 
 // Bandeja de paso a humano: el equipo responde, toma o devuelve una conversación.
@@ -19,16 +20,43 @@ async function lockConversation(tx: Tx, id: string) {
 }
 
 /**
- * Respuesta de una persona del equipo. Solo con la conversación en sus manos
- * y, en la v1, solo en el chat web (WhatsApp está apagado).
+ * Respuesta de una persona del equipo. Solo con la conversación en sus manos. En el chat web se guarda y el
+ * cliente la ve al volver; en los demás canales (WhatsApp, Instagram...) se entrega por el adaptador del canal
+ * (`channels`) y solo se guarda si el envío salió bien. Respeta la ventana de respuesta del canal
+ * (`replyWindowHours`, p. ej. 24 h en WhatsApp): vencida, no se envía (`reply_window_expired`). Un fallo del canal
+ * es `channel_send_failed` y no deja nada guardado. La transacción sigue abierta durante el envío: la conversación
+ * queda bloqueada, así dos respuestas simultáneas no se mezclan.
  */
-export async function staffReply(tx: Tx, a: { conversationId: string; userId: string; text: string; now: Date }): Promise<void> {
+export async function staffReply(
+  tx: Tx,
+  a: { conversationId: string; userId: string; text: string; now: Date },
+  channels?: ChannelDelivery,
+): Promise<void> {
   const conv = await lockConversation(tx, a.conversationId);
-  if (conv.channel !== "web") {
+  const web = conv.channel === "web";
+  const adapter = web ? undefined : channels?.adapter(conv.channel);
+  if (!web && !adapter) {
     throw new MerchantError("unprocessable", "Por ahora solo se responde desde aquí en el chat web", "channel_not_supported");
   }
   if (!conv.handoff) {
     throw new MerchantError("conflict", "Toma la conversación antes de responder", "not_in_handoff");
+  }
+  if (adapter && channels) {
+    const hours = adapter.replyWindowHours;
+    if (hours != null) {
+      const last: Date | null = conv.last_customer_message_at;
+      if (!last || a.now.getTime() - last.getTime() > hours * 3_600_000) {
+        throw new MerchantError("conflict", `Pasaron más de ${hours} horas desde el último mensaje del cliente: ya no se puede responder por este canal`, "reply_window_expired");
+      }
+    }
+    try {
+      await channels.send(tx, { locationId: conv.location_id, channel: conv.channel, externalId: conv.external_id }, a.text);
+    } catch (err) {
+      if (err instanceof ChannelSendError) {
+        throw new MerchantError("bad_gateway", "No se pudo enviar el mensaje por el canal. Intenta de nuevo.", "channel_send_failed");
+      }
+      throw err;
+    }
   }
   await tx.query(
     `INSERT INTO conversation_messages (tenant_id, conversation_id, role, content, author, author_user_id)

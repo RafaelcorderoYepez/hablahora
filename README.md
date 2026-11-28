@@ -133,8 +133,9 @@ reservas en el sitio B de la **misma empresa**, en los tres modelos (profesional
 Meta ──POST /webhook──► firma HMAC ──► 200 inmediato
                                   │
                                   ▼ (segundo plano)
-        resolve_wa_location(phone_number_id) → tenant y sucursal
-        wa_inbound_events  → descarta reintentos de Meta
+        resolve_channel_location('whatsapp', phone_number_id) → tenant y sitio
+        inbound_events     → descarta reintentos de Meta
+        compuertas         → estado del negocio, límite del plan, límite por cliente
         conversations      → un hilo por cliente y sucursal
         KeyedQueue         → un mensaje a la vez por conversación
                                   │
@@ -146,6 +147,44 @@ Meta ──POST /webhook──► firma HMAC ──► 200 inmediato
                                   ▼
         GraphWhatsAppSender → respuesta al cliente
 ```
+
+## Canales de mensajería (base común)
+
+WhatsApp, y más adelante Instagram y Messenger, comparten una base en `packages/core/src/channels/`. Cada canal es un
+**adaptador** (`ChannelAdapter`): cómo se firma y se lee su webhook (`verifySignature`, `parseWebhook`), cómo se envía
+(`send`), cómo se parte un texto largo (`split`: WhatsApp 4096 caracteres; `splitByBytes` para los 1000 bytes UTF-8 de
+Instagram), si el cliente trae teléfono (`hasPhone`) y su ventana de respuesta (`replyWindowHours`; WhatsApp 24 h).
+`WhatsAppAdapter` envuelve lo que ya existía sin cambiarlo; `InboundProcessor` es ahora una fachada del pipeline común.
+
+**Pipeline de entrada (`ChannelInbound`)**: `resolve_channel_location(proveedor, cuenta)` → deduplicación en
+`inbound_events` (clave `(proveedor, id del mensaje)`; `wa_inbound_events` queda sin uso nuevo) → compuertas →
+conversación (`external_id` = id del cliente en el canal) → cola por conversación → agente → envío en trozos.
+Las compuertas valen para todos los canales, WhatsApp incluido, y contestan con un texto fijo (es/en, sin modelo y sin
+guardar nada):
+- **Negocio suspendido o dado de baja**: "chat no disponible", como el chat web (que se cierra).
+- **Límite mensual del plan**: igual que el web, solo frena conversaciones **nuevas**; las abiertas siguen. Avisa al 80 %
+  (`onUsageWarning`, una vez por mes).
+- **Límite por cliente**: 30 mensajes cada 10 minutos por conversación (en memoria, `DEFAULT_SENDER_RATE_LIMIT`). Al pasarse,
+  un aviso amable una sola vez y silencio hasta que baje.
+- **Canal activo del sitio** = la cuenta resuelve a un sitio: una conexión `ok` en `channel_connections`. Una conexión
+  vencida, con error o desactivada no resuelve y el mensaje se ignora.
+
+**Conexiones por sitio (`channel_connections`, `ChannelConnectionService`)**: una cuenta externa por sitio y canal
+(`UNIQUE (location_id, provider)` y `UNIQUE (provider, external_account_id)`), con el token cifrado con AES-256-GCM
+(`integrations/crypto.ts`) y AAD = id de la conexión, vencimiento, estado y último error. Necesita `INTEGRATIONS_KEY`; sin
+ella el modo por sitio no existe y WhatsApp sigue con `WA_ACCESS_TOKEN`, igual que siempre. El emisor de WhatsApp resuelve
+el token del sitio primero y el global después (`whatsappAccessToken`). Aún no hay pantalla ni OAuth (M3): el servicio es
+el motor.
+
+**`resolve_channel_location`** (SECURITY DEFINER, solo ids) convive con `resolve_wa_location`: para WhatsApp, si la cuenta
+no tiene ninguna conexión, cae al número de siempre (`locations.wa_phone_number_id`, token global); si tiene una conexión
+que no está `ok`, queda cerrada.
+
+**Respuestas del equipo desde la consola** (`staffReply` + `ChannelDelivery`): en la bandeja, con la conversación tomada,
+el equipo responde también por WhatsApp (y por cualquier canal con adaptador). Se respeta la ventana: pasadas
+`replyWindowHours` desde el último mensaje del cliente no se envía y la API responde 409 `reply_window_expired`. El mensaje
+se guarda (autor `staff`) solo si el envío salió bien; si el canal falla, 502 `channel_send_failed` y no queda nada. Sin
+adaptador configurado (canal apagado), 422 `channel_not_supported`. La consola muestra el aviso de las 24 horas en esos canales.
 
 ## Estructura
 

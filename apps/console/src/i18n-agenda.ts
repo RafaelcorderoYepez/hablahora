@@ -29,7 +29,7 @@ export const agendaEs = {
     no_show: "No vino",
     expired: "Vencida",
   } as Record<string, string>,
-  source: { web: "Chat web", whatsapp: "WhatsApp", staff: "Equipo" } as Record<string, string>,
+  source: { web: "Chat web", whatsapp: "WhatsApp", instagram: "Instagram", messenger: "Messenger", staff: "Equipo" } as Record<string, string>,
   // panel de una reserva
   details: "Reserva",
   when: "Cuándo",
@@ -148,7 +148,7 @@ export const agendaEn: AgendaMessages = {
     no_show: "No-show",
     expired: "Expired",
   },
-  source: { web: "Web chat", whatsapp: "WhatsApp", staff: "Team" },
+  source: { web: "Web chat", whatsapp: "WhatsApp", instagram: "Instagram", messenger: "Messenger", staff: "Team" },
   details: "Booking",
   when: "When",
   service: "Service",

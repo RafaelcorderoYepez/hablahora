@@ -94,6 +94,8 @@ export const ErrorReason = z.enum([
   // bandeja de paso a humano
   "not_in_handoff",
   "channel_not_supported",
+  "reply_window_expired",
+  "channel_send_failed",
   // plataforma
   "plan_limit_staff",
   "plan_limit_locations",

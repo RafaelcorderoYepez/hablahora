@@ -104,6 +104,8 @@ export interface Config {
   trustProxy: number;
   /** base de conocimiento: `allowPrivateUrls` solo en desarrollo y tests (nunca en producción) */
   knowledge: { allowPrivateUrls: boolean };
+  /** INTEGRATIONS_KEY validada, o null: sin ella no hay tokens por sitio en los canales de mensajería (WhatsApp usa el token global) */
+  integrationsKey: string | null;
   whatsapp: { appSecret: string; verifyToken: string; accessToken: string; graphVersion: string } | null;
   /** Google Calendar: apagado si falta alguna de las tres variables (y entonces no hay nada más) */
   google: GoogleConfig;
@@ -314,6 +316,7 @@ export function loadConfig(source: Record<string, string | undefined> = process.
           tickMs: e.CALENDAR_TICK_MS,
         }
       : { enabled: false },
+    integrationsKey: e.INTEGRATIONS_KEY && isValidIntegrationsKey(e.INTEGRATIONS_KEY) ? e.INTEGRATIONS_KEY.trim() : null,
     whatsapp:
       e.WA_APP_SECRET && e.WA_VERIFY_TOKEN && e.WA_ACCESS_TOKEN
         ? { appSecret: e.WA_APP_SECRET, verifyToken: e.WA_VERIFY_TOKEN, accessToken: e.WA_ACCESS_TOKEN, graphVersion: e.WA_GRAPH_VERSION }

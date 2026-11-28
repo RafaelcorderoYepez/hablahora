@@ -293,7 +293,7 @@ export function platformRoutes(app: FastifyInstance, opts: PlatformRoutesOptions
   // ---------- errores ----------
   app.setErrorHandler((err, req, reply) => {
     if (err instanceof MerchantError) {
-      const status = { not_found: 404, conflict: 409, unprocessable: 422 }[err.code];
+      const status = { not_found: 404, conflict: 409, unprocessable: 422, bad_gateway: 502 }[err.code];
       return reply.code(status).send({ error: err.code, reason: err.reason, message: err.message });
     }
     if ((err as { statusCode?: number }).statusCode === 400) {
