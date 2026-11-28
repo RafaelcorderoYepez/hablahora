@@ -127,6 +127,8 @@ export interface BookingAlert extends StayNoticeFields {
   /** al mover: el horario anterior */
   previous?: ({ date: string; time: string } & StayNoticeFields) | null;
   staffName?: string | null;
+  /** el sitio de la reserva (nombre público); solo si la empresa tiene más de un sitio: la reserva puede ser de otro sitio que el de la conversación */
+  siteName?: string | null;
   customer: { name: string | null; phone: string | null; email: string | null };
   notes?: string | null;
   /** la agenda de ese día en la consola */
@@ -154,6 +156,7 @@ export function bookingAlertEmail(a: BookingAlert, to: { email: string; locale: 
   const lines = [
     `${title}.`,
     "",
+    ...row(en ? "Location" : "Sitio", a.siteName),
     ...row(en ? "Service" : "Servicio", a.serviceName),
     ...row(en ? "When" : "Cuándo", when),
     ...(a.previous ? row(en ? "It was" : "Antes era", whenOf(a.previous, en)) : []),
@@ -164,7 +167,8 @@ export function bookingAlertEmail(a: BookingAlert, to: { email: string; locale: 
     ...row(en ? "Email" : "Correo", a.customer.email),
     ...row(en ? "Notes" : "Notas", a.notes),
     "",
-    `${en ? "Open the agenda" : "Abre la agenda"}: ${a.link}`,
+    // la consola abre el sitio que el administrador eligió: con varios sitios, que mire el de esta reserva
+    `${en ? "Open the agenda" : "Abre la agenda"}${a.siteName ? (en ? ` (location ${a.siteName})` : ` (sitio ${a.siteName})`) : ""}: ${a.link}`,
   ];
   return { to: to.email, subject: `${a.business}: ${title.toLowerCase()} (${isStay(a) ? when.split(" (")[0].split(en ? ", check-in" : ", entrada")[0] : when})`, text: lines.join("\n") };
 }

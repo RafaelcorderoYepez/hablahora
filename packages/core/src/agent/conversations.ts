@@ -65,6 +65,8 @@ export interface AgentSettings extends SiteProfile {
   /** notas comunes a todos los sitios de la empresa (opcionales: sin ellas el prompt no cambia) */
   companyInstructions?: string | null;
   companyInstructionsEn?: string | null;
+  /** clave pública de este sitio (`web_chat_slug`), si tiene enlace de chat */
+  siteSlug?: string | null;
   /** otros sitios de la misma empresa con el chat activo (no incluye este) */
   siblings?: SiblingSite[];
   defaultLocale: string;
@@ -182,7 +184,7 @@ export async function getAgentSettings(tx: Tx, locationId: string): Promise<Agen
   const { rows } = await tx.query(
     `SELECT t.name AS tenant_name, l.public_name, t.country, t.currency, bt.name_es AS business_type, bt.booking_model, l.name AS location_name, l.timezone,
             l.agent_tone, l.agent_instructions, l.agent_instructions_en, l.agent_handoff, l.agent_handoff_en,
-            l.default_locale,
+            l.default_locale, l.web_chat_slug,
             l.address, l.phone, l.directions, l.parking, l.public_hours, l.website, l.social,
             t.agent_instructions AS company_instructions, t.agent_instructions_en AS company_instructions_en,
             coalesce(t.agent_model, (SELECT default_model FROM platform_settings)) AS model
@@ -219,6 +221,7 @@ export async function getAgentSettings(tx: Tx, locationId: string): Promise<Agen
     publicHours: r.public_hours,
     website: r.website,
     social: r.social,
+    siteSlug: r.web_chat_slug ?? null,
     siblings: await listSiblingSites(tx, locationId),
     defaultLocale: r.default_locale,
     model: r.model,

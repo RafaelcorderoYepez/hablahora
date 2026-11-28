@@ -33,7 +33,8 @@ export function bookingNotifier(deps: { db: Db; authDb: pg.Pool; email: EmailSen
     try {
       const data = await withTenant(deps.db, change.tenantId, async (tx) => {
         const { rows } = await tx.query(
-          `SELECT t.name AS business, t.auth_organization_id, l.default_locale, l.timezone,
+          `SELECT t.name AS business, t.auth_organization_id, l.default_locale, l.timezone, coalesce(l.public_name, l.name) AS site_name,
+                  (SELECT count(*) FROM locations) > 1 AS multi_site,
                   ${LOCAL("b.starts_at", "l.timezone")},
                   ${LOCAL("b.ends_at", "l.timezone").replaceAll("AS date", "AS end_date").replaceAll("AS time", "AS end_time")},
                   b.nights, b.unit_price, b.party_size, s.resource_kind, t.currency, b.notes, s.name AS service_name,
@@ -79,6 +80,8 @@ export function bookingNotifier(deps: { db: Db; authDb: pg.Pool; email: EmailSen
         previous,
         ...(stay ? stayFields(data, data.currency) : {}),
         staffName: data.staff_name,
+        // con varios sitios, el aviso dice de cuál es la reserva (puede no ser el de la conversación)
+        siteName: data.multi_site ? data.site_name : null,
         customer: { name: data.customer_name, phone: data.phone_e164, email: data.email },
         notes: data.notes,
         link: `${deps.consoleURL.replace(/\/+$/, "")}/agenda?date=${data.date}`,

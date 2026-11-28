@@ -108,3 +108,32 @@ describe("aviso al administrador: estadías", () => {
     expect(m.text).toContain("Cuándo: miércoles 14 de octubre a las 11:00");
   });
 });
+
+describe("aviso al administrador: sitio de la reserva", () => {
+  const alert = {
+    kind: "confirmed" as const,
+    business: "Sal",
+    serviceName: "Corte",
+    date: "2026-10-14",
+    time: "11:00",
+    customer: { name: "Ana", phone: null, email: null },
+    link: "http://c/agenda?date=2026-10-14",
+  };
+
+  it("con varios sitios nombra el sitio y lo recuerda junto al enlace (es y en)", () => {
+    const es = bookingAlertEmail({ ...alert, siteName: "Aurora Norte" }, { email: "a@x.cl", locale: "es" });
+    expect(es.text).toContain("Sitio: Aurora Norte");
+    expect(es.text).toContain("Abre la agenda (sitio Aurora Norte): http://c/agenda?date=2026-10-14");
+    const en = bookingAlertEmail({ ...alert, siteName: "Aurora Norte" }, { email: "a@x.cl", locale: "en" });
+    expect(en.text).toContain("Location: Aurora Norte");
+    expect(en.text).toContain("Open the agenda (location Aurora Norte): http://c/agenda?date=2026-10-14");
+  });
+
+  it("sin sitio (un solo sitio) el aviso no cambia", () => {
+    for (const siteName of [undefined, null]) {
+      const m = bookingAlertEmail({ ...alert, siteName }, { email: "a@x.cl", locale: "es" });
+      expect(m.text).not.toMatch(/Sitio|sitio/);
+      expect(m.text).toContain("Abre la agenda: http://c/agenda?date=2026-10-14");
+    }
+  });
+});

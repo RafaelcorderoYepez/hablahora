@@ -625,3 +625,19 @@ test("el dueño llena la ficha del sitio y una nota de empresa, y el agente los 
     customer.getByText("Ficha: teléfono +1 305 555 0142; estacionamiento Gratis en el edificio, primer sótano. Empresa: Aceptamos tarjeta y efectivo en todas las sucursales."),
   ).toBeVisible({ timeout: 20_000 });
 });
+
+test("un cliente del chat de Providencia reserva en Aurora Norte y la reserva aparece en la agenda de Norte", async ({ page, browser }) => {
+  const date = nextWednesday();
+  const customer = await (await browser.newContext({ locale: "es-MX" })).newPage();
+  await customer.goto(`${CHAT}/salon-aurora`);
+  await customer.getByRole("textbox").fill(`reserva norte e2e ${date}`);
+  await customer.getByRole("button", { name: /enviar/i }).click();
+  await expect(customer.getByText("Listo, quedó confirmada en Aurora Norte.")).toBeVisible({ timeout: 20_000 });
+
+  // la conversación es de Providencia, pero la reserva está en la agenda de la empresa con el sitio de Norte
+  await signIn(page, USERS.valeria);
+  await page.goto(`${CONSOLE}/agenda?date=${date}`);
+  const booking = page.getByRole("button", { name: /Cliente Norte/ });
+  await expect(booking).toBeVisible();
+  await expect(booking).toContainText("Aurora Norte");
+});

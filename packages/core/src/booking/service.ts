@@ -385,6 +385,11 @@ export class BookingService {
     };
   }
 
+  /** El sitio (el de la conversación o el de la clave pública) para nombrarlo en una respuesta. */
+  async getSite(ctx: ConversationContext, slug?: string | null): Promise<SiteInfo> {
+    return withTenant(this.db, ctx.tenantId, (tx) => this.resolveSite(tx, ctx, slug));
+  }
+
   /** El contexto de la conversación trabajando en otro sitio (la conversación no cambia). */
   private async siteContext(tx: Tx, ctx: ConversationContext, slug?: string | null) {
     const site = await this.resolveSite(tx, ctx, slug);

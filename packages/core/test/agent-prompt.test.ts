@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AgentRunner } from "../src/index.js";
 import type { AgentSettings } from "../src/agent/conversations.js";
-import { bookingTools, orderTools, searchBusinessInfoTool, stayTools, toolsForModel } from "../src/agent/tools.js";
+import { bookingTools, orderTools, searchBusinessInfoTool, siteKeysFor, SITE_TOOLS, stayTools, toolsForModel, withSiteParam } from "../src/agent/tools.js";
 import type { OrderInfo } from "../src/agent/runner.js";
 
 /**
@@ -206,14 +206,28 @@ describe("prompt con ficha del sitio, notas de la empresa y otros sitios", () =>
     expect(en).toContain("Información de la empresa en inglés (úsala tal cual con clientes que escriben en inglés):\nWe take all cards.");
   });
 
-  it("otros sitios (snapshot): enlaces con chatPublicURL y la regla de no operar en ellos", async () => {
+  it("otros sitios (snapshot): cada uno con su clave site, enlaces con chatPublicURL y las reglas para reservar en ellos", async () => {
     const p = prompt("staff", "web", true, { settings: siblings, chatPublicURL: URL });
     await expect(p).toMatchFileSnapshot("./__snapshots__/prompt-staff-web-sitios.txt");
-    expect(p).toContain("- Aurora Norte (Dirección: Av. Recoleta 456 · Teléfono: +56 2 2999 0000 · Chat: https://chat.hablahora.test/aurora-norte)");
+    expect(p).toContain("- Aurora Norte (site: aurora-norte · Dirección: Av. Recoleta 456 · Teléfono: +56 2 2999 0000 · Chat: https://chat.hablahora.test/aurora-norte)");
+    // un sitio sin clave solo se informa
     expect(p).toContain("- Aurora Sur\n");
-    expect(p).toContain("no reserves, muevas ni consultes disponibilidad de otro sitio");
+    expect(p).toContain("parámetro `site` de list_services, check_availability y hold_slot");
+    expect(p).toContain("nunca inventes una");
+    expect(p).toContain("Nunca mezcles ids");
+    expect(p).toContain("nombra el sitio, su dirección y la hora local");
+    expect(p).toContain("Los pedidos y la consulta de la información cargada por el negocio siguen siendo solo de ESTE sitio");
+    expect(p).not.toContain("no reserves, muevas ni consultes");
     // sin chatPublicURL no se inventa un enlace
     expect(prompt("staff", "web", true, { settings: siblings })).not.toContain("Chat:");
+  });
+
+  it("alojamiento nombra sus herramientas; sin ningún hermano con clave queda la regla de solo informar", () => {
+    expect(prompt("stay", "web", true, { settings: siblings, chatPublicURL: URL })).toContain("parámetro `site` de list_services, check_stay_availability y hold_stay");
+    const noKeys = { siblings: [{ name: "Aurora Sur", address: null, phone: null, chatSlug: null }] };
+    const p = prompt("staff", "web", true, { settings: noKeys });
+    expect(p).toContain("no reserves, muevas ni consultes disponibilidad de otro sitio");
+    expect(p).not.toMatch(/parámetro `site`/);
   });
 
   it("todo junto (snapshot)", async () => {
@@ -230,6 +244,47 @@ describe("prompt con ficha del sitio, notas de la empresa y otros sitios", () =>
       const stripped = withAll.replace(/Datos del sitio[\s\S]*?(?=Información del negocio \()/, "");
       expect(stripped).toBe(base);
     }
+  });
+});
+
+describe("parámetro site de las herramientas", () => {
+  const sib = (...slugs: (string | null)[]) => ({ siblings: slugs.map((chatSlug) => ({ chatSlug })) });
+
+  it("las claves son las de los hermanos con enlace más la del propio sitio; sin hermanos, ninguna", () => {
+    expect(siteKeysFor({ siteSlug: "a", ...sib("b", null, "c") })).toEqual(["a", "b", "c"]);
+    expect(siteKeysFor({ siteSlug: null, ...sib("b") })).toEqual(["b"]);
+    expect(siteKeysFor({ siteSlug: "a", ...sib("a", "b") })).toEqual(["a", "b"]);
+    expect(siteKeysFor({ siteSlug: "a", ...sib() })).toEqual([]);
+    expect(siteKeysFor({ siteSlug: "a", ...sib(null) })).toEqual([]);
+    expect(siteKeysFor({})).toEqual([]);
+  });
+
+  it("sin claves devuelve las mismas herramientas, sin tocarlas", () => {
+    for (const m of ["staff", "table", "stay"] as const) expect(withSiteParam(toolsForModel(m), [])).toBe(toolsForModel(m));
+  });
+
+  it("con claves, `site` (enum) existe solo en las cinco herramientas por sitio y no cambia lo demás", () => {
+    for (const m of ["staff", "stay"] as const) {
+      const base = toolsForModel(m);
+      const tools = withSiteParam(base, ["a", "b"]);
+      for (const [i, t] of tools.entries()) {
+        const props = (t.input_schema as any).properties;
+        if (SITE_TOOLS.has(t.name)) {
+          expect(props.site).toMatchObject({ type: "string", enum: ["a", "b"] });
+          const { site, ...rest } = props;
+          expect(rest).toEqual((base[i].input_schema as any).properties);
+          expect((t.input_schema as any).additionalProperties).toBe(false);
+          expect((t.input_schema as any).required ?? []).not.toContain("site");
+        } else {
+          expect(t).toBe(base[i]);
+        }
+      }
+      expect(tools.filter((t) => SITE_TOOLS.has(t.name)).map((t) => t.name)).toEqual(
+        m === "stay" ? ["list_services", "check_stay_availability", "hold_stay"] : ["list_services", "check_availability", "hold_slot"],
+      );
+    }
+    // el original no se muta
+    expect(JSON.stringify(bookingTools)).not.toContain('"site"');
   });
 });
 
