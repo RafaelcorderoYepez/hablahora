@@ -5,6 +5,7 @@ import { metricsEn, metricsEs } from "./i18n-metrics.js";
 import { platformEn, platformEs } from "./i18n-platform.js";
 import { stayEn, stayEs } from "./i18n-stay.js";
 import { configEn, configEs } from "./i18n-config.js";
+import { integrationsEn, integrationsEs } from "./i18n-integrations.js";
 import { knowledgeEn, knowledgeEs } from "./i18n-knowledge.js";
 import { ordersEn, ordersEs } from "./i18n-orders.js";
 
@@ -40,6 +41,7 @@ const es = {
     agent: "Agente",
     knowledge: "Conocimiento",
     webChat: "Chat web",
+    integrations: "Integraciones",
     users: "Usuarios",
   },
   roles: { owner: "Dueño", admin: "Administrador", member: "Staff" } as Record<Role, string>,
@@ -167,6 +169,7 @@ const es = {
   staffNote: "Tu rol es staff: puedes ver la configuración, pero no cambiarla.",
   cfg: configEs,
   knowledge: knowledgeEs,
+  integrations: integrationsEs,
   orders: ordersEs,
   agenda: agendaEs,
   inbox: inboxEs,
@@ -206,6 +209,7 @@ const en: Messages = {
     agent: "Assistant",
     knowledge: "Knowledge",
     webChat: "Web chat",
+    integrations: "Integrations",
     users: "Users",
   },
   roles: { owner: "Owner", admin: "Admin", member: "Staff" },
@@ -333,6 +337,7 @@ const en: Messages = {
   staffNote: "You're staff: you can see the setup, but not change it.",
   cfg: configEn,
   knowledge: knowledgeEn,
+  integrations: integrationsEn,
   orders: ordersEn,
   agenda: agendaEn,
   inbox: inboxEn,

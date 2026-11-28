@@ -105,6 +105,7 @@ export const agendaEs = {
   errors: {
     slot_unavailable: "Ese horario no está disponible. Elige otra hora o márcala fuera de horario.",
     slot_taken: "Ese horario se acaba de ocupar. Elige otro.",
+    external_busy: "Ese horario está ocupado en el calendario externo (Google). Elige otro.",
     in_past: "Ese horario ya pasó.",
     booking_not_allowed: "Esta reserva ya no admite ese cambio. Recarga la agenda.",
     invalid_customer: "Indica el nombre y un teléfono o email válidos.",
@@ -220,6 +221,7 @@ export const agendaEn: AgendaMessages = {
   errors: {
     slot_unavailable: "That time isn't available. Pick another time or mark it outside hours.",
     slot_taken: "That time was just taken. Pick another one.",
+    external_busy: "That time is busy in the external calendar (Google). Pick another one.",
     in_past: "That time has already passed.",
     booking_not_allowed: "This booking can no longer be changed that way. Reload the schedule.",
     invalid_customer: "Enter the name and a valid phone or email.",

@@ -194,7 +194,8 @@ export async function getExceptions(
 
 /**
  * Ocupación vigente de los recursos del sitio: reservas activas y holds que no
- * vencieron, en este sitio o en otro (un profesional puede atender en varios).
+ * vencieron, en este sitio o en otro (un profesional puede atender en varios), más las horas
+ * ocupadas del calendario externo del negocio (`external_busy`, marcadas `external: true`).
  */
 export async function getBusy(
   tx: Tx,
@@ -213,7 +214,7 @@ export async function getBusy(
         AND NOT (b.status = 'hold' AND b.hold_expires_at < $4)`,
     [locationId, from, to, now],
   );
-  return rows.map((r) => ({
+  const blocks: BusyBlock[] = rows.map((r) => ({
     bookingId: r.booking_id,
     resourceId: r.resource_id,
     start: r.start,
@@ -221,11 +222,37 @@ export async function getBusy(
     bookingStartsAt: r.starts_at,
     partySize: r.party_size,
   }));
+  return [...blocks, ...(await getExternalBusy(tx, locationId, [from, to]))];
+}
+
+/**
+ * Horas ocupadas importadas del calendario externo para los recursos del sitio (solo de vínculos con
+ * importación activa). Solo el periodo: nunca hay título ni texto. Sin buffer: `end` es el fin del evento.
+ */
+export async function getExternalBusy(tx: Tx, locationId: string, [from, to]: [Date, Date]): Promise<BusyBlock[]> {
+  const { rows } = await tx.query(
+    `SELECT eb.resource_id, lower(eb.period) AS start, upper(eb.period) AS "end"
+       FROM external_busy eb
+       JOIN calendar_links l ON l.id = eb.link_id AND l.import
+      WHERE eb.resource_id IN (SELECT resource_id FROM resource_locations WHERE location_id = $1)
+        AND eb.period && tstzrange($2, $3)`,
+    [locationId, from, to],
+  );
+  return rows.map((r) => ({
+    bookingId: null,
+    resourceId: r.resource_id,
+    start: r.start,
+    end: r.end,
+    bookingStartsAt: r.start,
+    partySize: 0,
+    external: true,
+  }));
 }
 
 /**
  * Ocupación de las habitaciones del sitio en el rango de una estadía: lo mismo que `getBusy`
- * (reservas activas y holds vigentes, de este sitio o de otro que comparta la habitación), pero
+ * (reservas activas y holds vigentes, de este sitio o de otro que comparta la habitación, y las horas
+ * ocupadas del calendario externo, que ocupan las noches que tocan), pero
  * el rango es el de la entrada a la salida y no el día de servicio de los turnos.
  */
 export async function getStayBusy(tx: Tx, locationId: string, range: [Date, Date], now: Date): Promise<BusyBlock[]> {

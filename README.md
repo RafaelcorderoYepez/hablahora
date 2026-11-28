@@ -5,7 +5,7 @@ loop del agente con Claude, servicio transaccional de reservas sobre PostgreSQL 
 
 ```bash
 npm install
-npm test             # 1184 tests: unitarios + integración contra un Postgres real embebido
+npm test             # 1405 tests: unitarios + integración contra un Postgres real embebido
 
 # desarrollo (WSL + Docker)
 cp .env.example .env
@@ -673,6 +673,117 @@ de `docs/ROADMAP.md` por decisión del dueño del producto.
   toma el pedido y el salón no ve Pedidos ni Menú. Con un modelo simulado no se mide el criterio del
   modelo real (p. ej. ante un nombre de producto malicioso): se prueba por dónde entra ese texto y lo que el motor valida.
 
+## Google Calendar (espejo y bloqueos)
+
+Cada negocio puede conectar **una cuenta de Google** y vincular cada recurso (profesional, mesa o habitación) a **un
+calendario** de esa cuenta. Dos opciones por vínculo:
+
+- **Copiar reservas** (espejo): las reservas firmes del recurso (confirmadas, pendientes como "tentativa" y sentado)
+  aparecen como eventos en el calendario; mover o cancelar la reserva mueve o borra el evento. Los apartados no se copian.
+  Las estadías son eventos de día completo. El evento lleva servicio, nombre y cantidad de personas o noches, **nunca
+  teléfono ni correo**.
+- **Bloquear horas ocupadas** (importar): lo que el negocio ocupa en ese calendario deja de ofrecerse en el chat. Solo se
+  guarda el intervalo, **jamás el título ni la descripción**; los eventos libres, cancelados y los propios del espejo no bloquean.
+
+Sin las tres variables de abajo la función **no existe** (la consola lo dice y las rutas responden `configured: false`).
+
+### Crear el cliente OAuth en Google Cloud
+
+1. En [Google Cloud Console](https://console.cloud.google.com/) crea un proyecto y activa la **Google Calendar API**.
+2. **Pantalla de consentimiento de OAuth**: tipo *Externo*, en modo **Testing**, con tu propia cuenta como *usuario de prueba*.
+   Agrega los alcances `https://www.googleapis.com/auth/calendar.events` y
+   `https://www.googleapis.com/auth/calendar.calendarlist.readonly` (son los únicos que se piden; ambos son *sensibles*).
+3. **Credenciales → Crear credenciales → ID de cliente de OAuth → Aplicación web**. En *URI de redireccionamiento
+   autorizados* registra **exactamente**:
+   - desarrollo: `http://localhost:5174/api/merchant/integrations/google/callback`
+   - producción: `<CONSOLE_URL>/api/merchant/integrations/google/callback` (p. ej. `https://app.ejemplo.com/api/merchant/integrations/google/callback`)
+
+   El `redirect_uri` pasa por el **origen de la consola** (en desarrollo, el puerto 5174 y su proxy `/api`), no por el puerto
+   de la API: es la URI que la API calcula desde `CONSOLE_URL`, y Google rechaza el consentimiento si no coincide letra por letra.
+4. Pon el ID y el secreto del cliente en el `.env` (abajo).
+
+En modo Testing los tokens de Google **caducan a los 7 días**: pasada esa semana el negocio verá "Google revocó el acceso" y
+tendrá que reconectar. Para producción, Google exige **verificar la aplicación** (alcances sensibles) antes de dejar conectar
+a cuentas que no sean de prueba.
+
+### Variables de entorno
+
+```
+GOOGLE_CLIENT_ID=...apps.googleusercontent.com
+GOOGLE_CLIENT_SECRET=GOCSPX-...
+INTEGRATIONS_KEY=...      # openssl rand -base64 32  (32 bytes en base64: cifra los tokens en reposo)
+```
+
+Las tres juntas o ninguna: un juego parcial impide arrancar y dice qué falta. La clave cifra el token de refresco con
+AES-256-GCM; **si se pierde o se cambia, los tokens guardados no se pueden descifrar** y cada negocio debe reconectar. El secreto
+y la clave nunca van a logs ni respuestas. Las URL de Google (`GOOGLE_API_BASE`, `GOOGLE_TOKEN_URL`, `GOOGLE_AUTH_URL`,
+`GOOGLE_REVOKE_URL`) se pueden sobrescribir **solo fuera de un entorno desplegado** (es para tests y el e2e con un Google falso:
+la API no arranca con ellas si hay `NODE_ENV=production`, URLs que no son localhost o un `SENTRY_ENVIRONMENT` desplegado).
+
+### API (`/api/merchant/integrations/google`)
+
+Todo el equipo lee `status`; lo demás es de `merchant_admin` y las escrituras exigen un origen de confianza.
+
+| Ruta | Qué hace |
+| --- | --- |
+| `GET /status` | `{configured, connected, accountEmail, status, lastError, links[]}`; sin la función, `{configured:false}` |
+| `POST /connect` | `{url}` de la pantalla de consentimiento (`access_type=offline`, `prompt=consent`, `state` firmado) |
+| `GET /callback?code&state` | la abre Google con la cookie de la sesión; guarda el token cifrado y redirige a `/integraciones?google=ok` (o `?google=error&reason=...`, de una lista cerrada) |
+| `GET /calendars` | los calendarios de la cuenta (409 `google_auth_revoked` si Google revocó el acceso) |
+| `PUT /links/:resourceId` | vincula un recurso a un calendario de la cuenta (`calendarId`, `mirror`, `import`) y sincroniza enseguida |
+| `PATCH /links/:resourceId` | cambia solo las opciones |
+| `DELETE /links/:resourceId` | desvincula y borra bloqueos y registros; los eventos ya copiados **quedan en Google** |
+| `POST /disconnect` | revoca el token en Google (mejor esfuerzo) y borra conexión, vínculos, bloqueos y registros |
+| `POST /sync` | pasada inmediata de los vínculos del negocio; una vez por minuto por negocio (429 `google_sync_rate_limited`) |
+
+El `state` es un HMAC-SHA256 (con una clave derivada de `INTEGRATIONS_KEY`, no la clave cruda) que liga el negocio, el usuario
+y un nonce de un solo uso, y vence a los 10 minutos; el callback exige además que la sesión que vuelve sea ese mismo usuario,
+administrador de ese negocio. Errores de negocio: `google_not_configured`, `google_not_connected`, `google_auth_revoked`,
+`google_calendar_not_found`, `google_calendar_read_only`, `google_unavailable`.
+
+### Trabajos y límites
+
+Un trabajo en la API (`apps/api/src/calendar-jobs.ts`, solo con la función activa) corre cada minuto: importa los vínculos que
+ya tocan (`calendar_sync_due()`, sondeo por vínculo cada ~2 minutos con `syncToken`) y reconcilia el espejo
+(`calendar_mirror_due()`, repartido en lotes de 20 vínculos por pasada). Ambas funciones `SECURITY DEFINER` devuelven solo ids.
+Un token revocado deja la conexión en `revoked` y sus vínculos en error visible: no hay reintentos hasta reconectar.
+
+- **Una cuenta de Google por negocio**; conectar otra cuenta borra los vínculos de la anterior.
+- **El espejo es de una vía:** editar o borrar en Google un evento copiado no cambia la reserva (y si lo borras, no se recrea
+  mientras la reserva no cambie). Las ediciones externas de eventos copiados no se reflejan.
+- **Sondeo, no avisos push:** un cambio en Google tarda hasta ~2 minutos en bloquear la hora; el espejo, hasta ~1 minuto.
+- **Eventos de día completo** bloquean los días completos en la zona horaria del recurso; los recurrentes llegan expandidos.
+- **Un calendario puede servir a varios recursos** (bloqueará a todos); la consola lo avisa.
+- Los `state` ya usados se recuerdan en memoria (una sola instancia, como el resto de los trabajos).
+
+#### Límites conocidos
+
+- **Una sola instancia:** el registro de `state` usados (repetición del OAuth) y el limitador de `POST /sync` viven en memoria; con
+  varias instancias harían falta en la base o en un almacén compartido.
+- **El sondeo incremental supone que Google devuelve un `nextSyncToken` utilizable** junto con `timeMin`/`timeMax`. Está pendiente
+  de verificar con el Google real; si no lo devolviera, cada pasada sería una importación completa (correcta, pero más cara).
+- **Más de 50 páginas de eventos (12 500) en la ventana:** la importación falla entera (el vínculo queda en error con "demasiados
+  eventos") y no toca los bloqueos que ya había; nunca importa una lista parcial.
+- **Cambios fuera de la ventana de 60 días:** un evento que cambia fuera del horizonte se guarda igual y se limpia solo cuando
+  termina (más de un día atrás) o en el repaso completo diario.
+- **`isExternalBusyConflict` depende del texto del mensaje del trigger** (`El recurso está ocupado en el calendario externo`); si
+  se cambia ese texto en la migración, hay que cambiarlo allí también.
+- **Sin rotación de `INTEGRATIONS_KEY`:** el token va cifrado con esa clave y ligado al negocio (AES-GCM con el id del negocio como
+  dato autenticado). Si se pierde o se cambia, los negocios deben volver a conectar su cuenta.
+- **El `POST /connect` devuelve una URL que la consola abre tal cual** (solo se exige `http(s)`: en producción es la de Google; la
+  consola no distingue una URL sobrescrita para pruebas).
+
+### Pruebas
+
+Tests de integración con un Google falso en memoria (`test/support/fake-google.ts`: syncToken, 410, paginación, cancelados, día
+completo, propiedades extendidas) y tests de la consola (`apps/console/src/integrations.test.tsx`, incluida la página "no
+configurada"). La prueba de punta a punta (`e2e/flows.spec.ts`, "Google Calendar") usa un **Google falso por HTTP**
+(`e2e/fake-google.mjs`, puerto `E2E_GOOGLE_PORT`, 4321 por defecto; el servidor del e2e siempre trae Google configurado y el trabajo
+corre cada `E2E_CALENDAR_TICK_MS`, 2000 ms). Recorre en el restaurante: conectar con la pantalla de consentimiento falsa y volver con
+la cuenta, vincular las mesas con las dos opciones, reservar por el chat y ver el evento en Google con servicio y nombre pero sin
+teléfono ni correo, un evento externo de día completo que quita las horas de la agenda tras "Sincronizar ahora", y desconectar
+(revoca el acceso y devuelve las horas). En la API, `CALENDAR_TICK_MS` solo se acepta fuera de un entorno desplegado.
+
 ## Decisiones importantes
 
 - **El LLM no maneja identidad.** Tenant, sucursal y teléfono los arma el webhook; ningún tool los recibe.
@@ -741,7 +852,8 @@ docker run --env-file .env.production -p 3000:3000 hablahora
 Pruebas de punta a punta (Playwright): `npm run build && npm run e2e` levanta su propio servidor
 (`e2e/server.mjs`: Postgres embebido, datos de prueba y LLM simulado) en `app.localhost` y
 `chat.localhost`. Con el Chrome instalado: `PW_CHANNEL=chrome npm run e2e`. Contra staging solo las
-de humo: `E2E_CONSOLE_URL=… E2E_CHAT_URL=… E2E_EMAIL=… E2E_PASSWORD=… npm run e2e`.
+de humo: `E2E_CONSOLE_URL=… E2E_CHAT_URL=… E2E_EMAIL=… E2E_PASSWORD=… npm run e2e`. El servidor del e2e también levanta un
+Google Calendar falso (`E2E_GOOGLE_PORT`, 4321) para el recorrido de Integraciones.
 
 ## Pendiente
 

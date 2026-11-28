@@ -266,6 +266,7 @@ function passesPacing(q: SlotQuery, t: number, intervalMs: number): boolean {
   const seen = new Set<string>();
   let covers = 0;
   for (const b of q.busy) {
+    if (b.external || b.bookingId == null) continue; // una hora ocupada en el calendario externo no es una reserva
     if (seen.has(b.bookingId)) continue; // una reserva puede ocupar varias mesas
     seen.add(b.bookingId);
     const s = b.bookingStartsAt.getTime();

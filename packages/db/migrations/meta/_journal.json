@@ -183,6 +183,13 @@
       "when": 1795797038073,
       "tag": "0025_pedidos",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1795875880033,
+      "tag": "0026_google-calendar",
+      "breakpoints": true
     }
   ]
 }

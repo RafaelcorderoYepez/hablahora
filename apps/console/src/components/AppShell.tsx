@@ -22,6 +22,7 @@ import {
   ListChecks,
   MapPin,
   Menu as MenuIcon,
+  Plug,
   MessageCircle,
   MessagesSquare,
   Scale,
@@ -39,7 +40,7 @@ import type { BookingModel, HideablePage, ModuleKey } from "@hablahora/contracts
 import { authClient } from "../auth-client.js";
 import { useBookingModelState, useHiddenPages, useModules } from "../booking-model.js";
 import { useI18n, type Locale, type Messages } from "../i18n.js";
-import { handoffCountQuery, locationsQuery, meQuery, orderCountQuery, organizationsQuery } from "../queries.js";
+import { googleStatusQuery, handoffCountQuery, locationsQuery, meQuery, orderCountQuery, organizationsQuery } from "../queries.js";
 import { chooseSite, currentSite, loadSite, siteColor, subscribeSite } from "../site.js";
 
 const NAV = [
@@ -60,6 +61,7 @@ const NAV = [
   { to: "/agente", key: "agent", icon: Bot },
   { to: "/conocimiento", key: "knowledge", icon: BookOpen },
   { to: "/chat-web", key: "webChat", icon: MessageCircle },
+  { to: "/integraciones", key: "integrations", icon: Plug },
   { to: "/usuarios", key: "users", icon: Users },
 ] as const satisfies readonly { to: string; key: keyof Messages["nav"]; icon: unknown }[];
 
@@ -100,6 +102,8 @@ function NavLinks({ variant, onNavigate }: { variant: ShellVariant; onNavigate?:
   const modules = useModules(variant === "business");
   // pedidos nuevos sin atender (cada 15 s; solo si el negocio tiene el módulo)
   const newOrders = useQuery({ ...orderCountQuery, enabled: variant === "business" && modules.includes("orders") }).data?.count ?? 0;
+  // Integraciones solo aparece si el servidor tiene la función; mientras se averigua (o si falla) no se muestra
+  const googleConfigured = useQuery({ ...googleStatusQuery, enabled: variant === "business" }).data?.configured === true;
   const items =
     variant === "platform"
       ? PLATFORM_NAV.map((n) => ({ ...n, label: t.platform.nav[n.key] }))
@@ -107,7 +111,8 @@ function NavLinks({ variant, onNavigate }: { variant: ShellVariant; onNavigate?:
         NAV.filter(
           (n) => (RESOURCE_PAGE[n.to] === undefined || RESOURCE_PAGE[n.to] === model) &&
           !hidden.includes(OPTIONAL_PAGE[n.to] as HideablePage) &&
-          (MODULE_PAGE[n.to] === undefined || modules.includes(MODULE_PAGE[n.to]!)),
+          (MODULE_PAGE[n.to] === undefined || modules.includes(MODULE_PAGE[n.to]!)) &&
+          (n.to !== "/integraciones" || googleConfigured),
         ).map((n) => ({
           ...n,
           label: t.nav[model === "stay" && n.to === "/agenda" ? "calendar" : model === "stay" && n.to === "/servicios" ? "roomTypes" : n.key],
@@ -220,6 +225,7 @@ const SITE_INDEPENDENT = new Set([
   "conversation",
   "handoff-count",
   "knowledge",
+  "google",
   "customers",
   "platform",
 ]);

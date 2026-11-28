@@ -1,0 +1,191 @@
+// Textos de la página Integraciones (Google Calendar), en español e inglés.
+
+export const integrationsEs = {
+  title: "Integraciones",
+  subtitle: "Conecta tus herramientas con HablaHora.",
+  notConfigured: "Esta función no está configurada en este servidor. Pídele a quien administra la plataforma que la active.",
+  google: "Google Calendar",
+  googleHint: "Copia tus reservas a un calendario de Google y respeta lo que ya tienes ocupado en él.",
+  // estados de la conexión
+  notConnected: "Sin conectar",
+  statusLabel: "Estado",
+  status: { ok: "Conectado", revoked: "Acceso revocado", error: "Con error" },
+  account: "Cuenta de Google",
+  revokedBody: "Google revocó el acceso a la cuenta. Vuelve a conectarla para seguir sincronizando.",
+  // texto fijo del servidor, traducido al idioma de la consola
+  serverErrors: {
+    "Google revocó el acceso: vuelve a conectar la cuenta": "Google revocó el acceso: vuelve a conectar la cuenta.",
+    "No se pudo leer la conexión guardada: vuelve a conectar la cuenta": "No se pudo leer la conexión guardada: vuelve a conectar la cuenta.",
+  } as Record<string, string>,
+  // permisos
+  permissionsTitle: "Qué permisos se piden",
+  permissionsBody:
+    "Google te pedirá dos permisos y necesitas aceptar los dos: ver la lista de tus calendarios, y crear, modificar y borrar eventos en ellos. Solo los usamos para copiar tus reservas y leer cuándo estás ocupado.",
+  connect: "Conectar con Google",
+  connecting: "Abriendo Google…",
+  reconnect: "Reconectar",
+  syncNow: "Sincronizar ahora",
+  syncing: "Sincronizando…",
+  synced: (synced: number, links: number, failed: number) =>
+    failed > 0
+      ? `Sincronizados ${synced} de ${links} vínculos; ${failed} con error.`
+      : links === 0
+        ? "No hay vínculos que sincronizar."
+        : `Sincronizados ${links} ${links === 1 ? "vínculo" : "vínculos"}.`,
+  disconnect: "Desconectar",
+  disconnectTitle: "¿Desconectar Google Calendar?",
+  disconnectBody:
+    "Se quitan la conexión y todos los vínculos, y las horas bloqueadas desde Google dejan de bloquear. Los eventos que ya se copiaron se quedan en tu calendario de Google: bórralos ahí si no los quieres.",
+  disconnected: "Google Calendar desconectado.",
+  readOnly: "Solo los administradores pueden conectar, vincular o desconectar.",
+  // cómo funciona
+  howTitle: "Cómo funciona",
+  howOneWay: "La copia es de una vía: lo que cambies en Google en un evento copiado no cambia la reserva.",
+  howPrivacy: "Los eventos llevan el servicio, el nombre y la cantidad de personas o noches, pero nunca el teléfono ni el correo.",
+  howBusy: "Del calendario solo se lee si estás ocupado o libre; los títulos de tus eventos no se guardan.",
+  // regreso desde Google
+  returned: {
+    ok: "Cuenta de Google conectada. Ahora vincula cada profesional, mesa o habitación con su calendario.",
+    denied: "No se conectó: cancelaste el permiso en Google. Puedes intentarlo de nuevo cuando quieras.",
+    missing_scopes: "No se conectó: faltó aceptar uno de los permisos. En la pantalla de Google deja marcados los dos (ver tus calendarios y crear o modificar eventos) y vuelve a intentarlo.",
+    no_refresh_token: "Google no entregó un acceso duradero. Quita el acceso de HablaHora en tu cuenta de Google (Seguridad, Conexiones de terceros) y vuelve a conectar.",
+    invalid_state: "El enlace de conexión no es válido. Vuelve a empezar desde aquí.",
+    expired_state: "El enlace de conexión venció. Vuelve a empezar desde aquí.",
+    no_session: "Tu sesión se cerró durante la conexión. Entra de nuevo e inténtalo otra vez.",
+    forbidden: "Solo un administrador del negocio puede conectar una cuenta de Google.",
+    not_configured: "Esta función no está configurada en este servidor.",
+    exchange_failed: "No pudimos terminar la conexión con Google. Inténtalo de nuevo en unos minutos.",
+    provider_error: "Google devolvió un error. Inténtalo de nuevo en unos minutos.",
+    generic: "No se pudo conectar la cuenta de Google. Inténtalo de nuevo.",
+  } as Record<string, string>,
+  dismiss: "Cerrar aviso",
+  // recursos y vínculos
+  resourcesTitle: { staff: "Profesionales", table: "Mesas", stay: "Habitaciones" },
+  resourcesHint: "Elige el calendario de Google de cada uno y qué hacer con él.",
+  noResources: "Todavía no hay nada que vincular.",
+  loadCalendars: "Cargar mis calendarios",
+  loadingCalendars: "Cargando calendarios…",
+  calendarsError: "No pudimos leer tus calendarios de Google.",
+  calendarsHint: "Carga la lista de calendarios de la cuenta para vincular o cambiar el de cada uno.",
+  calendarLabel: (name: string) => `Calendario de ${name}`,
+  calendarNone: "Sin calendario",
+  calendarPick: "Elige un calendario…",
+  calendarPrimary: "principal",
+  calendarReadOnly: "solo lectura",
+  calendarMissing: "Calendario no disponible",
+  readOnlyCalendar: "Este calendario es de solo lectura: no se pueden copiar reservas, solo bloquear horas.",
+  mirror: "Copiar las reservas a este calendario",
+  import: "Bloquear en HablaHora las horas ocupadas de este calendario",
+  linkStatus: { ok: "Al día", error: "Con error" },
+  lastSync: (d: string) => `Última sincronización: ${d}`,
+  neverSynced: "Aún sin sincronizar",
+  unlink: "Quitar vínculo",
+  unlinkTitle: (name: string) => `¿Quitar el vínculo de ${name}?`,
+  unlinkBody: "Dejan de bloquearse las horas de ese calendario. Los eventos ya copiados se quedan en Google.",
+  linked: "Vínculo guardado.",
+  updated: "Vínculo actualizado.",
+  unlinked: "Vínculo quitado.",
+  sharedWarning: (n: number) => `Este calendario está vinculado a ${n} elementos: una hora ocupada en él bloqueará a todos.`,
+};
+
+export const integrationsEn: typeof integrationsEs = {
+  title: "Integrations",
+  subtitle: "Connect your tools with HablaHora.",
+  notConfigured: "This feature isn't set up on this server. Ask whoever runs the platform to turn it on.",
+  google: "Google Calendar",
+  googleHint: "Copy your bookings to a Google calendar and respect what you already have booked in it.",
+  notConnected: "Not connected",
+  statusLabel: "Status",
+  status: { ok: "Connected", revoked: "Access revoked", error: "Error" },
+  account: "Google account",
+  revokedBody: "Google revoked access to the account. Reconnect it to keep syncing.",
+  serverErrors: {
+    "Google revocó el acceso: vuelve a conectar la cuenta": "Google revoked access: reconnect the account.",
+    "No se pudo leer la conexión guardada: vuelve a conectar la cuenta": "The saved connection couldn't be read: reconnect the account.",
+  },
+  permissionsTitle: "Permissions requested",
+  permissionsBody:
+    "Google will ask for two permissions and you need to accept both: see the list of your calendars, and create, edit and delete events in them. We only use them to copy your bookings and to read when you're busy.",
+  connect: "Connect with Google",
+  connecting: "Opening Google…",
+  reconnect: "Reconnect",
+  syncNow: "Sync now",
+  syncing: "Syncing…",
+  synced: (synced, links, failed) =>
+    failed > 0
+      ? `Synced ${synced} of ${links} links; ${failed} with errors.`
+      : links === 0
+        ? "There are no links to sync."
+        : `Synced ${links} ${links === 1 ? "link" : "links"}.`,
+  disconnect: "Disconnect",
+  disconnectTitle: "Disconnect Google Calendar?",
+  disconnectBody:
+    "The connection and all links are removed, and times blocked from Google stop blocking. Events already copied stay in your Google calendar: delete them there if you don't want them.",
+  disconnected: "Google Calendar disconnected.",
+  readOnly: "Only administrators can connect, link or disconnect.",
+  howTitle: "How it works",
+  howOneWay: "Copying is one-way: changes you make in Google to a copied event don't change the booking.",
+  howPrivacy: "Events carry the service, the name and the party size or nights, but never the phone or email.",
+  howBusy: "Only busy or free is read from the calendar; your event titles aren't stored.",
+  returned: {
+    ok: "Google account connected. Now link each team member, table or room to its calendar.",
+    denied: "Not connected: you cancelled the permission in Google. You can try again whenever you like.",
+    missing_scopes: "Not connected: one of the permissions wasn't accepted. On Google's screen leave both ticked (see your calendars, and create or edit events) and try again.",
+    no_refresh_token: "Google didn't give a lasting access. Remove HablaHora's access in your Google account (Security, Third-party connections) and connect again.",
+    invalid_state: "The connection link isn't valid. Start again from here.",
+    expired_state: "The connection link expired. Start again from here.",
+    no_session: "Your session ended during the connection. Sign in again and retry.",
+    forbidden: "Only a business administrator can connect a Google account.",
+    not_configured: "This feature isn't set up on this server.",
+    exchange_failed: "We couldn't finish connecting with Google. Try again in a few minutes.",
+    provider_error: "Google returned an error. Try again in a few minutes.",
+    generic: "The Google account couldn't be connected. Try again.",
+  },
+  dismiss: "Dismiss notice",
+  resourcesTitle: { staff: "Team members", table: "Tables", stay: "Rooms" },
+  resourcesHint: "Choose each one's Google calendar and what to do with it.",
+  noResources: "There's nothing to link yet.",
+  loadCalendars: "Load my calendars",
+  loadingCalendars: "Loading calendars…",
+  calendarsError: "We couldn't read your Google calendars.",
+  calendarsHint: "Load the account's calendar list to link or change each one's calendar.",
+  calendarLabel: (name) => `Calendar for ${name}`,
+  calendarNone: "No calendar",
+  calendarPick: "Choose a calendar…",
+  calendarPrimary: "primary",
+  calendarReadOnly: "read-only",
+  calendarMissing: "Calendar unavailable",
+  readOnlyCalendar: "This calendar is read-only: bookings can't be copied to it, only times blocked from it.",
+  mirror: "Copy bookings to this calendar",
+  import: "Block in HablaHora the busy times of this calendar",
+  linkStatus: { ok: "Up to date", error: "Error" },
+  lastSync: (d) => `Last sync: ${d}`,
+  neverSynced: "Not synced yet",
+  unlink: "Remove link",
+  unlinkTitle: (name) => `Remove the link for ${name}?`,
+  unlinkBody: "Times from that calendar stop being blocked. Events already copied stay in Google.",
+  linked: "Link saved.",
+  updated: "Link updated.",
+  unlinked: "Link removed.",
+  sharedWarning: (n) => `This calendar is linked to ${n} items: a busy time in it will block all of them.`,
+};
+
+export const integrationsErrorsEs = {
+  google_not_configured: "Google Calendar no está configurado en este servidor.",
+  google_not_connected: "No hay una cuenta de Google conectada.",
+  google_auth_revoked: "Google revocó el acceso: vuelve a conectar la cuenta.",
+  google_calendar_not_found: "Ese calendario ya no existe en la cuenta de Google. Carga la lista de nuevo.",
+  google_unavailable: "Google no responde ahora. Inténtalo de nuevo en unos minutos.",
+  google_calendar_read_only: "Ese calendario es de solo lectura: no se pueden copiar reservas a él.",
+  google_sync_rate_limited: "Ya se sincronizó hace poco. Espera un minuto antes de volver a intentarlo.",
+};
+
+export const integrationsErrorsEn: typeof integrationsErrorsEs = {
+  google_not_configured: "Google Calendar isn't set up on this server.",
+  google_not_connected: "No Google account is connected.",
+  google_auth_revoked: "Google revoked access: reconnect the account.",
+  google_calendar_not_found: "That calendar no longer exists in the Google account. Reload the list.",
+  google_unavailable: "Google isn't responding right now. Try again in a few minutes.",
+  google_calendar_read_only: "That calendar is read-only: bookings can't be copied to it.",
+  google_sync_rate_limited: "It was synced a moment ago. Wait a minute before trying again.",
+};

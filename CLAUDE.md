@@ -16,8 +16,8 @@ agregan marcas de terceros al repositorio mientras no exista ese acuerdo.
 **Versión en construcción: v1.** Reserva de horas con profesionales, de mesas o de
 habitaciones por noche (según el rubro del negocio), solo canal de chat web, consola del owner y consola del merchant. El plan, los hitos y lo que
 queda fuera están en `docs/PLAN-v1.md`. Trabajar un hito a la vez, en orden, y
-marcarlo al terminar. No construir nada que el plan deje para después, **salvo Pedidos para restaurantes, que el dueño
-adelantó por decisión propia** (rama `feature/pedidos`, plan aprobado aparte; ver "Pedidos (convenciones)").
+marcarlo al terminar. No construir nada que el plan deje para después, **salvo Pedidos para restaurantes y Google Calendar, que el dueño
+adelantó por decisión propia** (ramas `feature/pedidos` y `feature/google-calendar`, planes aprobados aparte; ver "Pedidos (convenciones)" y "Google Calendar (convenciones)").
 
 ## Decisiones de arquitectura (no cambiar sin hablarlo)
 
@@ -257,6 +257,25 @@ Detalle en el README ("Pedidos"). Se adelantó a la v4 por decisión del dueño;
 - **Tablas de plataforma nuevas sin RLS:** las reglas de arriba (revocar escritura a `app_user`, `withPlatformWrite`) valen
   igual; las tablas de pedidos son de negocio y tienen RLS forzado.
 - Nunca: pago en línea, POS, geocodificación ni WhatsApp sin acuerdo previo; ver los límites conocidos en el README.
+
+## Google Calendar (convenciones)
+
+Detalle en el README ("Google Calendar (espejo y bloqueos)"). Se adelantó por decisión del dueño; lo que sigue fuera está en `docs/ROADMAP.md`.
+- **Todo o nada:** la función solo existe si están las tres variables (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `INTEGRATIONS_KEY`); un juego
+  parcial impide arrancar. Sin ellas, las rutas responden `configured: false` y la consola no muestra el menú.
+- **Tokens:** el token de refresco se cifra con `INTEGRATIONS_KEY` (AES-256-GCM) y nunca se registra en logs ni se devuelve en una respuesta.
+  El `state` de OAuth va firmado (HMAC con una clave derivada), ligado a negocio, usuario y sesión, de un solo uso y con vencimiento.
+  Alcances mínimos (`calendar.events` y `calendar.calendarlist.readonly`).
+- **De los eventos externos solo se guarda el intervalo**, nunca el título ni la descripción. El espejo es de una vía (HablaHora a Google) y
+  lo hace un **reconciliador**, no ganchos en cada operación: así cubre cualquier camino de reserva (chat, consola, mover, cancelar). No copia
+  teléfono ni correo.
+- **Los bloqueos externos los hace cumplir el motor** (trigger + candado de aviso), igual que una reserva, y **no cuentan para el ritmo
+  (pacing)** del negocio.
+- **Las URL de Google (`GOOGLE_*_URL`) y `CALENDAR_TICK_MS` se sobrescriben solo fuera de un entorno desplegado** (`deployedReason`, como
+  `KNOWLEDGE_ALLOW_PRIVATE_URLS`); el e2e usa un Google falso local (`e2e/fake-google.mjs`).
+- **Trabajos acotados y sin solaparse** (`apps/api/src/calendar-jobs.ts`): lotes por pasada, de a un vínculo, una pasada a la vez; las
+  funciones `SECURITY DEFINER` solo devuelven ids. Una sola instancia (con varias, pasar a pg-boss).
+- Otro proveedor de calendario (Outlook, etc.) debe seguir las mismas tablas o generalizar la columna `provider`; no duplicar el motor.
 
 ## Referencia de comportamiento
 

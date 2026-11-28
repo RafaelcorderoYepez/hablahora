@@ -65,6 +65,19 @@ const Env = z.object({
   // (SOLO desarrollo y tests; la API no arranca con ella en producción: es la defensa contra SSRF)
   KNOWLEDGE_ALLOW_PRIVATE_URLS: bool,
 
+  // Google Calendar (espejo de reservas y bloqueos). Las tres juntas o ninguna; sin ellas la función no existe.
+  GOOGLE_CLIENT_ID: z.string().optional(),
+  GOOGLE_CLIENT_SECRET: z.string().optional(),
+  // 32 bytes en base64 (openssl rand -base64 32): cifra los tokens de Google en reposo
+  INTEGRATIONS_KEY: z.string().optional(),
+  // URLs de Google sobrescribibles SOLO fuera de un entorno desplegado (tests y e2e con un Google falso)
+  GOOGLE_API_BASE: url("GOOGLE_API_BASE").optional(),
+  GOOGLE_TOKEN_URL: url("GOOGLE_TOKEN_URL").optional(),
+  GOOGLE_AUTH_URL: url("GOOGLE_AUTH_URL").optional(),
+  GOOGLE_REVOKE_URL: url("GOOGLE_REVOKE_URL").optional(),
+  // cada cuántos ms corre el trabajo de Google Calendar (por defecto 60000); cambiarlo solo fuera de un entorno desplegado (e2e)
+  CALENDAR_TICK_MS: z.coerce.number().int().min(500).max(600_000).optional(),
+
   WA_APP_SECRET: z.string().optional(),
   WA_VERIFY_TOKEN: z.string().optional(),
   WA_ACCESS_TOKEN: z.string().optional(),
@@ -92,12 +105,41 @@ export interface Config {
   /** base de conocimiento: `allowPrivateUrls` solo en desarrollo y tests (nunca en producción) */
   knowledge: { allowPrivateUrls: boolean };
   whatsapp: { appSecret: string; verifyToken: string; accessToken: string; graphVersion: string } | null;
+  /** Google Calendar: apagado si falta alguna de las tres variables (y entonces no hay nada más) */
+  google: GoogleConfig;
 }
+
+export type GoogleConfig =
+  | { enabled: false }
+  | {
+      enabled: true;
+      clientId: string;
+      clientSecret: string;
+      /** INTEGRATIONS_KEY ya validada (base64 de 32 bytes) */
+      key: string;
+      /** la que hay que registrar en Google Cloud: pasa por el origen de la consola (y su proxy /api) */
+      redirectUri: string;
+      /** solo fuera de entornos desplegados */
+      apiBase?: string;
+      tokenUrl?: string;
+      authUrl?: string;
+      revokeUrl?: string;
+      /** intervalo del trabajo de calendario; solo fuera de un entorno desplegado */
+      tickMs?: number;
+    };
+
+export const GOOGLE_CALLBACK_PATH = "/api/merchant/integrations/google/callback";
 
 export class ConfigError extends Error {
   constructor(public problems: string[]) {
     super(`Configuración inválida:\n${problems.map((p) => `  - ${p}`).join("\n")}`);
   }
+}
+
+/** base64 estándar que decodifica a exactamente 32 bytes */
+function isValidIntegrationsKey(v: string): boolean {
+  const t = v.trim();
+  return /^[A-Za-z0-9+/]+={0,2}$/.test(t) && Buffer.from(t, "base64").length === 32;
 }
 
 const originOf = (u: string) => new URL(u).origin;
@@ -165,6 +207,39 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     warnings.push("KNOWLEDGE_ALLOW_PRIVATE_URLS está activa: los enlaces de la base de conocimiento pueden apuntar a localhost y redes privadas (solo desarrollo)");
   }
 
+  // Google Calendar: todo o nada
+  const googleVars = [
+    ["GOOGLE_CLIENT_ID", e.GOOGLE_CLIENT_ID],
+    ["GOOGLE_CLIENT_SECRET", e.GOOGLE_CLIENT_SECRET],
+    ["INTEGRATIONS_KEY", e.INTEGRATIONS_KEY],
+  ] as const;
+  const googleMissing = googleVars.filter(([, v]) => !v).map(([n]) => n);
+  const googleEnabled = googleMissing.length === 0;
+  if (!googleEnabled && googleMissing.length < googleVars.length) {
+    problems.push(`Google Calendar necesita las tres variables juntas: falta ${googleMissing.join(", ")}`);
+  }
+  if (e.INTEGRATIONS_KEY && !isValidIntegrationsKey(e.INTEGRATIONS_KEY)) {
+    problems.push("INTEGRATIONS_KEY debe ser 32 bytes en base64 (openssl rand -base64 32)");
+  }
+  const googleOverrides = (
+    [
+      ["GOOGLE_API_BASE", e.GOOGLE_API_BASE],
+      ["GOOGLE_TOKEN_URL", e.GOOGLE_TOKEN_URL],
+      ["GOOGLE_AUTH_URL", e.GOOGLE_AUTH_URL],
+      ["GOOGLE_REVOKE_URL", e.GOOGLE_REVOKE_URL],
+    ] as const
+  ).filter(([, v]) => v);
+  if (googleOverrides.length && deployed) {
+    // permitiría mandar los tokens y el secreto de Google a otro servidor
+    problems.push(
+      `${googleOverrides.map(([n]) => n).join(", ")} no se permite en un entorno desplegado (${deployed}): solo sirve para tests con un Google falso. Quítala`,
+    );
+  }
+
+  if (e.CALENDAR_TICK_MS !== undefined && deployed) {
+    problems.push(`CALENDAR_TICK_MS no se permite en un entorno desplegado (${deployed}): es solo para pruebas. Quítala`);
+  }
+
   const serveStatic = e.SERVE_STATIC ?? production;
   // en producción la API vive en el mismo dominio que la consola (cookies del mismo origen)
   const baseURL = e.BETTER_AUTH_URL ?? (production ? originOf(e.CONSOLE_URL) : `http://localhost:${e.PORT}`);
@@ -225,6 +300,20 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     // en producción hay un balanceador delante (un salto); en desarrollo, ninguno
     trustProxy: e.TRUST_PROXY ?? (production ? 1 : 0),
     knowledge: { allowPrivateUrls },
+    google: googleEnabled
+      ? {
+          enabled: true,
+          clientId: e.GOOGLE_CLIENT_ID!,
+          clientSecret: e.GOOGLE_CLIENT_SECRET!,
+          key: e.INTEGRATIONS_KEY!.trim(),
+          redirectUri: `${originOf(e.CONSOLE_URL)}${GOOGLE_CALLBACK_PATH}`,
+          apiBase: e.GOOGLE_API_BASE,
+          tokenUrl: e.GOOGLE_TOKEN_URL,
+          authUrl: e.GOOGLE_AUTH_URL,
+          revokeUrl: e.GOOGLE_REVOKE_URL,
+          tickMs: e.CALENDAR_TICK_MS,
+        }
+      : { enabled: false },
     whatsapp:
       e.WA_APP_SECRET && e.WA_VERIFY_TOKEN && e.WA_ACCESS_TOKEN
         ? { appSecret: e.WA_APP_SECRET, verifyToken: e.WA_VERIFY_TOKEN, accessToken: e.WA_ACCESS_TOKEN, graphVersion: e.WA_GRAPH_VERSION }
