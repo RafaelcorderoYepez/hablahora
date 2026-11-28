@@ -417,7 +417,11 @@ export const MAX_ORDER_LIST_RANGE_DAYS = 93;
 export const OrderListQuery = z
   .object({
     status: z
-      .union([OrderStatus.exclude(["draft"]), z.array(OrderStatus.exclude(["draft"]))])
+      .union([OrderStatus.exclude(["draft"]), z
+          .array(OrderStatus.exclude(["draft"]))
+          .max(6)
+          .refine((a) => new Set(a).size === a.length, "Estados repetidos"),
+      ])
       .optional(),
     from: z.iso.datetime({ offset: true }).optional(),
     to: z.iso.datetime({ offset: true }).optional(),

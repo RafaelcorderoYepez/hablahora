@@ -49,8 +49,12 @@ const TYPE_LABEL = {
   en: { pickup: "Pickup", dine_in: "Dine-in", delivery: "Delivery" },
 } as const;
 
+/** Texto del cliente en una sola línea: saltos y caracteres de control pasan a espacios (sin líneas ni cabeceras falsas). */
+const oneLine = (v: string | null | undefined) =>
+  v ? v.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/ {2,}/g, " ").trim() : v;
+
 const itemLine = (i: OrderNoticeItem) =>
-  `- ${i.quantity} x ${i.name}${i.options.length ? ` (${i.options.join(", ")})` : ""} — ${i.total}${i.notes ? ` [${i.notes}]` : ""}`;
+  `- ${i.quantity} x ${i.name}${i.options.length ? ` (${i.options.join(", ")})` : ""} — ${i.total}${i.notes ? ` [${oneLine(i.notes)}]` : ""}`;
 
 const row = (label: string, value: string | null | undefined) => (value ? [`${label}: ${value}`] : []);
 
@@ -64,9 +68,9 @@ export function orderAlertEmail(a: OrderAlert, to: { email: string; locale: stri
     `${title} #${a.number}.`,
     "",
     ...row(en ? "Type" : "Tipo", TYPE_LABEL[l][a.type]),
-    ...row(en ? "Table" : "Mesa", a.type === "dine_in" ? a.tableName : null),
-    ...row(en ? "Address" : "Dirección", a.type === "delivery" ? a.address : null),
-    ...row(en ? "Directions" : "Referencias", a.type === "delivery" ? a.deliveryNotes : null),
+    ...row(en ? "Table" : "Mesa", a.type === "dine_in" ? oneLine(a.tableName) : null),
+    ...row(en ? "Address" : "Dirección", a.type === "delivery" ? oneLine(a.address) : null),
+    ...row(en ? "Directions" : "Referencias", a.type === "delivery" ? oneLine(a.deliveryNotes) : null),
     ...row(en ? "Requested for" : "Hora pedida", a.requestedFor),
     "",
     ...a.items.map(itemLine),
@@ -74,11 +78,11 @@ export function orderAlertEmail(a: OrderAlert, to: { email: string; locale: stri
     `Total: ${a.total}`,
     ...(a.kind === "placed" ? [en ? "Payment: on pickup, at the table or on delivery." : "Pago: al retirar, en la mesa o al recibir."] : []),
     "",
-    ...row(en ? "Customer" : "Cliente", a.customer.name),
+    ...row(en ? "Customer" : "Cliente", oneLine(a.customer.name)),
     ...row(en ? "Phone" : "Teléfono", a.customer.phone),
     ...row(en ? "Email" : "Correo", a.customer.email),
-    ...row(en ? "Notes" : "Notas", a.notes),
-    ...(a.kind === "cancelled" ? row(en ? "Reason" : "Motivo", a.cancelReason) : []),
+    ...row(en ? "Notes" : "Notas", oneLine(a.notes)),
+    ...(a.kind === "cancelled" ? row(en ? "Reason" : "Motivo", oneLine(a.cancelReason)) : []),
     "",
     `${en ? "Open the orders screen" : "Abre la pantalla de pedidos"}: ${a.link}`,
   ];
@@ -98,7 +102,8 @@ export function orderCustomerEmail(
 ): EmailMessage | null {
   if (!notice.email) return null;
   const en = notice.locale === "en";
-  const hello = notice.name ? (en ? `Hi ${notice.name},` : `Hola, ${notice.name}:`) : en ? "Hi," : "Hola:";
+  const name = oneLine(notice.name);
+  const hello = name ? (en ? `Hi ${name},` : `Hola, ${name}:`) : en ? "Hi," : "Hola:";
   const n = `#${o.number}`;
   const body: string[] =
     kind === "ready"
@@ -112,7 +117,7 @@ export function orderCustomerEmail(
         ]
       : [
           en ? `${o.business} cancelled your order ${n}.` : `${o.business} canceló tu pedido ${n}.`,
-          ...(o.cancelReason ? [`${en ? "Reason" : "Motivo"}: ${o.cancelReason}`] : []),
+          ...(o.cancelReason ? [`${en ? "Reason" : "Motivo"}: ${oneLine(o.cancelReason)}`] : []),
         ];
   const footer = en ? "If you have questions, reply through the business chat." : "Si tienes dudas, escríbele al negocio por su chat.";
   const subject = kind === "ready" ? (en ? "Your order is ready" : "Tu pedido está listo") : en ? "Order cancelled" : "Pedido cancelado";

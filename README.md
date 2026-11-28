@@ -616,6 +616,16 @@ de `docs/ROADMAP.md` por decisión del dueño del producto.
     pagos están fuera de esta versión (`docs/ROADMAP.md`).
   - Un modelo simulado no puede demostrar resistencia a inyección de texto en la carta o las notas: se prueba por dónde
     entra ese texto (solo como dato en un `tool_result`) y lo que el motor valida.
+- **Límites conocidos:**
+  - Si el negocio edita los ajustes de pedidos en medio de una conversación, el prompt fijo cambia; lo cubre la red de
+    seguridad `drop_block` (ver "El `system` del agente no cambia dentro de una conversación").
+  - El tope de conversaciones del plan se cuenta por negocio, pero el candado de escritura es por sitio.
+  - Los límites de tamaño de la carta pueden excederse con escrituras concurrentes (no hay candado).
+  - `orders_expire_drafts` usa el reloj que le pasa quien la llama; solo es alcanzable con SQL arbitrario y solo borra
+    borradores.
+  - El rastro `tool_calls` guarda nombres y direcciones que ve el equipo; aún no hay política de retención.
+  - Latente: `orders.conversation_id` es `ON DELETE SET NULL`, que chocaría con el CHECK de borrador si algún día se
+    borraran conversaciones (hoy no se borran).
 - **Pruebas:** `orders-routes.test.ts` (permisos por rol, origen, aislamiento entre negocios y sitios, validación, máquina
   de estados, filtros, contador y módulo apagado), `platform.test.ts` y `business-types.test.ts` (módulos);
   `agent-orders*.test.ts` y `order-notify.test.ts` (flujos de los tres tipos, contacto, recepción cerrada,

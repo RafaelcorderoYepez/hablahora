@@ -45,14 +45,18 @@ export function OrdersPage() {
   // el equipo opera mientras el negocio esté activo (suspendido = solo lectura)
   const canAct = me?.business?.status === "active";
 
-  // pitido cuando sube el número de pedidos nuevos entre una lectura y la siguiente
+  // pitido cuando sube el número de pedidos nuevos entre una lectura y la siguiente. Solo cuentan lecturas
+  // hechas con esta página abierta (la caché puede traer el tablero de otro sitio: al cambiar de sitio la
+  // página se vuelve a montar y ese conteo ajeno no sirve de referencia).
   const newCount = board.data ? board.data.items.filter((x) => x.status === "new").length : undefined;
+  const mountedAt = useRef(Date.now());
   const previous = useRef<number | undefined>(undefined);
+  const updatedAt = board.dataUpdatedAt;
   useEffect(() => {
-    if (newCount === undefined) return;
+    if (newCount === undefined || updatedAt < mountedAt.current) return;
     if (previous.current !== undefined && newCount > previous.current && sound) beep();
     previous.current = newCount;
-  }, [newCount, sound]);
+  }, [newCount, updatedAt, sound]);
 
   const accepting = useSave({
     mutation: (value: boolean) => write<OrderSettingsInfo>("POST", "/api/merchant/orders/accepting", { accepting: value }),

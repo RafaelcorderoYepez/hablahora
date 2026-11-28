@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 // Aviso sonoro de un pedido nuevo: un pitido corto generado con WebAudio (sin archivos ni librerías).
 // La preferencia es de cada usuario en este navegador; apagada por defecto.
@@ -69,6 +69,8 @@ export function beep(): void {
 /** La preferencia de sonido del usuario (apagada por defecto) y cómo cambiarla. */
 export function useSoundPref(userId: string): [boolean, (on: boolean) => void] {
   const [on, setOn] = useState(() => readSoundPref(userId));
+  // el usuario llega después de la primera lectura (/api/me): se vuelve a leer cuando cambia
+  useEffect(() => setOn(readSoundPref(userId)), [userId]);
   const change = useCallback(
     (next: boolean) => {
       if (next) primeAudio();

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { chooseSite, currentSite } from "./site.js";
 import { json, ME_ADMIN, ME_STAFF, mockApi, renderAt, sent, setupBrowser, type Handler } from "./test-api.js";
 
 // Pedidos en la consola: módulo, tablero en vivo, historial, ajustes y contador del menú.
@@ -425,6 +426,34 @@ describe("en vivo: refresco, contador del menú y sonido", () => {
     await tick(10_500);
     await waitFor(() => expect(screen.queryByRole("article", { name: "Pedido #111" })).toBeNull());
     expect(beeps).toBe(2);
+  }, 30_000);
+
+  it("al cambiar de sitio no suena aunque el otro sitio tenga más pedidos nuevos", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const OTHER = "00000000-0000-4000-8000-000000000003";
+    localStorage.setItem("hablahora.orders.sound.u-valeria", "1");
+    const boards: Record<string, ReturnType<typeof order>[]> = {
+      [SITE]: [order({ status: "new", number: 121 })],
+      [OTHER]: [order({ status: "new", number: 131 }), order({ status: "new", number: 132 }), order({ status: "new", number: 133 })],
+    };
+    api({
+      "GET /api/merchant/locations": () => ({
+        items: [
+          { id: SITE, name: "Centro", address: null, webChatSlug: "trattoria", chatEnabled: true },
+          { id: OTHER, name: "Norte", address: null, webChatSlug: null, chatEnabled: false },
+        ],
+        maxLocations: 3,
+      }),
+      "GET /api/merchant/orders": (_b, url) => ({ items: (url.searchParams.get("status") ?? "").includes("completed") ? [] : boards[currentSite() ?? SITE] ?? [] }),
+    });
+    renderAt("/pedidos");
+    await screen.findByRole("article", { name: "Pedido #121" }, SLOW);
+    await act(async () => {
+      chooseSite("t1", OTHER);
+    });
+    await screen.findByRole("article", { name: "Pedido #131" }, SLOW);
+    await tick(10_500);
+    expect(beeps).toBe(0);
   }, 30_000);
 
   it("la preferencia de sonido guardada se recuerda al volver a abrir la página", async () => {

@@ -11,6 +11,11 @@ ALTER TABLE business_types
   ADD CONSTRAINT business_types_modules_check
     CHECK (cardinality(modules) > 0 AND modules <@ ARRAY['booking', 'orders']::text[] AND text_array_is_unique(modules));
 UPDATE business_types SET modules = '{booking,orders}' WHERE key = 'restaurante';
+-- tenants.modules nació sin restricción; los valores en uso son solo booking y orders (ModuleKey de contracts).
+-- NOT VALID: no revisa filas anteriores (podría haber valores sueltos de pruebas), pero sí toda escritura nueva.
+ALTER TABLE tenants
+  ADD CONSTRAINT tenants_modules_check
+    CHECK (modules <@ ARRAY['booking', 'orders']::text[] AND text_array_is_unique(modules)) NOT VALID;
 
 -- 2. Ajustes de pedidos: una fila por sitio (sin fila = todo apagado y valores por defecto).
 CREATE TABLE order_settings (
@@ -117,6 +122,8 @@ CREATE TABLE orders (
   status           text NOT NULL DEFAULT 'draft'
     CHECK (status IN ('draft', 'new', 'preparing', 'ready', 'completed', 'cancelled')),
   customer_id      uuid REFERENCES customers(id) ON DELETE SET NULL,
+  -- Límite conocido (latente): si se borrara la conversación, un borrador quedaría con conversation_id NULL y
+  -- violaría el CHECK de borrador al hacer SET NULL. Hoy las conversaciones no se borran.
   conversation_id  uuid REFERENCES conversations(id) ON DELETE SET NULL,
   contact_name     text CHECK (char_length(contact_name) <= 120),
   contact_phone    text CHECK (char_length(contact_phone) <= 40),
@@ -139,6 +146,8 @@ CREATE TABLE orders (
   created_at       timestamptz NOT NULL DEFAULT now(),
   updated_at       timestamptz NOT NULL DEFAULT now(),
   CHECK (total = subtotal + delivery_fee),
+  -- el envío solo existe en delivery
+  CHECK (type = 'delivery' OR delivery_fee = 0),
   -- delivery lleva dirección y solo delivery; la mesa lleva nombre de mesa y solo dine_in
   CHECK ((type = 'delivery') = (delivery_address IS NOT NULL)),
   CHECK (type = 'delivery' OR delivery_notes IS NULL),
@@ -212,7 +221,7 @@ END $$;
 --    pedido (sin número ni eventos), así que se borra, con sus líneas en cascada. Solo devuelve un conteo.
 CREATE FUNCTION orders_expire_drafts(p_now timestamptz DEFAULT now())
 RETURNS integer
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE n integer;
 BEGIN
   DELETE FROM orders WHERE status = 'draft' AND expires_at < p_now;

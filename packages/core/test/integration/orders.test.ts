@@ -909,6 +909,18 @@ describe("restricciones de la base", () => {
     await expect(ins("type, status, subtotal, total, currency, number, placed_at, contact_name, contact_phone", "'pickup', 'cancelled', 1, 1, 'CLP', 904, now(), 'a', 'b'")).rejects.toMatchObject({ code: "23514" }); // sin motivo
   });
 
+  it("el envío solo existe en delivery y tenants.modules solo admite módulos conocidos y sin repetir", async () => {
+    await expect(
+      admin.query(
+        `INSERT INTO orders (tenant_id, location_id, type, status, subtotal, delivery_fee, total, currency, number, placed_at, contact_name, contact_phone)
+         VALUES ($1, $2, 'pickup', 'new', 100, 500, 600, 'CLP', 905, now(), 'a', 'b')`,
+        [A.tenantId, A.locationId],
+      ),
+    ).rejects.toMatchObject({ code: "23514" });
+    await expect(admin.query("UPDATE tenants SET modules = '{booking,faq}' WHERE id = $1", [A.tenantId])).rejects.toMatchObject({ code: "23514" });
+    await expect(admin.query("UPDATE tenants SET modules = '{orders,orders}' WHERE id = $1", [A.tenantId])).rejects.toMatchObject({ code: "23514" });
+  });
+
   it("cantidades 1..20, precios no negativos y opciones coherentes", async () => {
     const { order } = await placed(A);
     await expect(admin.query("UPDATE order_items SET quantity = 0 WHERE order_id = $1", [order.id])).rejects.toMatchObject({ code: "23514" });
