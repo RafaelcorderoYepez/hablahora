@@ -94,3 +94,4 @@ export * as knowledge from "./knowledge/index.js";
 export { KnowledgeService, KnowledgeError, type KnowledgeServiceOptions } from "./knowledge/index.js";
 export * as orders from "./orders/index.js";
 export { OrderService, type OrderChange, type OrderResult, type QuoteResult, type MerchantScope as OrderScope } from "./orders/index.js";
+export * from "./integrations/index.js";

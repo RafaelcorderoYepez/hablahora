@@ -65,3 +65,11 @@ export function isBookingConflict(err: unknown): boolean {
   const code = (err as { code?: string })?.code;
   return code === EXCLUSION_VIOLATION || code === DEADLOCK_DETECTED;
 }
+
+/**
+ * ¿El choque fue con una hora ocupada del calendario externo (trigger de `booking_resources`) y no con
+ * otra reserva? Es un 23P01 cuyo mensaje lo dice; sirve para explicarle al equipo por qué.
+ */
+export function isExternalBusyConflict(err: unknown): boolean {
+  return isExclusionViolation(err) && String((err as { message?: string }).message ?? "").includes("calendario externo");
+}

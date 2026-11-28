@@ -62,14 +62,19 @@ export interface BookingPolicy {
 /**
  * Bloque ocupado: una fila activa de booking_resources (holds vigentes
  * incluidos). `end` ya incluye el buffer de esa reserva.
+ *
+ * Con `external: true` es una hora ocupada del calendario externo del negocio (Google): no es una
+ * reserva (`bookingId` null, `partySize` 0), no cuenta en el tope de cubiertos y `end` es el fin real
+ * del evento, sin buffer (el buffer es de las reservas de HablaHora).
  */
 export interface BusyBlock {
-  bookingId: string;
+  bookingId: string | null;
   resourceId: string;
   start: Date;
   end: Date;
   bookingStartsAt: Date;
   partySize: number;
+  external?: boolean;
 }
 
 export interface SlotQuery {

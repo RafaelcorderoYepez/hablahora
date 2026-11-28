@@ -18,7 +18,7 @@ import {
   type FullPolicy,
   type ServiceRow,
 } from "../db/repository.js";
-import { isBookingConflict, savepoint, withTenant, type Db, type Tx } from "../db/tenant.js";
+import { isBookingConflict, isExternalBusyConflict, savepoint, withTenant, type Db, type Tx } from "../db/tenant.js";
 import { findAvailableSlots, serviceDurationMin } from "../slots.js";
 import {
   addDays as addDaysIso,
@@ -83,6 +83,8 @@ export type StaffActionFailure =
   | "not_allowed"
   | "slot_unavailable"
   | "slot_taken"
+  // el recurso está ocupado en el calendario externo (Google) del negocio
+  | "external_busy"
   | "in_past"
   | "staff_not_found"
   | "invalid_customer"
@@ -783,6 +785,7 @@ export class BookingService {
       const placed = this.placeForStaff(loaded, { ...input, partySize: input.partySize ?? 1 }, now);
       if (!placed.ok) return placed;
 
+      const lost = new ConflictTally();
       for (const resourceId of placed.candidates) {
         try {
           const id = await savepoint(tx, async () => {
@@ -804,9 +807,10 @@ export class BookingService {
           return { ok: true, booking: await this.view(tx, id), notice: await customerNotice(tx, id) };
         } catch (err) {
           if (!isBookingConflict(err)) throw err;
+          lost.add(err);
         }
       }
-      return { ok: false, reason: "slot_taken" };
+      return { ok: false, reason: lost.reason() };
     });
   }
 
@@ -900,6 +904,7 @@ export class BookingService {
       const placed = this.placeForStaff(loaded, { ...input, partySize }, now);
       if (!placed.ok) return giveUp(placed.reason);
 
+      const lost = new ConflictTally();
       for (const resourceId of placed.candidates) {
         try {
           const newId = await savepoint(tx, async () => {
@@ -927,9 +932,10 @@ export class BookingService {
           return { ok: true, booking: await this.view(tx, newId), notice: await customerNotice(tx, newId) };
         } catch (err) {
           if (!isBookingConflict(err)) throw err;
+          lost.add(err);
         }
       }
-      return giveUp("slot_taken");
+      return giveUp(lost.reason());
     });
   }
 
@@ -1191,6 +1197,7 @@ export class BookingService {
       const placed = this.placeStayForStaff(loaded, input, now);
       if (!placed.ok) return placed;
 
+      const lost = new ConflictTally();
       for (const resourceId of placed.candidates) {
         try {
           const id = await savepoint(tx, async () => {
@@ -1214,9 +1221,10 @@ export class BookingService {
           return { ok: true, booking: await this.view(tx, id), notice: await customerNotice(tx, id) };
         } catch (err) {
           if (!isBookingConflict(err)) throw err;
+          lost.add(err);
         }
       }
-      return { ok: false, reason: "slot_taken" };
+      return { ok: false, reason: lost.reason() };
     });
   }
 
@@ -1249,6 +1257,7 @@ export class BookingService {
       const placed = this.placeStayForStaff(loaded, { ...input, guests }, now);
       if (!placed.ok) return giveUp(placed.reason);
 
+      const lost = new ConflictTally();
       for (const resourceId of placed.candidates) {
         try {
           const newId = await savepoint(tx, async () => {
@@ -1278,9 +1287,10 @@ export class BookingService {
           return { ok: true, booking: await this.view(tx, newId), notice: await customerNotice(tx, newId) };
         } catch (err) {
           if (!isBookingConflict(err)) throw err;
+          lost.add(err);
         }
       }
-      return giveUp("slot_taken");
+      return giveUp(lost.reason());
     });
   }
 
@@ -1654,6 +1664,22 @@ async function insertHold(
   );
   await logEvent(tx, a.ctx, bookingId, "created", { status: "hold" });
   return bookingId;
+}
+
+/**
+ * Cuenta por qué se perdió cada recurso candidato. Si todos se perdieron porque el recurso está ocupado en el
+ * calendario externo del negocio, el equipo recibe ese motivo (más claro que "se acaba de ocupar").
+ */
+class ConflictTally {
+  private external = 0;
+  private other = 0;
+  add(err: unknown) {
+    if (isExternalBusyConflict(err)) this.external++;
+    else this.other++;
+  }
+  reason(): "slot_taken" | "external_busy" {
+    return this.external > 0 && this.other === 0 ? "external_busy" : "slot_taken";
+  }
 }
 
 /** Apartados vigentes que puede tener una conversación a la vez (varias horas, una por persona). */

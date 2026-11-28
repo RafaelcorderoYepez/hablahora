@@ -79,6 +79,7 @@ export const ErrorReason = z.enum([
   // reservas desde la consola
   "slot_unavailable",
   "slot_taken",
+  "external_busy",
   "in_past",
   "booking_not_allowed",
   "invalid_customer",

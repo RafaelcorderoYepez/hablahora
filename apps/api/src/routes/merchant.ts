@@ -638,6 +638,7 @@ function failure(reply: FastifyReply, reason: StaffActionFailure) {
     not_allowed: [409, "booking_not_allowed", "La reserva ya no admite ese cambio"],
     slot_unavailable: [409, "slot_unavailable", "Ese horario no está disponible"],
     slot_taken: [409, "slot_taken", "Ese horario se acaba de ocupar"],
+    external_busy: [409, "external_busy", "Ese horario está ocupado en el calendario externo"],
     in_past: [422, "in_past", "El horario ya pasó"],
     staff_not_found: [422, "staff_not_found", "Ese profesional no hace este servicio"],
     invalid_customer: [422, "invalid_customer", "Indica el nombre y un teléfono o email válidos"],
