@@ -1,5 +1,6 @@
 // Textos de las pantallas de configuración (H4, parte 2), en español e inglés.
 
+import { integrationsErrorsEn, integrationsErrorsEs } from "./i18n-integrations.js";
 import { knowledgeErrorsEs, knowledgeErrorsEn } from "./i18n-knowledge.js";
 import { ordersErrorsEn, ordersErrorsEs } from "./i18n-orders.js";
 import { stayErrorsEn, stayErrorsEs } from "./i18n-stay.js";
@@ -43,6 +44,7 @@ export const configEs = {
     buffer_too_long: stayErrorsEs.buffer_too_long,
     ...knowledgeErrorsEs,
     ...ordersErrorsEs,
+    ...integrationsErrorsEs,
   } as Record<string, string>,
   days: ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"],
   daysShort: ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"],
@@ -333,6 +335,7 @@ export const configEn: ConfigMessages = {
     buffer_too_long: stayErrorsEn.buffer_too_long,
     ...knowledgeErrorsEn,
     ...ordersErrorsEn,
+    ...integrationsErrorsEn,
   },
   days: ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"],
   daysShort: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],

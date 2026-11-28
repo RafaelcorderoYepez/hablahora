@@ -1,0 +1,436 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
+import type { GoogleCalendarItem, GoogleCalendars, GoogleConnectResult, GoogleLinkInfo, GoogleStatus, GoogleSyncResult, BookingModel } from "@hablahora/contracts";
+import { Badge, Button, ConfirmDialog } from "@hablahora/ui";
+import { AlertTriangle, CalendarSync, X } from "lucide-react";
+import { useEffect, useId, useState } from "react";
+import { toast } from "sonner";
+import { errorText } from "../api.js";
+import { PageHeader } from "../components/AppShell.js";
+import { Card, Loaded, ReadOnlyNote, useCanEdit } from "../components/common.js";
+import { useBookingModel, useResources, type Resource } from "../booking-model.js";
+import { useI18n, type Locale } from "../i18n.js";
+import { googleCalendarsQuery, googleStatusQuery, write } from "../queries.js";
+
+const BASE = "/api/merchant/integrations/google";
+
+const dateTime = (iso: string, locale: Locale) =>
+  new Intl.DateTimeFormat(locale === "en" ? "en-US" : "es", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
+
+/** Google no deja crear eventos en estos calendarios (solo leer la ocupación). */
+const isReadOnly = (c: GoogleCalendarItem | undefined) => c !== undefined && c.accessRole !== "owner" && c.accessRole !== "writer";
+
+type Status = Extract<GoogleStatus, { configured: true }>;
+
+export function IntegrationsPage({ returned, reason }: { returned?: "ok" | "error"; reason?: string }) {
+  const { t } = useI18n();
+  const status = useQuery(googleStatusQuery);
+  return (
+    <>
+      <PageHeader title={t.integrations.title} subtitle={t.integrations.subtitle} />
+      <ReturnBanner returned={returned} reason={reason} />
+      <ReadOnlyNote />
+      <Loaded query={status}>
+        {(s) =>
+          s.configured ? (
+            <GoogleSection status={s} />
+          ) : (
+            <p role="status" className="rounded-lg bg-info-bg px-4 py-3 text-sm text-info">
+              {t.integrations.notConfigured}
+            </p>
+          )
+        }
+      </Loaded>
+    </>
+  );
+}
+
+// ---------- el regreso desde la pantalla de Google ----------
+
+/** Muestra el resultado de `?google=ok|error&reason=`, limpia la dirección y vuelve a pedir el estado. */
+function ReturnBanner({ returned, reason }: { returned?: "ok" | "error"; reason?: string }) {
+  const { t } = useI18n();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const [banner, setBanner] = useState<{ ok: boolean; reason: string } | null>(null);
+  const texts = t.integrations.returned;
+
+  useEffect(() => {
+    if (!returned) return;
+    setBanner(returned === "ok" ? { ok: true, reason: "ok" } : { ok: false, reason: reason ?? "generic" });
+    void queryClient.invalidateQueries({ queryKey: ["google"] });
+    void navigate({ to: "/integraciones", search: {}, replace: true });
+    // solo cuando llega el parámetro; el texto se fija en ese momento
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [returned, reason]);
+
+  if (!banner) return null;
+  return (
+    <div
+      role={banner.ok ? "status" : "alert"}
+      className={`mb-6 flex items-start gap-3 rounded-lg px-4 py-3 text-sm ${banner.ok ? "bg-success-bg text-success" : "bg-danger-bg text-danger"}`}
+    >
+      <p className="flex-1 font-semibold">{texts[banner.reason] ?? texts.generic}</p>
+      <button type="button" aria-label={t.integrations.dismiss} onClick={() => setBanner(null)} className="rounded p-0.5 focus-visible:outline-2 focus-visible:outline-accent">
+        <X className="h-4 w-4" aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
+// ---------- tarjeta de Google Calendar ----------
+
+function GoogleSection({ status }: { status: Status }) {
+  const [wantCalendars, setWantCalendars] = useState(false);
+  const usable = status.connected && status.status === "ok";
+  const canEdit = useCanEdit();
+  const calendars = useQuery({ ...googleCalendarsQuery, enabled: wantCalendars && usable && canEdit });
+  return (
+    <div className="flex flex-col gap-6">
+      <GoogleCard status={status} onDisconnected={() => setWantCalendars(false)} />
+      {status.connected ? <Links status={status} usable={usable} calendars={calendars} onLoadCalendars={() => setWantCalendars(true)} /> : null}
+      <HowItWorks />
+    </div>
+  );
+}
+
+/** Pide a la API la dirección de Google y va hacia allá. */
+function useConnect() {
+  const { t } = useI18n();
+  return useMutation({
+    mutationFn: () => write<GoogleConnectResult>("POST", `${BASE}/connect`),
+    onSuccess: ({ url }) => window.location.assign(url),
+    onError: (err) => toast.error(errorText(err, t.cfg.errors, t.common.genericError)),
+  });
+}
+
+function GoogleCard({ status, onDisconnected }: { status: Status; onDisconnected: () => void }) {
+  const { t, locale } = useI18n();
+  const i = t.integrations;
+  const canEdit = useCanEdit();
+  const queryClient = useQueryClient();
+  const connect = useConnect();
+  const [confirming, setConfirming] = useState(false);
+
+  const sync = useMutation({
+    mutationFn: () => write<GoogleSyncResult>("POST", `${BASE}/sync`),
+    onSuccess: async (r) => {
+      toast.success(i.synced(r.synced, r.links, r.failed));
+      await queryClient.invalidateQueries({ queryKey: googleStatusQuery.queryKey });
+    },
+    onError: (err) => {
+      toast.error(errorText(err, t.cfg.errors, t.common.genericError));
+      void queryClient.invalidateQueries({ queryKey: googleStatusQuery.queryKey });
+    },
+  });
+  const disconnect = useMutation({
+    mutationFn: () => write("POST", `${BASE}/disconnect`),
+    onSuccess: async () => {
+      onDisconnected();
+      queryClient.removeQueries({ queryKey: googleCalendarsQuery.queryKey });
+      await queryClient.invalidateQueries({ queryKey: ["google"] });
+      toast.success(i.disconnected);
+    },
+    onError: (err) => {
+      toast.error(errorText(err, t.cfg.errors, t.common.genericError));
+      void queryClient.invalidateQueries({ queryKey: ["google"] });
+    },
+  });
+
+  const state = status.connected ? (status.status ?? "ok") : null;
+  const tone = state === "ok" ? "success" : state === "revoked" ? "warning" : "danger";
+  // el servidor guarda el texto en español: se traduce el que conocemos
+  const serverError = status.lastError ? (locale === "en" ? i.serverErrors[status.lastError] ?? status.lastError : status.lastError) : null;
+
+  return (
+    <Card title={i.google} hint={i.googleHint}>
+      <div className="flex flex-wrap items-center gap-3">
+        <CalendarSync className="h-5 w-5 text-muted" aria-hidden="true" />
+        <span className="text-sm font-semibold">{i.statusLabel}:</span>
+        {state ? <Badge tone={tone}>{i.status[state]}</Badge> : <Badge>{i.notConnected}</Badge>}
+        {status.connected && status.accountEmail ? (
+          <span className="min-w-0 truncate text-sm text-muted">
+            {i.account}: <span className="font-semibold text-ink">{status.accountEmail}</span>
+          </span>
+        ) : null}
+      </div>
+
+      {state === "revoked" ? (
+        <p role="alert" className="rounded-lg bg-warning-bg px-4 py-3 text-sm text-warning">
+          {i.revokedBody}
+        </p>
+      ) : state === "error" && serverError ? (
+        <p role="alert" className="rounded-lg bg-danger-bg px-4 py-3 text-sm text-danger">
+          {serverError}
+        </p>
+      ) : null}
+
+      {!status.connected ? (
+        <div className="flex flex-col gap-1 rounded-lg bg-bg px-4 py-3 text-sm">
+          <p className="font-semibold">{i.permissionsTitle}</p>
+          <p className="text-muted">{i.permissionsBody}</p>
+        </div>
+      ) : null}
+
+      {canEdit ? (
+        <div className="flex flex-wrap gap-3">
+          {!status.connected || state === "revoked" ? (
+            <Button onClick={() => connect.mutate()} disabled={connect.isPending}>
+              {connect.isPending ? i.connecting : state === "revoked" ? i.reconnect : i.connect}
+            </Button>
+          ) : null}
+          {status.connected && state !== "revoked" ? (
+            <Button variant="outline" onClick={() => sync.mutate()} disabled={sync.isPending || state !== "ok"}>
+              {sync.isPending ? i.syncing : i.syncNow}
+            </Button>
+          ) : null}
+          {status.connected && state !== "ok" && state !== "revoked" ? (
+            <Button variant="outline" onClick={() => connect.mutate()} disabled={connect.isPending}>
+              {i.reconnect}
+            </Button>
+          ) : null}
+          {status.connected ? (
+            <Button variant="outline" onClick={() => setConfirming(true)} disabled={disconnect.isPending}>
+              {i.disconnect}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+
+      <ConfirmDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        title={i.disconnectTitle}
+        description={i.disconnectBody}
+        confirmLabel={i.disconnect}
+        cancelLabel={t.common.cancel}
+        onConfirm={() => disconnect.mutate()}
+      />
+    </Card>
+  );
+}
+
+function HowItWorks() {
+  const { t } = useI18n();
+  const i = t.integrations;
+  return (
+    <Card title={i.howTitle}>
+      <ul className="flex list-disc flex-col gap-1.5 pl-5 text-sm text-muted">
+        <li>{i.howOneWay}</li>
+        <li>{i.howPrivacy}</li>
+        <li>{i.howBusy}</li>
+      </ul>
+    </Card>
+  );
+}
+
+// ---------- vínculos por recurso ----------
+
+function Links({
+  status,
+  usable,
+  calendars,
+  onLoadCalendars,
+}: {
+  status: Status;
+  usable: boolean;
+  calendars: ReturnType<typeof useQuery<GoogleCalendars>>;
+  onLoadCalendars: () => void;
+}) {
+  const { t } = useI18n();
+  const i = t.integrations;
+  const canEdit = useCanEdit();
+  const model: BookingModel = useBookingModel();
+  const resources = useResources();
+  const byResource = new Map(status.links.map((l) => [l.resourceId, l]));
+  // vínculos de recursos que la lista no trae (otro sitio, por ejemplo): se muestran igual
+  const known = new Set(resources.map((r) => r.id));
+  const rows: Resource[] = [
+    ...resources,
+    ...status.links.filter((l) => !known.has(l.resourceId)).map((l) => ({ id: l.resourceId, name: l.resourceName, active: true, locationIds: [] })),
+  ];
+  const perCalendar = new Map<string, number>();
+  for (const l of status.links) perCalendar.set(l.calendarId, (perCalendar.get(l.calendarId) ?? 0) + 1);
+  const list = calendars.data?.calendars;
+
+  return (
+    <Card title={i.resourcesTitle[model]} hint={i.resourcesHint}>
+      {canEdit && usable ? (
+        list ? null : calendars.isFetching ? (
+          <p className="text-sm text-muted">{i.loadingCalendars}</p>
+        ) : (
+          <div className="flex flex-col items-start gap-2">
+            <p className="text-sm text-muted">{i.calendarsHint}</p>
+            {calendars.isError ? (
+              <p role="alert" className="text-sm text-danger">
+                {errorText(calendars.error, t.cfg.errors, i.calendarsError)}
+              </p>
+            ) : null}
+            <Button variant="outline" onClick={() => (calendars.isError ? void calendars.refetch() : onLoadCalendars())}>
+              {i.loadCalendars}
+            </Button>
+          </div>
+        )
+      ) : null}
+      {rows.length === 0 ? (
+        <p className="rounded-2xl border border-dashed border-line px-4 py-8 text-center text-muted">{i.noResources}</p>
+      ) : (
+        <ul className="flex flex-col divide-y divide-line rounded-2xl border border-line">
+          {rows.map((r) => {
+            const link = byResource.get(r.id);
+            return (
+              <ResourceRow
+                key={r.id}
+                resource={r}
+                link={link}
+                calendars={list}
+                shared={link ? (perCalendar.get(link.calendarId) ?? 1) : 1}
+                canEdit={canEdit && usable}
+              />
+            );
+          })}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
+function ResourceRow({
+  resource,
+  link,
+  calendars,
+  shared,
+  canEdit,
+}: {
+  resource: Resource;
+  link: GoogleLinkInfo | undefined;
+  calendars: GoogleCalendarItem[] | undefined;
+  shared: number;
+  canEdit: boolean;
+}) {
+  const { t, locale } = useI18n();
+  const i = t.integrations;
+  const uid = useId();
+  const queryClient = useQueryClient();
+  const [unlinking, setUnlinking] = useState(false);
+
+  const done = (text: string) => async () => {
+    await queryClient.invalidateQueries({ queryKey: googleStatusQuery.queryKey });
+    toast.success(text);
+  };
+  const failed = (err: unknown) => {
+    toast.error(errorText(err, t.cfg.errors, t.common.genericError));
+    void queryClient.invalidateQueries({ queryKey: googleStatusQuery.queryKey });
+  };
+  const url = `${BASE}/links/${encodeURIComponent(resource.id)}`;
+  const put = useMutation({ mutationFn: (b: { calendarId: string; mirror: boolean; import: boolean }) => write("PUT", url, b), onSuccess: done(i.linked), onError: failed });
+  const patch = useMutation({ mutationFn: (b: { mirror?: boolean; import?: boolean }) => write("PATCH", url, b), onSuccess: done(i.updated), onError: failed });
+  const unlink = useMutation({ mutationFn: () => write("DELETE", url), onSuccess: done(i.unlinked), onError: failed });
+  const busy = put.isPending || patch.isPending || unlink.isPending;
+
+  const current = calendars?.find((c) => c.id === link?.calendarId);
+  const readOnly = isReadOnly(current);
+  const choose = (calendarId: string) => {
+    if (!calendarId || calendarId === link?.calendarId) return;
+    const target = calendars?.find((c) => c.id === calendarId);
+    put.mutate({ calendarId, mirror: isReadOnly(target) ? false : (link?.mirror ?? true), import: link?.import ?? true });
+  };
+  const calendarLabel = (c: GoogleCalendarItem) =>
+    `${c.name}${c.primary ? ` (${i.calendarPrimary})` : ""}${isReadOnly(c) ? ` (${i.calendarReadOnly})` : ""}`;
+  const serverError = link?.lastError ? (locale === "en" ? i.serverErrors[link.lastError] ?? link.lastError : link.lastError) : null;
+  const selectId = `${uid}-cal`;
+
+  return (
+    <li className="flex flex-col gap-3 p-4">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <p className="min-w-0 flex-1 truncate font-semibold">{resource.name}</p>
+        {link ? <Badge tone={link.status === "ok" ? "success" : "danger"}>{i.linkStatus[link.status]}</Badge> : null}
+      </div>
+
+      {canEdit && calendars ? (
+        <div className="flex flex-col gap-1">
+          <label htmlFor={selectId} className="sr-only">
+            {i.calendarLabel(resource.name)}
+          </label>
+          <select
+            id={selectId}
+            className="h-10 w-full max-w-md rounded-lg border border-line bg-surface px-3 text-sm focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-60"
+            value={link?.calendarId ?? ""}
+            disabled={busy}
+            onChange={(e) => choose(e.target.value)}
+          >
+            {link ? null : <option value="">{i.calendarPick}</option>}
+            {link && !current ? <option value={link.calendarId}>{link.calendarName ?? i.calendarMissing}</option> : null}
+            {calendars.map((c) => (
+              <option key={c.id} value={c.id}>
+                {calendarLabel(c)}
+              </option>
+            ))}
+          </select>
+        </div>
+      ) : link ? (
+        <p className="text-sm">{link.calendarName ?? i.calendarMissing}</p>
+      ) : (
+        <p className="text-sm text-muted">{i.calendarNone}</p>
+      )}
+
+      {link ? (
+        <>
+          <div className="flex flex-col gap-2">
+            <CheckField
+              id={`${uid}-mirror`}
+              label={i.mirror}
+              checked={link.mirror && !readOnly}
+              disabled={!canEdit || busy || readOnly}
+              onChange={(v) => patch.mutate({ mirror: v })}
+            />
+            {readOnly ? <p className="pl-7 text-xs text-muted">{i.readOnlyCalendar}</p> : null}
+            <CheckField id={`${uid}-import`} label={i.import} checked={link.import} disabled={!canEdit || busy} onChange={(v) => patch.mutate({ import: v })} />
+          </div>
+          {shared > 1 && link.import ? (
+            <p role="note" className="flex items-start gap-2 rounded-lg bg-warning-bg px-3 py-2 text-sm text-warning">
+              <AlertTriangle className="mt-0.5 h-4 w-4 flex-none" aria-hidden="true" />
+              {i.sharedWarning(shared)}
+            </p>
+          ) : null}
+          <p className="text-xs text-muted">{link.lastSyncedAt ? i.lastSync(dateTime(link.lastSyncedAt, locale)) : i.neverSynced}</p>
+          {link.status === "error" && serverError ? <p className="text-sm text-danger">{serverError}</p> : null}
+          {canEdit ? (
+            <div>
+              <Button variant="outline" size="sm" onClick={() => setUnlinking(true)} disabled={busy}>
+                {i.unlink}
+              </Button>
+            </div>
+          ) : null}
+          <ConfirmDialog
+            open={unlinking}
+            onOpenChange={setUnlinking}
+            title={i.unlinkTitle(resource.name)}
+            description={i.unlinkBody}
+            confirmLabel={i.unlink}
+            cancelLabel={t.common.cancel}
+            onConfirm={() => unlink.mutate()}
+          />
+        </>
+      ) : null}
+    </li>
+  );
+}
+
+function CheckField(props: { id: string; label: string; checked: boolean; disabled: boolean; onChange: (checked: boolean) => void }) {
+  return (
+    <div className="flex items-start gap-3">
+      <input
+        id={props.id}
+        type="checkbox"
+        className="mt-0.5 h-4 w-4 flex-none accent-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        checked={props.checked}
+        disabled={props.disabled}
+        onChange={(e) => props.onChange(e.target.checked)}
+      />
+      <label htmlFor={props.id} className="text-sm">
+        {props.label}
+      </label>
+    </div>
+  );
+}

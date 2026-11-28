@@ -22,6 +22,7 @@ import { AgendaPage } from "./routes/Agenda.js";
 import { RoomsPage } from "./routes/Rooms.js";
 import { StayCalendarPage } from "./routes/StayCalendar.js";
 import { AgentPage } from "./routes/Agent.js";
+import { IntegrationsPage } from "./routes/Integrations.js";
 import { KnowledgePage } from "./routes/Knowledge.js";
 import { MenuPage } from "./routes/Menu.js";
 import { OrdersPage } from "./routes/Orders.js";
@@ -223,6 +224,20 @@ const bookingsRoute = createRoute({
   },
 });
 
+const integrationsRoute = createRoute({
+  getParentRoute: parent,
+  path: "/integraciones",
+  // el regreso de Google: `?google=ok` o `?google=error&reason=...` (la página lo muestra y limpia la dirección)
+  validateSearch: (s: Record<string, unknown>): { google?: "ok" | "error"; reason?: string } => ({
+    ...(s.google === "ok" || s.google === "error" ? { google: s.google } : {}),
+    ...(typeof s.reason === "string" && /^[a-z_]{1,40}$/.test(s.reason) ? { reason: s.reason } : {}),
+  }),
+  component: function Integrations() {
+    const { google, reason } = integrationsRoute.useSearch();
+    return <IntegrationsPage returned={google} reason={reason} />;
+  },
+});
+
 const conversationsRoute = createRoute({
   getParentRoute: parent,
   path: "/conversaciones",
@@ -280,6 +295,7 @@ const appRoutes = [
   createRoute({ getParentRoute: parent, path: "/politicas", component: () => <PageVisible page="policies"><PoliciesPage /></PageVisible> }),
   createRoute({ getParentRoute: parent, path: "/agente", component: AgentPage }),
   createRoute({ getParentRoute: parent, path: "/conocimiento", component: () => <PageVisible page="knowledge"><KnowledgePage /></PageVisible> }),
+  integrationsRoute,
   createRoute({ getParentRoute: parent, path: "/chat-web", component: () => <WebChatPage /> }),
 ] as const;
 

@@ -3,6 +3,19 @@ import { addDays, CHAT, CONSOLE, nextWednesday, shot, signIn, signInPlatform, US
 
 // Recorridos completos con datos de prueba y el LLM simulado (solo en local y CI).
 
+test("Integraciones solo está en el menú si el servidor tiene Google Calendar configurado", async ({ page }) => {
+  await signIn(page, USERS.valeria);
+  await page.getByRole("link", { name: "Agenda" }).waitFor();
+  const { configured } = await page.evaluate(async () => (await fetch("/api/merchant/integrations/google/status")).json());
+  const link = page.getByRole("navigation").getByRole("link", { name: "Integraciones" });
+  if (configured) await expect(link).toBeVisible();
+  else await expect(link).toHaveCount(0);
+  // por dirección, sin la función, la página lo explica en vez de fallar
+  await page.goto(`${CONSOLE}/integraciones`);
+  await expect(page.getByRole("heading", { name: "Integraciones", level: 1 })).toBeVisible();
+  if (!configured) await expect(page.getByText(/no está configurada en este servidor/)).toBeVisible();
+});
+
 test("el equipo crea una reserva desde la agenda y queda en su columna", async ({ page }) => {
   await signIn(page, USERS.valeria);
   const date = nextWednesday();

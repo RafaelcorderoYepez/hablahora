@@ -18,6 +18,8 @@ import type {
   SupportLogPage,
   StaffAvailability,
   Closure,
+  GoogleCalendars,
+  GoogleStatus,
   Hours,
   InvitationInfo,
   KnowledgeDetail,
@@ -119,6 +121,22 @@ export const hoursQuery = queryOptions({ queryKey: ["hours"], queryFn: () => api
 export const closuresQuery = queryOptions({ queryKey: ["closures"], queryFn: () => api<Closure[]>("/api/merchant/closures") });
 export const policiesQuery = queryOptions({ queryKey: ["policies"], queryFn: () => api<Policies>("/api/merchant/policies") });
 export const webChatQuery = queryOptions({ queryKey: ["web-chat"], queryFn: () => api<WebChatInfo>("/api/merchant/web-chat") });
+
+// ---------- integraciones: Google Calendar ----------
+
+/** Estado de la conexión (lo lee todo el equipo; sin la función en el servidor, `configured: false`). El menú usa esta misma consulta. */
+export const googleStatusQuery = queryOptions({
+  queryKey: ["google", "status"],
+  queryFn: () => api<GoogleStatus>("/api/merchant/integrations/google/status"),
+  staleTime: 30_000,
+  retry: false,
+});
+/** Calendarios de la cuenta conectada: solo se piden cuando el administrador los pide. */
+export const googleCalendarsQuery = queryOptions({
+  queryKey: ["google", "calendars"],
+  queryFn: () => api<GoogleCalendars>("/api/merchant/integrations/google/calendars"),
+  retry: false,
+});
 
 // ---------- base de conocimiento ----------
 
