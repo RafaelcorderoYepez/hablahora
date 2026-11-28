@@ -21,6 +21,7 @@ export { BookingService, BookingError, normalizePhone, normalizeEmail } from "./
 export type {
   ConversationContext,
   BookingView,
+  SiteInfo,
   HoldResult,
   OfferedSlot,
   SaveContactResult,

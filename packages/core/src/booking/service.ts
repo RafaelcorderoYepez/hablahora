@@ -113,6 +113,19 @@ export interface OfferedSlot {
   resourceName: string;
 }
 
+/** Un sitio de la empresa tal como se le nombra al cliente (nombre público, no el interno). */
+export interface SiteInfo {
+  id: string;
+  /** nombre interno */
+  name: string;
+  /** nombre público (si no tiene, el nombre) */
+  publicName: string;
+  address: string | null;
+  timezone: string;
+  /** clave pública del chat; null si el sitio no tiene enlace */
+  slug: string | null;
+}
+
 export interface BookingView {
   id: string;
   status: string;
@@ -121,6 +134,8 @@ export interface BookingView {
   time: string;
   partySize: number;
   resourceNames: string[];
+  /** el sitio donde es la reserva (nombre público y clave) */
+  site: { name: string; slug: string | null };
   holdExpiresAt?: string;
   /** a nombre de quién es, si no es el cliente que la pidió */
   guestName?: string | null;
@@ -137,7 +152,7 @@ export interface BookingView {
   currency?: string;
 }
 
-export type HoldResult =
+export type HoldResult = (
   | { ok: true; booking: BookingView }
   | {
       ok: false;
@@ -145,7 +160,8 @@ export type HoldResult =
       alternatives: OfferedSlot[];
       /** con customer_contact_required: qué datos faltan */
       missing?: ContactField[];
-    };
+    }
+) & { site: SiteInfo };
 
 export type ContactField = "name" | "phone" | "email";
 
@@ -177,6 +193,8 @@ export type RescheduleResult =
 // ---------------------------------------------------------------------
 
 export interface StayAvailabilityInput {
+  /** clave pública de otro sitio de la empresa; sin ella, el sitio de la conversación */
+  site?: string;
   serviceId: string;
   checkIn: string;
   checkOut: string;
@@ -185,6 +203,7 @@ export interface StayAvailabilityInput {
 
 /** Lo que el agente (o la consola) puede decir: precios y totales los pone el código, nunca el modelo. */
 export interface StayAvailability {
+  site: SiteInfo;
   timezone: string;
   checkIn: string;
   checkOut: string;
@@ -202,6 +221,8 @@ export interface StayAvailability {
 }
 
 export interface StayHoldInput {
+  /** clave pública de otro sitio de la empresa; sin ella, el sitio de la conversación */
+  site?: string;
   serviceId: string;
   checkIn: string;
   checkOut: string;
@@ -210,14 +231,15 @@ export interface StayHoldInput {
   notes?: string;
 }
 
-export type StayHoldResult =
+export type StayHoldResult = (
   | { ok: true; booking: BookingView }
   | {
       ok: false;
       reason: NoStayReason | "slot_taken" | "customer_contact_required" | "too_many_holds";
       alternatives: StayDates[];
       missing?: ContactField[];
-    };
+    }
+) & { site: SiteInfo };
 
 export type StayRescheduleResult =
   | { ok: true; booking: BookingView; previousBookingId: string }
@@ -263,16 +285,21 @@ export interface StayCatalogItem {
 
 export class BookingError extends Error {
   constructor(
-    public code: "service_not_found" | "location_not_found" | "invalid_input",
+    public code: "service_not_found" | "location_not_found" | "site_not_found" | "invalid_input",
     message: string,
   ) {
     super(message);
   }
 }
 
+/** Formato de `locations.web_chat_slug` (CHECK de la base): lo demás ni llega a la consulta. */
+const SITE_SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface AvailabilityInput {
+  /** clave pública de otro sitio de la empresa; sin ella, el sitio de la conversación */
+  site?: string;
   serviceId: string;
   date: string;
   partySize: number;
@@ -288,6 +315,8 @@ export interface ContactInput {
 }
 
 export interface HoldInput {
+  /** clave pública de otro sitio de la empresa; sin ella, el sitio de la conversación */
+  site?: string;
   serviceId: string;
   date: string;
   time: string;
@@ -323,16 +352,59 @@ export class BookingService {
     }
   }
 
-  async listServices(ctx: ConversationContext): Promise<ServiceRow[]> {
-    return withTenant(this.db, ctx.tenantId, (tx) => listServices(tx, ctx.locationId));
+  /**
+   * El sitio con el que trabaja una operación del cliente. Sin clave, el de la conversación. Con clave
+   * (la pública del chat), solo uno de los sitios de la misma empresa (RLS) y con el chat habilitado.
+   * Clave mal formada, desconocida, de otra empresa o de un sitio con el chat apagado: el mismo error y
+   * el mismo mensaje, para no revelar si la clave existe en otra empresa.
+   */
+  async resolveSite(tx: Tx, ctx: ConversationContext, slug?: string | null): Promise<SiteInfo> {
+    const notFound = () => new BookingError("site_not_found", "Sitio no encontrado");
+    const hasSlug = slug !== undefined && slug !== null && slug !== "";
+    if (hasSlug && (typeof slug !== "string" || slug.length > 80 || !SITE_SLUG.test(slug))) throw notFound();
+    const { rows } = hasSlug
+      ? await tx.query(
+          `SELECT id, name, public_name, address, timezone, web_chat_slug FROM locations
+            WHERE web_chat_slug = $1 AND chat_enabled AND tenant_id = $2`,
+          [slug, ctx.tenantId],
+        )
+      : await tx.query(
+          `SELECT id, name, public_name, address, timezone, web_chat_slug FROM locations
+            WHERE id = $1 AND tenant_id = $2`,
+          [ctx.locationId, ctx.tenantId],
+        );
+    const r = rows[0];
+    if (!r) throw hasSlug ? notFound() : new BookingError("location_not_found", "Sucursal no encontrada");
+    return {
+      id: r.id,
+      name: r.name,
+      publicName: r.public_name ?? r.name,
+      address: r.address ?? null,
+      timezone: r.timezone,
+      slug: r.web_chat_slug ?? null,
+    };
+  }
+
+  /** El contexto de la conversación trabajando en otro sitio (la conversación no cambia). */
+  private async siteContext(tx: Tx, ctx: ConversationContext, slug?: string | null) {
+    const site = await this.resolveSite(tx, ctx, slug);
+    return { site, sctx: { ...ctx, locationId: site.id } as ConversationContext };
+  }
+
+  async listServices(ctx: ConversationContext, siteSlug?: string): Promise<ServiceRow[]> {
+    return withTenant(this.db, ctx.tenantId, async (tx) => {
+      const { sctx } = await this.siteContext(tx, ctx, siteSlug);
+      return listServices(tx, sctx.locationId);
+    });
   }
 
   /**
    * Catálogo de habitaciones para el agente: cada tipo con su capacidad máxima (la mayor entre sus
    * habitaciones activas) y las horas de entrada y salida de su política. Solo tipos de habitación.
    */
-  async listStayCatalog(ctx: ConversationContext): Promise<StayCatalogItem[]> {
-    return withTenant(this.db, ctx.tenantId, async (tx) => {
+  async listStayCatalog(ctx0: ConversationContext, siteSlug?: string): Promise<StayCatalogItem[]> {
+    return withTenant(this.db, ctx0.tenantId, async (tx) => {
+      const { sctx: ctx } = await this.siteContext(tx, ctx0, siteSlug);
       const services = (await listServices(tx, ctx.locationId)).filter((s) => s.resourceKind === "room");
       const resources = await getResources(tx, ctx.locationId);
       const items: StayCatalogItem[] = [];
@@ -355,7 +427,8 @@ export class BookingService {
     if (input.preferredTime) validateTime(input.preferredTime);
     return withTenant(this.db, ctx.tenantId, async (tx) => {
       const now = this.clock();
-      const loaded = await this.load(tx, ctx.locationId, input.serviceId, input.date, now, { lockPacing: true });
+      const { site, sctx } = await this.siteContext(tx, ctx, input.site);
+      const loaded = await this.load(tx, sctx.locationId, input.serviceId, input.date, now, { lockPacing: true });
       const result = findAvailableSlots({
         ...loaded.query,
         partySize: input.partySize,
@@ -364,6 +437,7 @@ export class BookingService {
         maxResults: input.maxResults ?? 4,
       });
       return {
+        site,
         timezone: loaded.query.timezone,
         slots: result.slots.map((s) => offer(s, loaded)),
         reason: result.reason,
@@ -379,29 +453,31 @@ export class BookingService {
   async holdSlot(ctx: ConversationContext, input: HoldInput): Promise<HoldResult> {
     validateDate(input.date);
     validateTime(input.time);
-    return withTenant(this.db, ctx.tenantId, async (tx) => {
+    return withTenant<HoldResult>(this.db, ctx.tenantId, async (tx) => {
       const now = this.clock();
+      const { site, sctx } = await this.siteContext(tx, ctx, input.site);
       await expireStaleHoldsAt(tx, now);
       const customerId = await resolveCustomer(tx, ctx, { create: true, name: input.customerName });
       if (!customerId) {
-        return { ok: false, reason: "customer_contact_required", alternatives: [], missing: ["name", "phone", "email"] };
+        return { ok: false, reason: "customer_contact_required", alternatives: [], missing: ["name", "phone", "email"], site };
       }
       // en la web se reserva con nombre, teléfono y email (en WhatsApp el teléfono lo da el canal)
       if (ctx.channel === "web") {
         const missing = await missingContact(tx, customerId);
-        if (missing.length) return { ok: false, reason: "customer_contact_required", alternatives: [], missing };
+        if (missing.length) return { ok: false, reason: "customer_contact_required", alternatives: [], missing, site };
       }
 
       // Una conversación puede apartar varias horas a la vez (p. ej. una para cada persona): los
       // apartados anteriores no se sueltan (vencen solos o el agente los cancela si el cliente
-      // cambia de idea). Con un tope, para que nadie bloquee la agenda apartando todo.
+      // cambia de idea). Con un tope, para que nadie bloquee la agenda apartando todo. El tope es de la
+      // conversación, no del sitio: cuenta los apartados de todos los sitios.
       if (ctx.conversationId && (await liveConversationHolds(tx, ctx.conversationId, now)) >= MAX_HOLDS_PER_CONVERSATION) {
-        return { ok: false, reason: "too_many_holds", alternatives: [] };
+        return { ok: false, reason: "too_many_holds", alternatives: [], site };
       }
       // el nombre pedido, si es de otra persona, queda en la reserva (no renombra al cliente)
       const guestName = await guestNameFor(tx, customerId, input.customerName);
 
-      const loaded = await this.load(tx, ctx.locationId, input.serviceId, input.date, now, { lockPacing: true });
+      const loaded = await this.load(tx, sctx.locationId, input.serviceId, input.date, now, { lockPacing: true });
       const tz = loaded.query.timezone;
       const target = DateTime.fromISO(`${input.date}T${input.time}`, { zone: tz }).toMillis();
       const baseQuery: SlotQuery = {
@@ -417,6 +493,7 @@ export class BookingService {
           ok: false,
           reason: result.reason ?? "slot_unavailable",
           alternatives: nearest(result.slots, target, 3).map((s) => offer(s, loaded)),
+          site,
         };
       }
 
@@ -425,7 +502,7 @@ export class BookingService {
         try {
           const bookingId = await savepoint(tx, () =>
             insertHold(tx, {
-              ctx,
+              ctx: sctx,
               customerId,
               serviceId: input.serviceId,
               slot,
@@ -439,6 +516,7 @@ export class BookingService {
           );
           return {
             ok: true,
+            site,
             booking: {
               id: bookingId,
               status: "hold",
@@ -447,6 +525,7 @@ export class BookingService {
               time: slot.localTime,
               partySize: input.partySize,
               resourceNames: [loaded.resourceNames.get(resourceId)!],
+              site: { name: site.publicName, slug: site.slug },
               holdExpiresAt: expiresAt.toISOString(),
               guestName,
             },
@@ -460,12 +539,13 @@ export class BookingService {
       // todos los recursos se ocuparon mientras tanto: recalcular con datos frescos
       const fresh = findAvailableSlots({
         ...baseQuery,
-        busy: await getBusy(tx, ctx.locationId, serviceDayRange(input.date, tz), now),
+        busy: await getBusy(tx, sctx.locationId, serviceDayRange(input.date, tz), now),
       });
       return {
         ok: false,
         reason: "slot_taken",
         alternatives: nearest(fresh.slots, target, 3).map((s) => offer(s, loaded)),
+        site,
       };
     });
   }
@@ -542,6 +622,8 @@ export class BookingService {
       const now = this.clock();
       const old = await lockOwnBooking(tx, bookingId, await ownedCustomerIds(tx, ctx));
       if (!old) return { ok: false, reason: "not_found", alternatives: [] };
+      // la nueva reserva queda en el sitio de la anterior, aunque la conversación sea de otro sitio
+      const rctx: ConversationContext = { ...ctx, locationId: old.location_id };
       if (!["pending", "confirmed"].includes(old.status)) {
         return { ok: false, reason: "not_reschedulable", alternatives: [] };
       }
@@ -575,7 +657,7 @@ export class BookingService {
         try {
           const newId = await savepoint(tx, async () => {
             const id = await insertHold(tx, {
-              ctx,
+              ctx: rctx,
               customerId: old.customer_id,
               serviceId: old.service_id,
               slot,
@@ -613,6 +695,7 @@ export class BookingService {
     return result;
   }
 
+  /** Las reservas vigentes del cliente en todos los sitios de la empresa (cada una trae su sitio). */
   async listMyBookings(ctx: ConversationContext): Promise<BookingView[]> {
     return withTenant(this.db, ctx.tenantId, async (tx) => {
       const now = this.clock();
@@ -620,11 +703,11 @@ export class BookingService {
       if (!customerIds.length) return [];
       const { rows } = await tx.query(
         `SELECT b.id FROM bookings b
-          WHERE b.customer_id = ANY($1) AND b.location_id = $2 AND b.ends_at >= $3
+          WHERE b.customer_id = ANY($1) AND b.ends_at >= $2
             AND (b.status IN ('pending','confirmed')
-                 OR (b.status = 'hold' AND b.hold_expires_at >= $3))
+                 OR (b.status = 'hold' AND b.hold_expires_at >= $2))
           ORDER BY b.starts_at`,
-        [customerIds, ctx.locationId, now],
+        [customerIds, now],
       );
       const out: BookingView[] = [];
       for (const r of rows) out.push(await this.view(tx, r.id));
@@ -936,9 +1019,10 @@ export class BookingService {
     validateStayInput(input.checkIn, input.checkOut, input.guests);
     return withTenant(this.db, ctx.tenantId, async (tx) => {
       const now = this.clock();
-      const loaded = await this.loadStay(tx, ctx.locationId, input.serviceId, input.checkIn, input.checkOut, now);
+      const { site, sctx } = await this.siteContext(tx, ctx, input.site);
+      const loaded = await this.loadStay(tx, sctx.locationId, input.serviceId, input.checkIn, input.checkOut, now);
       const result = findAvailableRooms({ ...loaded.query, checkIn: input.checkIn, checkOut: input.checkOut, guests: input.guests });
-      return this.stayAvailability(loaded, input, result);
+      return { ...this.stayAvailability(loaded, input, result), site };
     });
   }
 
@@ -948,33 +1032,35 @@ export class BookingService {
    */
   async holdStay(ctx: ConversationContext, input: StayHoldInput): Promise<StayHoldResult> {
     validateStayInput(input.checkIn, input.checkOut, input.guests);
-    return withTenant(this.db, ctx.tenantId, async (tx) => {
+    return withTenant<StayHoldResult>(this.db, ctx.tenantId, async (tx) => {
       const now = this.clock();
+      const { site, sctx } = await this.siteContext(tx, ctx, input.site);
       await expireStaleHoldsAt(tx, now);
       const customerId = await resolveCustomer(tx, ctx, { create: true, name: input.customerName });
       if (!customerId) {
-        return { ok: false, reason: "customer_contact_required", alternatives: [], missing: ["name", "phone", "email"] };
+        return { ok: false, reason: "customer_contact_required", alternatives: [], missing: ["name", "phone", "email"], site };
       }
       if (ctx.channel === "web") {
         const missing = await missingContact(tx, customerId);
-        if (missing.length) return { ok: false, reason: "customer_contact_required", alternatives: [], missing };
+        if (missing.length) return { ok: false, reason: "customer_contact_required", alternatives: [], missing, site };
       }
+      // el tope es de la conversación: cuenta los apartados de todos los sitios
       if (ctx.conversationId && (await liveConversationHolds(tx, ctx.conversationId, now)) >= MAX_HOLDS_PER_CONVERSATION) {
-        return { ok: false, reason: "too_many_holds", alternatives: [] };
+        return { ok: false, reason: "too_many_holds", alternatives: [], site };
       }
       const guestName = await guestNameFor(tx, customerId, input.customerName);
 
-      const loaded = await this.loadStay(tx, ctx.locationId, input.serviceId, input.checkIn, input.checkOut, now, { lock: true });
+      const loaded = await this.loadStay(tx, sctx.locationId, input.serviceId, input.checkIn, input.checkOut, now, { lock: true });
       const baseQuery: StayQuery = { ...loaded.query, checkIn: input.checkIn, checkOut: input.checkOut, guests: input.guests };
       const result = findAvailableRooms(baseQuery);
-      if (!result.stay) return { ok: false, reason: result.reason ?? "fully_booked", alternatives: result.alternatives };
+      if (!result.stay) return { ok: false, reason: result.reason ?? "fully_booked", alternatives: result.alternatives, site };
 
       const expiresAt = new Date(now.getTime() + loaded.policy.holdTtlSec * 1000);
       for (const resourceId of result.stay.candidateResourceIds) {
         try {
           const bookingId = await savepoint(tx, () =>
             insertHold(tx, {
-              ctx,
+              ctx: sctx,
               customerId,
               serviceId: input.serviceId,
               slot: result.stay!,
@@ -988,15 +1074,15 @@ export class BookingService {
               unitPrice: loaded.service.price,
             }),
           );
-          return { ok: true, booking: await this.view(tx, bookingId) };
+          return { ok: true, booking: await this.view(tx, bookingId), site };
         } catch (err) {
           if (!isBookingConflict(err)) throw err;
           // otro cliente tomó esta habitación en esas noches: probar la siguiente
         }
       }
       // todas se ocuparon mientras tanto: recalcular con datos frescos
-      const fresh = findAvailableRooms({ ...baseQuery, busy: await getStayBusy(tx, ctx.locationId, loaded.stayRange, now) });
-      return { ok: false, reason: "slot_taken", alternatives: fresh.alternatives };
+      const fresh = findAvailableRooms({ ...baseQuery, busy: await getStayBusy(tx, sctx.locationId, loaded.stayRange, now) });
+      return { ok: false, reason: "slot_taken", alternatives: fresh.alternatives, site };
     });
   }
 
@@ -1016,6 +1102,8 @@ export class BookingService {
       const now = this.clock();
       const old = await lockOwnBooking(tx, bookingId, await ownedCustomerIds(tx, ctx));
       if (!old) return { ok: false, reason: "not_found", alternatives: [] };
+      // la nueva reserva queda en el sitio de la anterior, aunque la conversación sea de otro sitio
+      const rctx: ConversationContext = { ...ctx, locationId: old.location_id };
       if (!["pending", "confirmed"].includes(old.status) || !(await isStay(tx, old.service_id))) {
         return { ok: false, reason: "not_reschedulable", alternatives: [] };
       }
@@ -1043,7 +1131,7 @@ export class BookingService {
         try {
           const newId = await savepoint(tx, async () => {
             const id = await insertHold(tx, {
-              ctx,
+              ctx: rctx,
               customerId: old.customer_id,
               serviceId: old.service_id,
               slot: found.stay!,
@@ -1286,7 +1374,7 @@ export class BookingService {
     loaded: Awaited<ReturnType<BookingService["loadStay"]>>,
     input: { checkIn: string; checkOut: string },
     result: StayResult,
-  ): StayAvailability {
+  ): Omit<StayAvailability, "site"> {
     const nights = stayNights(input.checkIn, input.checkOut);
     const price = loaded.service.price;
     return {
@@ -1406,7 +1494,7 @@ export class BookingService {
     const { rows } = await tx.query(
       `SELECT b.id, b.status, b.starts_at, b.ends_at, b.party_size, b.hold_expires_at, b.guest_name, b.nights, b.unit_price,
               s.name AS service_name, s.resource_kind, t.currency,
-              l.timezone,
+              l.timezone, coalesce(l.public_name, l.name) AS site_name, l.web_chat_slug AS site_slug,
               coalesce(array_agg(r.name ORDER BY r.name) FILTER (WHERE r.name IS NOT NULL), '{}') AS resource_names
          FROM bookings b
          JOIN services s ON s.id = b.service_id
@@ -1415,7 +1503,7 @@ export class BookingService {
          LEFT JOIN booking_resources br ON br.booking_id = b.id
          LEFT JOIN resources r ON r.id = br.resource_id
         WHERE b.id = $1
-        GROUP BY b.id, s.name, s.resource_kind, t.currency, l.timezone`,
+        GROUP BY b.id, s.name, s.resource_kind, t.currency, l.timezone, l.name, l.public_name, l.web_chat_slug`,
       [bookingId],
     );
     const r = rows[0];
@@ -1428,6 +1516,7 @@ export class BookingService {
       time: local.toFormat("HH:mm"),
       partySize: r.party_size,
       resourceNames: r.resource_names,
+      site: { name: r.site_name, slug: r.site_slug ?? null },
       holdExpiresAt: r.hold_expires_at?.toISOString(),
       guestName: r.guest_name,
     };
