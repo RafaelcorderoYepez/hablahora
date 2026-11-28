@@ -5,7 +5,7 @@ loop del agente con Claude, servicio transaccional de reservas sobre PostgreSQL 
 
 ```bash
 npm install
-npm test             # 1184 tests: unitarios + integración contra un Postgres real embebido
+npm test             # 1405 tests: unitarios + integración contra un Postgres real embebido
 
 # desarrollo (WSL + Docker)
 cp .env.example .env
@@ -756,6 +756,17 @@ Un token revocado deja la conexión en `revoked` y sus vínculos en error visibl
 - **Un calendario puede servir a varios recursos** (bloqueará a todos); la consola lo avisa.
 - Los `state` ya usados se recuerdan en memoria (una sola instancia, como el resto de los trabajos).
 
+### Pruebas
+
+Tests de integración con un Google falso en memoria (`test/support/fake-google.ts`: syncToken, 410, paginación, cancelados, día
+completo, propiedades extendidas) y tests de la consola (`apps/console/src/integrations.test.tsx`, incluida la página "no
+configurada"). La prueba de punta a punta (`e2e/flows.spec.ts`, "Google Calendar") usa un **Google falso por HTTP**
+(`e2e/fake-google.mjs`, puerto `E2E_GOOGLE_PORT`, 4321 por defecto; el servidor del e2e siempre trae Google configurado y el trabajo
+corre cada `E2E_CALENDAR_TICK_MS`, 2000 ms). Recorre en el restaurante: conectar con la pantalla de consentimiento falsa y volver con
+la cuenta, vincular las mesas con las dos opciones, reservar por el chat y ver el evento en Google con servicio y nombre pero sin
+teléfono ni correo, un evento externo de día completo que quita las horas de la agenda tras "Sincronizar ahora", y desconectar
+(revoca el acceso y devuelve las horas). En la API, `CALENDAR_TICK_MS` solo se acepta fuera de un entorno desplegado.
+
 ## Decisiones importantes
 
 - **El LLM no maneja identidad.** Tenant, sucursal y teléfono los arma el webhook; ningún tool los recibe.
@@ -824,7 +835,8 @@ docker run --env-file .env.production -p 3000:3000 hablahora
 Pruebas de punta a punta (Playwright): `npm run build && npm run e2e` levanta su propio servidor
 (`e2e/server.mjs`: Postgres embebido, datos de prueba y LLM simulado) en `app.localhost` y
 `chat.localhost`. Con el Chrome instalado: `PW_CHANNEL=chrome npm run e2e`. Contra staging solo las
-de humo: `E2E_CONSOLE_URL=… E2E_CHAT_URL=… E2E_EMAIL=… E2E_PASSWORD=… npm run e2e`.
+de humo: `E2E_CONSOLE_URL=… E2E_CHAT_URL=… E2E_EMAIL=… E2E_PASSWORD=… npm run e2e`. El servidor del e2e también levanta un
+Google Calendar falso (`E2E_GOOGLE_PORT`, 4321) para el recorrido de Integraciones.
 
 ## Pendiente
 

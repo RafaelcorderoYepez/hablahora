@@ -3,17 +3,16 @@ import { addDays, CHAT, CONSOLE, nextWednesday, shot, signIn, signInPlatform, US
 
 // Recorridos completos con datos de prueba y el LLM simulado (solo en local y CI).
 
-test("Integraciones solo está en el menú si el servidor tiene Google Calendar configurado", async ({ page }) => {
+test("Integraciones está en el menú: el e2e siempre trae Google Calendar configurado (con un Google falso)", async ({ page }) => {
   await signIn(page, USERS.valeria);
   await page.getByRole("link", { name: "Agenda" }).waitFor();
   const { configured } = await page.evaluate(async () => (await fetch("/api/merchant/integrations/google/status")).json());
-  const link = page.getByRole("navigation").getByRole("link", { name: "Integraciones" });
-  if (configured) await expect(link).toBeVisible();
-  else await expect(link).toHaveCount(0);
-  // por dirección, sin la función, la página lo explica en vez de fallar
+  expect(configured).toBe(true);
+  await expect(page.getByRole("navigation").getByRole("link", { name: "Integraciones" })).toBeVisible();
   await page.goto(`${CONSOLE}/integraciones`);
   await expect(page.getByRole("heading", { name: "Integraciones", level: 1 })).toBeVisible();
-  if (!configured) await expect(page.getByText(/no está configurada en este servidor/)).toBeVisible();
+  // sin conectar: ofrece conectar (la página "no configurada" la cubren los tests de la consola)
+  await expect(page.getByRole("button", { name: "Conectar con Google" })).toBeVisible();
 });
 
 test("el equipo crea una reserva desde la agenda y queda en su columna", async ({ page }) => {
@@ -653,4 +652,126 @@ test("un cliente del chat de Providencia reserva en Aurora Norte y la reserva ap
   const booking = page.getByRole("button", { name: /Cliente Norte/ });
   await expect(booking).toBeVisible();
   await expect(booking).toContainText("Aurora Norte");
+});
+
+// Google Calendar de punta a punta contra un Google falso local (e2e/fake-google.mjs): el trabajo de calendario corre cada
+// 2 segundos en el e2e (E2E_CALENDAR_TICK_MS). Se usa el restaurante: el chat reserva mesa con el LLM simulado.
+const GOOGLE_FAKE = `http://127.0.0.1:${process.env.E2E_GOOGLE_PORT ?? 4321}`;
+const GOOGLE_ACCOUNT = "dueno@e2e.test";
+const googleState = async (): Promise<{ revoked: number; events: any[] }> => (await fetch(`${GOOGLE_FAKE}/__test/state?calendarId=${GOOGLE_ACCOUNT}`)).json();
+
+test.describe.serial("Google Calendar", () => {
+  test.setTimeout(90_000);
+  const booked = addDays(nextWednesday(), 7); // una semana después de la que usa el e2e del restaurante
+  const blocked = addDays(booked, 7);
+
+  test.beforeAll(async () => {
+    await fetch(`${GOOGLE_FAKE}/__test/reset`, { method: "POST" });
+  });
+  test.afterAll(async () => {
+    await fetch(`${GOOGLE_FAKE}/__test/reset`, { method: "POST" });
+  });
+
+  test("el dueño conecta su cuenta de Google y vincula sus mesas con las dos opciones", async ({ page }) => {
+    await signIn(page, USERS.marco);
+    await page.getByRole("navigation").getByRole("link", { name: "Integraciones" }).click();
+    await page.getByRole("button", { name: "Conectar con Google" }).click();
+
+    // la pantalla de consentimiento (falsa) y el regreso a la consola
+    await expect(page.getByRole("heading", { name: /Google \(falso\)/ })).toBeVisible();
+    await page.getByRole("link", { name: "Permitir" }).click();
+    await expect(page).toHaveURL(/\/integraciones/);
+    await expect(page.getByText(/Cuenta de Google conectada/)).toBeVisible();
+    await expect(page.getByText(GOOGLE_ACCOUNT)).toBeVisible();
+    await shot(page, "google-conectado");
+
+    // cada mesa al calendario principal, con copiar reservas y bloquear horas (los dos vienen marcados)
+    await page.getByRole("button", { name: "Cargar mis calendarios" }).click();
+    const selects = page.locator("select");
+    await expect(selects.first()).toBeVisible();
+    const n = await selects.count();
+    expect(n).toBeGreaterThanOrEqual(5);
+    for (let i = 0; i < n; i++) {
+      await selects.nth(i).selectOption(GOOGLE_ACCOUNT);
+      await expect(page.getByLabel("Copiar las reservas a este calendario")).toHaveCount(i + 1);
+    }
+    for (const box of await page.getByLabel("Copiar las reservas a este calendario").all()) await expect(box).toBeChecked();
+    for (const box of await page.getByLabel("Bloquear en HablaHora las horas ocupadas de este calendario").all()) await expect(box).toBeChecked();
+    await shot(page, "google-vinculos");
+  });
+
+  test("una reserva del chat aparece en Google con servicio y nombre, sin teléfono ni correo", async ({ browser }) => {
+    const customer = await (await browser.newContext({ locale: "es-MX" })).newPage();
+    await customer.goto(`${CHAT}/trattoria-e2e`);
+    await expect(customer.getByRole("heading", { name: "Trattoria E2E" })).toBeVisible();
+    await customer.getByRole("textbox").fill(`Quiero una mesa para 4 personas el ${booked}`);
+    await customer.getByRole("button", { name: /enviar/i }).click();
+    await expect(customer.getByText("Listo, tu mesa para 4 quedó confirmada.")).toBeVisible({ timeout: 15_000 });
+
+    // el trabajo de calendario la copia solo (cada pocos segundos en el e2e)
+    // (las reservas que otros tests dejaron en el restaurante también se copian al vincular: se busca la de este cliente)
+    const mine = async () => (await googleState()).events.filter((e) => e.extendedProperties?.private?.hablahoraBooking && JSON.stringify(e).includes("Cliente Mesa"));
+    await expect.poll(async () => (await mine()).length, { timeout: 30_000 }).toBe(1);
+    const event = (await mine())[0];
+    const text = JSON.stringify(event);
+    expect(text).toContain("Cliente Mesa");
+    expect(text).toContain("Mesa cena");
+    expect(text).not.toContain("5555");
+    expect(text).not.toContain("mesa@cliente.test");
+    expect(text).not.toContain("@");
+  });
+
+  test("lo que el negocio ocupa en Google deja de ofrecerse en la agenda", async ({ page }) => {
+    await signIn(page, USERS.marco);
+    const openPanel = async () => {
+      await page.goto(`${CONSOLE}/agenda?date=${blocked}`);
+      await page.getByRole("button", { name: "Nueva reserva" }).click();
+      const panel = page.getByRole("dialog");
+      await panel.getByLabel("Servicio").selectOption({ label: "Mesa cena · 120 min" });
+      await panel.getByLabel("Personas").fill("4");
+      return panel;
+    };
+    // antes: hay horas
+    let panel = await openPanel();
+    await expect(panel.getByRole("button", { name: "20:00", exact: true })).toBeVisible();
+
+    // alguien ocupa ese día completo en el calendario (evento de día completo) y se sincroniza a mano
+    await fetch(`${GOOGLE_FAKE}/__test/events`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ calendarId: GOOGLE_ACCOUNT, event: { summary: "Privado", start: { date: blocked }, end: { date: addDays(blocked, 1) } } }),
+    });
+    await page.goto(`${CONSOLE}/integraciones`);
+    await page.getByRole("button", { name: "Sincronizar ahora" }).click();
+    await expect(page.getByText(/Sincronizados \d+ vínculos?/)).toBeVisible();
+
+    // después: ya no hay horas ese día
+    await expect
+      .poll(
+        async () => {
+          panel = await openPanel();
+          await expect(panel.getByLabel("Personas")).toHaveValue("4");
+          return panel.getByRole("button", { name: "20:00", exact: true }).count();
+        },
+        { timeout: 30_000 },
+      )
+      .toBe(0);
+    await expect(panel.getByText(/No hay horas libres ese día/)).toBeVisible();
+  });
+
+  test("al desconectar se revoca el acceso y los vínculos desaparecen", async ({ page }) => {
+    await signIn(page, USERS.marco);
+    await page.goto(`${CONSOLE}/integraciones`);
+    await page.getByRole("button", { name: "Desconectar" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Desconectar" }).click();
+    await expect(page.getByRole("button", { name: "Conectar con Google" })).toBeVisible();
+    await expect.poll(async () => (await googleState()).revoked).toBe(1);
+    // el bloqueo se fue: de nuevo hay horas ese día
+    await page.goto(`${CONSOLE}/agenda?date=${blocked}`);
+    await page.getByRole("button", { name: "Nueva reserva" }).click();
+    const panel = page.getByRole("dialog");
+    await panel.getByLabel("Servicio").selectOption({ label: "Mesa cena · 120 min" });
+    await panel.getByLabel("Personas").fill("4");
+    await expect(panel.getByRole("button", { name: "20:00", exact: true })).toBeVisible();
+  });
 });

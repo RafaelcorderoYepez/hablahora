@@ -20,7 +20,7 @@ cada hito se trabaja en una sesión (o en pocas) y se marca al terminar.
 **Queda para después** (el diseño no debe impedirlo, pero no se construye):
 - Canales: WhatsApp (ya hay código, se deja apagado), voz, app móvil, otros.
 - Servicios: servicios compartidos (clases, cupos), juntar mesas, pedidos.
-- Pagos y abonos, recordatorios automáticos, integraciones (POS, Google Calendar).
+- Pagos y abonos, recordatorios automáticos, integraciones (POS; ~~Google Calendar~~, adelantado por decisión del dueño: espejo de reservas y bloqueo de horas ocupadas, README "Google Calendar").
 
 El orden y el alcance de lo que viene después están en `docs/ROADMAP.md`.
 

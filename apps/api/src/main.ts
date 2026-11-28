@@ -240,7 +240,7 @@ const knowledgeJob = startKnowledgeJob({ knowledge, log: { error: (err, message)
 
 // Google Calendar: cada minuto importa lo que toca y reconcilia el espejo (solo si está configurado).
 const calendarJob = google
-  ? startCalendarJob({ sync: google.sync, ...dbCalendarDue(db), log: { error: (err, message) => app.log.error({ err }, message) }, background })
+  ? startCalendarJob({ intervalMs: config.google.enabled ? config.google.tickMs : undefined, sync: google.sync, ...dbCalendarDue(db), log: { error: (err, message) => app.log.error({ err }, message) }, background })
   : null;
 
 const shutdown = async () => {

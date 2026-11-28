@@ -75,6 +75,8 @@ const Env = z.object({
   GOOGLE_TOKEN_URL: url("GOOGLE_TOKEN_URL").optional(),
   GOOGLE_AUTH_URL: url("GOOGLE_AUTH_URL").optional(),
   GOOGLE_REVOKE_URL: url("GOOGLE_REVOKE_URL").optional(),
+  // cada cuántos ms corre el trabajo de Google Calendar (por defecto 60000); cambiarlo solo fuera de un entorno desplegado (e2e)
+  CALENDAR_TICK_MS: z.coerce.number().int().min(500).max(600_000).optional(),
 
   WA_APP_SECRET: z.string().optional(),
   WA_VERIFY_TOKEN: z.string().optional(),
@@ -122,6 +124,8 @@ export type GoogleConfig =
       tokenUrl?: string;
       authUrl?: string;
       revokeUrl?: string;
+      /** intervalo del trabajo de calendario; solo fuera de un entorno desplegado */
+      tickMs?: number;
     };
 
 export const GOOGLE_CALLBACK_PATH = "/api/merchant/integrations/google/callback";
@@ -232,6 +236,10 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     );
   }
 
+  if (e.CALENDAR_TICK_MS !== undefined && deployed) {
+    problems.push(`CALENDAR_TICK_MS no se permite en un entorno desplegado (${deployed}): es solo para pruebas. Quítala`);
+  }
+
   const serveStatic = e.SERVE_STATIC ?? production;
   // en producción la API vive en el mismo dominio que la consola (cookies del mismo origen)
   const baseURL = e.BETTER_AUTH_URL ?? (production ? originOf(e.CONSOLE_URL) : `http://localhost:${e.PORT}`);
@@ -303,6 +311,7 @@ export function loadConfig(source: Record<string, string | undefined> = process.
           tokenUrl: e.GOOGLE_TOKEN_URL,
           authUrl: e.GOOGLE_AUTH_URL,
           revokeUrl: e.GOOGLE_REVOKE_URL,
+          tickMs: e.CALENDAR_TICK_MS,
         }
       : { enabled: false },
     whatsapp:

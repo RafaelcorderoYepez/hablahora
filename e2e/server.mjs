@@ -17,6 +17,7 @@ import { DEV_PASSWORD, seedAuroraUsers } from "../apps/api/dist/seed-users.js";
 import { dbCalendarDue, startCalendarJob } from "../apps/api/dist/calendar-jobs.js";
 import { createGoogle } from "../apps/api/dist/google-setup.js";
 import { buildServer } from "../apps/api/dist/server.js";
+import { startFakeGoogle } from "./fake-google.mjs";
 import { fichaRule } from "./ficha-rule.mjs";
 import { knowledgeRule } from "./knowledge-rule.mjs";
 import { orderRule } from "./order-rule.mjs";
@@ -24,6 +25,8 @@ import { siteRule } from "./site-rule.mjs";
 
 export const E2E_PORT = Number(process.env.E2E_PORT ?? 4319);
 export const E2E_FIXTURE_PORT = Number(process.env.E2E_FIXTURE_PORT ?? 4320); // página local que lee el e2e de la base de conocimiento
+export const E2E_GOOGLE_PORT = Number(process.env.E2E_GOOGLE_PORT ?? 4321); // Google Calendar falso (e2e/fake-google.mjs)
+const CALENDAR_TICK_MS = Number(process.env.E2E_CALENDAR_TICK_MS ?? 2000); // el trabajo de calendario corre seguido en el e2e
 const PG_PORT = Number(process.env.E2E_PG_PORT ?? 54339); // distinto del de Vitest (54329); configurable para correr dos ramas a la vez
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -218,32 +221,31 @@ const fixture = createServer((req, res) => {
 });
 await new Promise((ok) => fixture.listen(E2E_FIXTURE_PORT, "127.0.0.1", ok));
 const knowledge = new KnowledgeService({ db, allowPrivateUrls: true });
-// Google Calendar: solo si el entorno trae las tres variables (con GOOGLE_API_BASE, GOOGLE_TOKEN_URL, GOOGLE_AUTH_URL y
-// GOOGLE_REVOKE_URL apuntando a un Google falso local; ver la fase 4). Sin ellas, la consola ve "no configurada".
-const google =
-  process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET && process.env.INTEGRATIONS_KEY
-    ? createGoogle({
-        db,
-        consoleURL,
-        config: {
-          enabled: true,
-          clientId: process.env.GOOGLE_CLIENT_ID,
-          clientSecret: process.env.GOOGLE_CLIENT_SECRET,
-          key: process.env.INTEGRATIONS_KEY,
-          redirectUri: `${consoleURL}/api/merchant/integrations/google/callback`,
-          apiBase: process.env.GOOGLE_API_BASE || undefined,
-          tokenUrl: process.env.GOOGLE_TOKEN_URL || undefined,
-          authUrl: process.env.GOOGLE_AUTH_URL || undefined,
-          revokeUrl: process.env.GOOGLE_REVOKE_URL || undefined,
-        },
-      })
-    : null;
+// Google Calendar: siempre configurado en el e2e, contra un Google falso local (la página "no configurada" se prueba
+// en la consola con tests de componentes). El e2e no pasa por loadConfig: arma la integración directamente.
+const fakeGoogle = await startFakeGoogle(E2E_GOOGLE_PORT);
+const googleBase = `http://127.0.0.1:${E2E_GOOGLE_PORT}`;
+const google = createGoogle({
+  db,
+  consoleURL,
+  config: {
+    enabled: true,
+    clientId: "e2e-client-id",
+    clientSecret: "e2e-client-secret",
+    key: Buffer.alloc(32, 7).toString("base64"),
+    redirectUri: `${consoleURL}/api/merchant/integrations/google/callback`,
+    apiBase: `${googleBase}/calendar/v3`,
+    tokenUrl: `${googleBase}/token`,
+    authUrl: `${googleBase}/auth`,
+    revokeUrl: `${googleBase}/revoke`,
+  },
+});
 // pedidos: sin avisos por correo en los e2e (los de la consola de reservas tampoco los usan)
 const orders = new OrderService({ db });
 const runner = new AgentRunner({ db, bookings: new BookingService(db), knowledge, orders, chatPublicURL: `http://${chatHost}`, model: "claude-sonnet-5-5", llm });
 const { app, background } = buildServer({
   webChat: new WebChatProcessor({ db, runner, log: { info() {}, warn() {}, error: console.error } }),
-  auth: { auth, authDb, db, trustedOrigins: [consoleURL], chatPublicURL: `http://${chatHost}`, consoleURL, knowledge, google: google?.routes },
+  auth: { auth, authDb, db, trustedOrigins: [consoleURL], chatPublicURL: `http://${chatHost}`, consoleURL, knowledge, google: google.routes },
   web: {
     hsts: false,
     connectSrc: [],
@@ -253,14 +255,19 @@ const { app, background } = buildServer({
     ],
   },
 });
-const calendarJob = google
-  ? startCalendarJob({ sync: google.sync, ...dbCalendarDue(db), log: { error: (err, message) => console.error(message, err) }, background })
-  : null;
+const calendarJob = startCalendarJob({
+  sync: google.sync,
+  ...dbCalendarDue(db),
+  log: { error: (err, message) => console.error(message, err) },
+  background,
+  intervalMs: CALENDAR_TICK_MS,
+});
 await app.listen({ port: E2E_PORT, host: "127.0.0.1" });
 console.info(`E2E listo: consola ${consoleURL} · chat http://${chatHost}`);
 
 const stop = async () => {
-  calendarJob?.stop();
+  calendarJob.stop();
+  await fakeGoogle.close();
   await app.close();
   fixture.close();
   await Promise.all([db.end(), authDb.end(), admin.end()]);

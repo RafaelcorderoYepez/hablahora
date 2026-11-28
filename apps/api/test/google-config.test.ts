@@ -95,6 +95,16 @@ describe("Google Calendar: configuración", () => {
     expect(problems({ ...BASE, ...GOOGLE, GOOGLE_TOKEN_URL: "https://otro.test/x", SENTRY_ENVIRONMENT: "staging" })[0]).toContain("SENTRY_ENVIRONMENT=staging");
   });
 
+  it("CALENDAR_TICK_MS: se valida, llega a la configuración y no se permite en un entorno desplegado", () => {
+    expect(loadConfig({ ...BASE, ...GOOGLE, CALENDAR_TICK_MS: "2000" }).google).toMatchObject({ tickMs: 2000 });
+    expect(loadConfig({ ...BASE, ...GOOGLE }).google).toMatchObject({ tickMs: undefined });
+    expect(problems({ ...BASE, ...GOOGLE, CALENDAR_TICK_MS: "10" })).toHaveLength(1);
+    const msg = problems({ ...PROD, ...GOOGLE, CALENDAR_TICK_MS: "2000" });
+    expect(msg).toHaveLength(1);
+    expect(msg[0]).toContain("CALENDAR_TICK_MS");
+    expect(problems({ ...BASE, ...GOOGLE, CALENDAR_TICK_MS: "2000", SENTRY_ENVIRONMENT: "staging" })[0]).toContain("CALENDAR_TICK_MS");
+  });
+
   it("una URL de Google mal formada es un error", () => {
     expect(problems({ ...BASE, ...GOOGLE, GOOGLE_API_BASE: "no-es-url" })[0]).toContain("GOOGLE_API_BASE");
   });
