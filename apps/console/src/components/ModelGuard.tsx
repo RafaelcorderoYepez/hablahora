@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Navigate } from "@tanstack/react-router";
-import type { BookingModel, HideablePage } from "@hablahora/contracts";
+import type { BookingModel, HideablePage, ModuleKey } from "@hablahora/contracts";
 import type { ReactNode } from "react";
 import { asBookingModel } from "../booking-model.js";
 
@@ -40,5 +40,17 @@ export function PageVisible({ page, children }: { page: HideablePage; children: 
   const business = useQuery(businessQuery);
   if (business.isPending) return <p className="text-muted">{t.common.loading}</p>;
   if (business.data?.businessType?.hiddenPages?.includes(page)) return <Navigate to="/" replace />;
+  return <>{children}</>;
+}
+
+/**
+ * Páginas de un módulo opcional (Pedidos, Menú): sin el módulo en `business.modules`, la dirección lleva
+ * al inicio, igual que ModelOnly. Es de experiencia: la API sigue respondiendo por su cuenta.
+ */
+export function ModuleOnly({ module, children }: { module: ModuleKey; children: ReactNode }) {
+  const { t } = useI18n();
+  const business = useQuery(businessQuery);
+  if (business.isPending) return <p className="text-muted">{t.common.loading}</p>;
+  if (business.data && !business.data.modules?.includes(module)) return <Navigate to="/" replace />;
   return <>{children}</>;
 }

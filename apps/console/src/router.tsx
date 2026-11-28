@@ -10,7 +10,7 @@ import {
 } from "@tanstack/react-router";
 import { ApiError } from "./api.js";
 import { AppShell } from "./components/AppShell.js";
-import { ByModel, ModelOnly, PageVisible } from "./components/ModelGuard.js";
+import { ByModel, ModelOnly, ModuleOnly, PageVisible } from "./components/ModelGuard.js";
 import { meQuery } from "./queries.js";
 import { ChooseBusinessPage } from "./routes/ChooseBusiness.js";
 import { ForgotPage } from "./routes/Forgot.js";
@@ -23,6 +23,8 @@ import { RoomsPage } from "./routes/Rooms.js";
 import { StayCalendarPage } from "./routes/StayCalendar.js";
 import { AgentPage } from "./routes/Agent.js";
 import { KnowledgePage } from "./routes/Knowledge.js";
+import { MenuPage } from "./routes/Menu.js";
+import { OrdersPage } from "./routes/Orders.js";
 import { BookingsPage, type BookingsSearch } from "./routes/Bookings.js";
 import { ConversationPage } from "./routes/Conversation.js";
 import { ConversationsPage } from "./routes/Conversations.js";
@@ -266,6 +268,8 @@ const appRoutes = [
   conversationsRoute,
   conversationRoute,
   metricsRoute,
+  createRoute({ getParentRoute: parent, path: "/pedidos", component: () => <ModuleOnly module="orders"><OrdersPage /></ModuleOnly> }),
+  createRoute({ getParentRoute: parent, path: "/menu", component: () => <ModuleOnly module="orders"><MenuPage /></ModuleOnly> }),
   createRoute({ getParentRoute: parent, path: "/usuarios", component: UsersPage }),
   createRoute({ getParentRoute: parent, path: "/negocio", component: BusinessPage }),
   createRoute({ getParentRoute: parent, path: "/servicios", component: ServicesPage }),

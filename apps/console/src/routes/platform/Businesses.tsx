@@ -210,7 +210,7 @@ function BusinessDetail({ business: b }: { business: PlatformBusiness }) {
   const settings = useQuery(platformSettingsQuery).data;
   const [confirm, setConfirm] = useState<"suspended" | "closed" | null>(null);
   const patch = usePlatformSave(
-    (body: { planId?: string; agentModel?: string | null; status?: PlatformBusiness["status"] }) =>
+    (body: { planId?: string; agentModel?: string | null; status?: PlatformBusiness["status"]; modules?: PlatformBusiness["modules"] }) =>
       write<PlatformBusiness>("PATCH", `/api/platform/businesses/${b.id}`, body),
     (r) => (r.status !== b.status ? { active: p.reactivated, suspended: p.suspended, closed: p.closed }[r.status] : p.saved),
   );
@@ -264,6 +264,24 @@ function BusinessDetail({ business: b }: { business: PlatformBusiness }) {
           </Select>
         </Field>
       </div>
+      <fieldset className="flex flex-col gap-2" disabled={patch.isPending}>
+        <legend className="text-sm font-semibold">{p.modulesTitle}</legend>
+        <p className="text-sm text-muted">{p.businessModulesHint}</p>
+        <div className="flex flex-wrap gap-x-4 gap-y-2">
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked disabled />
+            {p.moduleNames.booking}
+          </label>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={b.modules.includes("orders")}
+              onChange={(e) => patch.mutate({ modules: e.target.checked ? ["booking", "orders"] : ["booking"] })}
+            />
+            {p.moduleNames.orders}
+          </label>
+        </div>
+      </fieldset>
       <div className="flex flex-wrap gap-2">
         {b.status === "active" ? (
           <Button variant="outline" disabled={patch.isPending} onClick={() => setConfirm("suspended")}>

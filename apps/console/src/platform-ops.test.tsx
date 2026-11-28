@@ -23,6 +23,7 @@ const BUSINESS = {
   statusChangedAt: null,
   plan: PRO,
   agentModel: null,
+  modules: ["booking"],
   slug: "salon-aurora",
   chatEnabled: true,
   owner: { name: "Valeria", email: "valeria@salon-aurora.test" },

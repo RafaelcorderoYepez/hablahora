@@ -23,6 +23,11 @@ import type {
   KnowledgeDetail,
   KnowledgeList,
   LocationList,
+  MenuTree,
+  Order,
+  OrderCount,
+  OrderDetail,
+  OrderSettingsInfo,
   Policies,
   Readiness,
   Room,
@@ -133,6 +138,43 @@ export const knowledgeTextQuery = (id: string) =>
     initialPageParam: 0,
     getNextPageParam: (last) => (last.text.offset + last.text.text.length < last.text.total && last.text.text.length > 0 ? last.text.offset + last.text.text.length : undefined),
   });
+
+// ---------- carta y pedidos (por sitio: se vuelven a pedir al cambiar de sitio) ----------
+
+/** La carta completa del sitio, también lo inactivo. */
+export const menuQuery = queryOptions({ queryKey: ["menu"], queryFn: () => api<MenuTree>("/api/merchant/menu") });
+
+/** Ajustes de pedidos del sitio, el interruptor "Recibiendo pedidos" y si el negocio tiene el módulo. */
+export const orderSettingsQuery = queryOptions({
+  queryKey: ["orders", "settings"],
+  queryFn: () => api<OrderSettingsInfo>("/api/merchant/orders/settings"),
+});
+
+/** El tablero: lo que está en curso. Se actualiza cada 10 s (la pausa en segundo plano es la de TanStack Query). */
+export const ORDERS_POLL_MS = 10_000;
+export const boardQuery = queryOptions({
+  queryKey: ["orders", "list", "board"],
+  queryFn: () => api<{ items: Order[] }>(`/api/merchant/orders?${params({ status: "new,preparing,ready", limit: "200" })}`),
+  refetchInterval: ORDERS_POLL_MS,
+});
+
+/** Historial: pedidos terminados en un rango (instantes ISO). */
+export const orderHistoryQuery = (from: string, to: string) =>
+  queryOptions({
+    queryKey: ["orders", "list", "history", from, to],
+    queryFn: () => api<{ items: Order[] }>(`/api/merchant/orders?${params({ status: "completed,cancelled", from, to, limit: "200" })}`),
+  });
+
+export const orderQuery = (id: string) =>
+  queryOptions({ queryKey: ["orders", "detail", id], queryFn: () => api<OrderDetail>(`/api/merchant/orders/${encodeURIComponent(id)}`) });
+
+/** Contador del menú: pedidos nuevos sin atender. */
+export const ORDER_COUNT_POLL_MS = 15_000;
+export const orderCountQuery = queryOptions({
+  queryKey: ["orders", "count"],
+  queryFn: () => api<OrderCount>("/api/merchant/orders/count"),
+  refetchInterval: ORDER_COUNT_POLL_MS,
+});
 
 // ---------- agenda y reservas ----------
 

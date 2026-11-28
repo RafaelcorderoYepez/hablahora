@@ -211,6 +211,41 @@ test("un restaurante: el dueño ve sus mesas, reserva para 4 desde la agenda y u
   await expect(chatBooking).toContainText("4 pers.");
 });
 
+test("pedidos: el restaurante ve Pedidos y Menú y arma su carta; el salón no los tiene", async ({ page, browser }) => {
+  await signIn(page, USERS.marco);
+  const nav = page.getByRole("navigation");
+  await expect(nav.getByRole("link", { name: /^Pedidos/ })).toBeVisible();
+  await nav.getByRole("link", { name: "Menú" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Menú" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Nueva categoría" }).click();
+  const category = page.getByRole("dialog");
+  await category.getByLabel("Nombre", { exact: true }).fill("Postres E2E");
+  await category.getByRole("button", { name: "Guardar", exact: true }).click();
+  const section = page.getByRole("region", { name: /Postres E2E/ });
+  await expect(section).toBeVisible();
+
+  await section.getByRole("button", { name: "Agregar producto" }).click();
+  const item = page.getByRole("dialog");
+  await item.getByLabel("Nombre", { exact: true }).fill("Tiramisú");
+  await item.getByLabel("Precio", { exact: true }).fill("4.500");
+  await item.getByRole("button", { name: "Guardar", exact: true }).click();
+  await expect(item.getByRole("heading", { name: "Grupos de opciones" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(section.getByText("Tiramisú")).toBeVisible();
+  await expect(section.getByText("$4.500")).toBeVisible();
+
+  // el tablero abre vacío
+  await nav.getByRole("link", { name: /^Pedidos/ }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Pedidos" })).toBeVisible();
+  await expect(page.getByRole("switch", { name: "Recibiendo pedidos" })).toBeVisible();
+
+  // otro rubro no cambia: el salón no trae el módulo
+  const salon = await browser.newPage();
+  await signIn(salon, USERS.valeria);
+  await expect(salon.getByRole("navigation").getByRole("link", { name: /^Pedidos/ })).toHaveCount(0);
+});
+
 // Un hotel (alojamiento): los recorridos comparten el mismo hotel sembrado, así que van en orden.
 test.describe.serial("un hotel", () => {
   const checkIn = nextWednesday();

@@ -48,6 +48,7 @@ function business(over: Record<string, unknown> = {}) {
     statusChangedAt: null,
     plan: { id: PRO, name: "Profesional" },
     agentModel: null,
+    modules: ["booking"],
     slug: "salon-aurora",
     chatEnabled: true,
     owner: { name: "Valeria", email: "valeria@salon-aurora.test" },
