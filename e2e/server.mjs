@@ -9,16 +9,17 @@ import { createServer } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
-import { AgentRunner, BookingService, ChannelConnectionService, KnowledgeService, MemoryEmailSender, OrderService, WebChatProcessor } from "@hablahora/core";
+import { AgentRunner, BookingService, ChannelConnectionService, ChannelDelivery, KnowledgeService, MemoryEmailSender, OrderService, WebChatProcessor } from "@hablahora/core";
 import { migrate, seedAuroraNorte, seedSalonAurora, AURORA } from "@hablahora/db";
 import { createAuth } from "../apps/api/dist/auth.js";
 import { createBusiness } from "../apps/api/dist/business-create.js";
 import { DEV_PASSWORD, seedAuroraUsers } from "../apps/api/dist/seed-users.js";
 import { dbCalendarDue, startCalendarJob } from "../apps/api/dist/calendar-jobs.js";
 import { createGoogle } from "../apps/api/dist/google-setup.js";
-import { createInstagram } from "../apps/api/dist/instagram-setup.js";
+import { createInstagram, createInstagramConnect } from "../apps/api/dist/instagram-setup.js";
 import { buildServer } from "../apps/api/dist/server.js";
 import { startFakeGoogle } from "./fake-google.mjs";
+import { startFakeMeta } from "./fake-meta.mjs";
 import { fichaRule } from "./ficha-rule.mjs";
 import { knowledgeRule } from "./knowledge-rule.mjs";
 import { orderRule } from "./order-rule.mjs";
@@ -27,6 +28,8 @@ import { siteRule } from "./site-rule.mjs";
 export const E2E_PORT = Number(process.env.E2E_PORT ?? 4319);
 export const E2E_FIXTURE_PORT = Number(process.env.E2E_FIXTURE_PORT ?? 4320); // página local que lee el e2e de la base de conocimiento
 export const E2E_GOOGLE_PORT = Number(process.env.E2E_GOOGLE_PORT ?? 4321); // Google Calendar falso (e2e/fake-google.mjs)
+export const E2E_META_PORT = Number(process.env.E2E_META_PORT ?? 4322); // Meta / Instagram falso (e2e/fake-meta.mjs)
+const META_APP_SECRET = "e2e-meta-app-secret"; // el que firma los webhooks que entrega el Meta falso
 const CALENDAR_TICK_MS = Number(process.env.E2E_CALENDAR_TICK_MS ?? 2000); // el trabajo de calendario corre seguido en el e2e
 const PG_PORT = Number(process.env.E2E_PG_PORT ?? 54339); // distinto del de Vitest (54329); configurable para correr dos ramas a la vez
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -244,22 +247,37 @@ const google = createGoogle({
 // pedidos: sin avisos por correo en los e2e (los de la consola de reservas tampoco los usan)
 const orders = new OrderService({ db });
 const runner = new AgentRunner({ db, bookings: new BookingService(db), knowledge, orders, chatPublicURL: `http://${chatHost}`, model: "claude-sonnet-5-5", llm });
-// Instagram solo si el entorno trae su secreto y su token de verificación (el flujo e2e completo es de M4; hoy solo
-// queda el webhook registrado, sin ninguna conexión de sitio, así que no atiende a nadie)
-const instagram =
-  process.env.META_APP_SECRET && process.env.META_VERIFY_TOKEN
-    ? createInstagram({
-        db,
-        runner,
-        connections: new ChannelConnectionService(db, Buffer.alloc(32, 7).toString("base64")),
-        config: { appSecret: process.env.META_APP_SECRET, verifyToken: process.env.META_VERIFY_TOKEN, graphBase: process.env.META_GRAPH_BASE },
-        log: { info() {}, warn() {}, error: console.error },
-      })
-    : undefined;
+// Instagram: siempre activo en el e2e, contra un Meta falso local (e2e/fake-meta.mjs) que además entrega webhooks firmados
+// a la API. Como con Google, el e2e arma las piezas directamente (no pasa por loadConfig): las URL del falso solo existen
+// aquí, nunca en un entorno desplegado. La renovación periódica de tokens no corre en el e2e (la cubren los tests de integración).
+const metaBase = `http://127.0.0.1:${E2E_META_PORT}`;
+const fakeMeta = await startFakeMeta({ port: E2E_META_PORT, appSecret: META_APP_SECRET, webhookUrl: `http://127.0.0.1:${E2E_PORT}/api/webhooks/instagram` });
+const integrationsKey = Buffer.alloc(32, 7).toString("base64");
+const channelConnections = new ChannelConnectionService(db, integrationsKey);
+const instagram = createInstagram({
+  db,
+  runner,
+  connections: channelConnections,
+  config: { appSecret: META_APP_SECRET, verifyToken: "e2e-verify-token", graphBase: metaBase },
+  log: { info() {}, warn() {}, error: console.error },
+});
+const instagramConnect = createInstagramConnect({
+  db,
+  connections: channelConnections,
+  config: {
+    appId: "e2e-meta-app-id",
+    appSecret: META_APP_SECRET,
+    key: integrationsKey,
+    redirectUri: `${consoleURL}/api/merchant/integrations/instagram/callback`,
+    oauthBase: metaBase,
+    apiBase: metaBase,
+  },
+  log: { warn() {} },
+});
 const { app, background } = buildServer({
   instagram,
   webChat: new WebChatProcessor({ db, runner, log: { info() {}, warn() {}, error: console.error } }),
-  auth: { auth, authDb, db, trustedOrigins: [consoleURL], chatPublicURL: `http://${chatHost}`, consoleURL, knowledge, google: google.routes },
+  auth: { auth, authDb, db, trustedOrigins: [consoleURL], chatPublicURL: `http://${chatHost}`, consoleURL, knowledge, google: google.routes, instagramConnect: instagramConnect.routes, channels: new ChannelDelivery([instagram.adapter], integrationsKey) },
   web: {
     hsts: false,
     connectSrc: [],
@@ -282,6 +300,7 @@ console.info(`E2E listo: consola ${consoleURL} · chat http://${chatHost}`);
 const stop = async () => {
   calendarJob.stop();
   await fakeGoogle.close();
+  await fakeMeta.close();
   await app.close();
   fixture.close();
   await Promise.all([db.end(), authDb.end(), admin.end()]);

@@ -5,7 +5,7 @@ loop del agente con Claude, servicio transaccional de reservas sobre PostgreSQL 
 
 ```bash
 npm install
-npm test             # 1405 tests: unitarios + integración contra un Postgres real embebido
+npm test             # 1612 tests: unitarios + integración contra un Postgres real embebido
 
 # desarrollo (WSL + Docker)
 cp .env.example .env
@@ -287,6 +287,34 @@ muestra "Vence pronto". Solo corre si se puede conectar desde la consola (hay `M
 Para tests y e2e, `META_OAUTH_BASE` (pantalla de consentimiento y canje del código) y `META_API_BASE` (token largo, renovación,
 `/me`, suscripción) apuntan a un Instagram falso; **no se permiten en un entorno desplegado** (config.ts los rechaza con
 `NODE_ENV=production`, un `CONSOLE_URL` o `CHAT_PUBLIC_URL` que no sea localhost o un `SENTRY_ENVIRONMENT` desplegado).
+
+### Pruebas
+
+Tests de integración con un Instagram falso en memoria (`test/support/fake-meta.ts`, `instagram-payload.ts`): flujo completo de
+reserva y de pedido, ventana vencida, mensajes largos, eco ignorado, firma inválida, compuertas y aislamiento entre negocios y
+sitios. La prueba de punta a punta (`e2e/flows.spec.ts`, "Instagram") usa un **Meta falso por HTTP** (`e2e/fake-meta.mjs`, puerto
+`E2E_META_PORT`, 4322 por defecto; el servidor del e2e siempre trae Instagram configurado, sin el trabajo de renovación). Recorre en
+el restaurante: conectar con la pantalla de consentimiento falsa y volver con el aviso y `@usuario`; un mensaje de un cliente entregado
+por el webhook firmado (el agente responde al IGSID con el token del sitio y sin datos personales); la bandeja con la insignia y el
+filtro; un audio (aviso fijo); firma mala o ausente (401, nada se envía); pasar al equipo y responder desde la consola; la respuesta
+rechazada pasadas las 24 h (el test envejece el último mensaje en la base del e2e); y desconectar (la cuenta deja de atenderse).
+
+### Lista para App Review
+
+Con la app en modo de desarrollo basta tu cuenta (administradora o probadora). Para atender cuentas de **otros negocios** hay que pasar
+la revisión de Meta (acceso avanzado):
+- **Verificación del negocio** en Meta (documentos de la empresa) y la app en modo **en vivo**.
+- **Permisos a solicitar**: `instagram_business_basic` e `instagram_business_manage_messages`, cada uno con su justificación (leer el
+  perfil de la cuenta conectada; leer y responder sus mensajes directos).
+- **Screencast** por permiso, en inglés o con subtítulos: conectar la cuenta desde Integraciones, un cliente que escribe, la respuesta del
+  agente y la respuesta del equipo desde la bandeja; desconectar.
+- **URL de la política de privacidad** pública (qué se guarda: texto de los mensajes, id del cliente en Instagram y el contacto que
+  entregue; cuánto tiempo; el encargado del negocio) y de las **condiciones de servicio**.
+- **Eliminación de datos**: una URL de instrucciones o un *callback* de eliminación en el panel de la app. **Hoy no existe el
+  callback**: se atiende por correo (quien lo pide debe poder identificarse); si Meta lo exige, hay que construirlo.
+- **Usuarios de prueba** (probadores de la app) y una cuenta profesional de ejemplo con credenciales para el revisor, más el paso a
+  paso para reproducirlo.
+- Revisar de nuevo las reglas del canal (ventana de 24 h, 1000 bytes, permisos y rutas de la API) contra la documentación vigente.
 
 **Límites de la conexión**: una cuenta por sitio y canal; sin renovación manual antes de 24 h; la desconexión quita la
 suscripción en Meta solo si el token aún sirve (si no, la baja local se hace igual); los `state` usados se recuerdan en memoria
@@ -1002,12 +1030,11 @@ Pruebas de punta a punta (Playwright): `npm run build && npm run e2e` levanta su
 (`e2e/server.mjs`: Postgres embebido, datos de prueba y LLM simulado) en `app.localhost` y
 `chat.localhost`. Con el Chrome instalado: `PW_CHANNEL=chrome npm run e2e`. Contra staging solo las
 de humo: `E2E_CONSOLE_URL=… E2E_CHAT_URL=… E2E_EMAIL=… E2E_PASSWORD=… npm run e2e`. El servidor del e2e también levanta un
-Google Calendar falso (`E2E_GOOGLE_PORT`, 4321) para el recorrido de Integraciones.
+Google Calendar falso (`E2E_GOOGLE_PORT`, 4321) para el recorrido de Integraciones y un Meta/Instagram falso
+(`e2e/fake-meta.mjs`, `E2E_META_PORT`, 4322) para el de Instagram.
 
 ## Pendiente
 
-- Responder desde la consola en conversaciones de WhatsApp (hoy solo en el chat web): enviar la
-  respuesta del equipo con `GraphWhatsAppSender`.
 - Tokens por negocio con Embedded Signup (hoy `WA_ACCESS_TOKEN` es uno solo).
 - Notificaciones fuera de la ventana de 24 h (recordatorios) con plantillas aprobadas.
 - Recursos con cupo compartido, última hora de ingreso.
