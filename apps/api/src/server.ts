@@ -11,6 +11,7 @@ import {
 import type pg from "pg";
 import type { Auth } from "./auth.js";
 import { authRoutes } from "./routes/auth.js";
+import type { GoogleRoutesDeps } from "./routes/google.js";
 import { merchantRoutes } from "./routes/merchant.js";
 import { platformRoutes } from "./routes/platform.js";
 import { webChatRoutes } from "./routes/web-chat.js";
@@ -46,6 +47,8 @@ export interface ServerOptions {
     orders?: OrderService;
     /** consola: enlaces de los correos de alta */
     consoleURL?: string;
+    /** Google Calendar (apagado si no se indica: la consola ve "no configurada") */
+    google?: GoogleRoutesDeps;
     /** modelo de CLAUDE_MODEL (lo que usa el agente si la plataforma no fija otro) */
     serverModel?: string;
   };

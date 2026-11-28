@@ -141,3 +141,19 @@ $$;
 
 REVOKE EXECUTE ON FUNCTION calendar_sync_due(timestamptz, integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION calendar_sync_due(timestamptz, integer) TO app_user;
+
+-- 8. Vínculos cuyo espejo hay que reconciliar (cada minuto, para los trabajos). Solo ids; la API reparte la carga
+--    entre pasadas. Solo cuentas conectadas en buen estado.
+CREATE FUNCTION calendar_mirror_due(p_limit integer DEFAULT 500)
+RETURNS TABLE (tenant_id uuid, link_id uuid)
+LANGUAGE sql SECURITY DEFINER SET search_path = public AS $$
+  SELECT l.tenant_id, l.id
+    FROM calendar_links l
+    JOIN calendar_connections c ON c.tenant_id = l.tenant_id AND c.status = 'ok'
+   WHERE l.status = 'ok' AND l.mirror
+   ORDER BY l.id
+   LIMIT GREATEST(0, LEAST(p_limit, 2000))
+$$;
+
+REVOKE EXECUTE ON FUNCTION calendar_mirror_due(integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION calendar_mirror_due(integer) TO app_user;

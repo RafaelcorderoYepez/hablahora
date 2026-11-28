@@ -141,6 +141,14 @@ export const ErrorReason = z.enum([
   "contact_required",
   "cancel_reason_required",
   "requested_time_invalid",
+  // Google Calendar
+  "google_not_configured",
+  "google_not_connected",
+  "google_auth_revoked",
+  "google_calendar_not_found",
+  "google_calendar_read_only",
+  "google_unavailable",
+  "google_sync_rate_limited",
 ]);
 export type ErrorReason = z.infer<typeof ErrorReason>;
 

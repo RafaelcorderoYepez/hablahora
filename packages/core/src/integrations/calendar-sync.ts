@@ -184,6 +184,8 @@ export class CalendarSyncService {
       if (!link.import) {
         // la importación se apagó: no quedan bloqueos de este vínculo
         await tx.query("DELETE FROM external_busy WHERE link_id = $1", [linkId]);
+        // un vínculo solo de espejo no vuelve a tocar hasta el próximo intervalo
+        await tx.query("UPDATE calendar_links SET next_sync_at = $2 WHERE id = $1", [linkId, new Date(now.getTime() + SYNC_INTERVAL_MS)]);
         return { link, skip: true as const };
       }
       if (!(await connectionOk(tx, tenantId))) return { link, skip: true as const };

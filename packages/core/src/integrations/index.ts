@@ -28,3 +28,11 @@ export {
   type MirrorResult,
 } from "./calendar-sync.js";
 export { saveConnection, readRefreshToken, googleClientFactory, type GoogleFactoryOptions } from "./calendar-connection.js";
+export {
+  GoogleIntegrationService,
+  GoogleIntegrationError,
+  calendarSyncDue,
+  calendarMirrorDue,
+  type GoogleIntegrationOptions,
+  type GoogleIntegrationReason,
+} from "./calendar-integration.js";

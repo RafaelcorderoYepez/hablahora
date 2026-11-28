@@ -48,6 +48,10 @@ export class FakeGoogle {
   /** refresh tokens recibidos en el endpoint de token */
   refreshTokensSeen: string[] = [];
   revokedTokens: string[] = [];
+  /** el canje del código no devuelve refresh_token (Google lo omite si ya hubo consentimiento) */
+  omitRefreshToken = false;
+  /** alcances que devuelve el canje del código (por defecto, los dos) */
+  grantedScope: string | null = null;
   /** el token de refresco ya no vale (invalid_grant) */
   revoked = false;
   /** tamaño de página de events.list */
@@ -152,7 +156,7 @@ export class FakeGoogle {
     if (body?.grant_type === "authorization_code") {
       if (body.code !== "good-code") return json({ error: "invalid_grant" }, 400);
       const at = this.newAccess();
-      return json({ access_token: at, expires_in: 3600, refresh_token: "refresh-from-code", scope: "calendar.events" }, 200);
+      return json({ access_token: at, expires_in: 3600, ...(this.omitRefreshToken ? {} : { refresh_token: "refresh-from-code" }), scope: this.grantedScope ?? "https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendarlist.readonly" }, 200);
     }
     if (this.revoked || body?.refresh_token === "revoked") return json({ error: "invalid_grant", error_description: "Token has been expired or revoked." }, 400);
     return json({ access_token: this.newAccess(), expires_in: 3600 }, 200);

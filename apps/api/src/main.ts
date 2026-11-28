@@ -20,6 +20,8 @@ import {
 import { createAuth } from "./auth.js";
 import { ConfigError, loadConfig, type Config } from "./config.js";
 import { bookingNotifier } from "./booking-notify.js";
+import { dbCalendarDue, startCalendarJob } from "./calendar-jobs.js";
+import { createGoogle } from "./google-setup.js";
 import { handoffNotifier } from "./handoff-notify.js";
 import { startKnowledgeJob } from "./knowledge-jobs.js";
 import { initMonitoring } from "./monitoring.js";
@@ -80,6 +82,15 @@ const notifyHandoff = handoffNotifier({ db, authDb, email, consoleURL, log });
 const bookings = new BookingService(db, undefined, bookingNotifier({ db, authDb, email, consoleURL, log }));
 // pedidos: aviso por correo a los administradores (pedido nuevo) y al cliente (listo o cancelado)
 const orders = new OrderService({ db, onChange: orderNotifier({ db, authDb, email, consoleURL, log }) });
+// Google Calendar: solo existe con las tres variables (config.ts); el secreto y la clave nunca van al log
+const google = config.google.enabled
+  ? createGoogle({
+      db,
+      config: config.google,
+      consoleURL,
+      logger: { warn: (obj, msg) => console.warn(msg, obj), error: (obj, msg) => log.error(msg, JSON.stringify(obj)) },
+    })
+  : null;
 for (const warning of config.warnings) console.warn(`[config] ${warning}`);
 
 /** El modelo vía la API de Anthropic con ANTHROPIC_API_KEY (producción, staging y desarrollo por defecto). */
@@ -203,6 +214,7 @@ const { app, background } = buildServer({
     serverModel,
     knowledge,
     orders,
+    google: google?.routes,
   },
   logger: { level: "info", hooks: monitoring.loggerHooks },
   trustProxy: config.trustProxy,
@@ -226,8 +238,14 @@ const orderJob = startOrderExpiryJob({ orders, log: { error: (err, message) => a
 // Base de conocimiento: al arrancar, lo atascado en "processing"; cada hora, también los enlaces que ya tocan.
 const knowledgeJob = startKnowledgeJob({ knowledge, log: { error: (err, message) => app.log.error({ err }, message) }, background });
 
+// Google Calendar: cada minuto importa lo que toca y reconcilia el espejo (solo si está configurado).
+const calendarJob = google
+  ? startCalendarJob({ sync: google.sync, ...dbCalendarDue(db), log: { error: (err, message) => app.log.error({ err }, message) }, background })
+  : null;
+
 const shutdown = async () => {
   clearInterval(expiry);
+  calendarJob?.stop();
   orderJob.stop();
   knowledgeJob.stop();
   await app.close(); // espera a que terminen las conversaciones en curso
@@ -242,5 +260,5 @@ process.on("SIGINT", shutdown);
 await app.listen({ port: config.port, host: "0.0.0.0" });
 app.log.info(
   `Entorno ${config.env}; correo ${config.email.provider}; monitoreo ${monitoring.enabled ? "activo" : "apagado"}; ` +
-    `apps ${sites.length ? sites.map((s) => s.host).join(" y ") : "servidas por Vite (desarrollo)"}; WhatsApp ${wa ? "activo" : "apagado"}`,
+    `apps ${sites.length ? sites.map((s) => s.host).join(" y ") : "servidas por Vite (desarrollo)"}; WhatsApp ${wa ? "activo" : "apagado"}; Google Calendar ${google ? "activo" : "apagado"}`,
 );

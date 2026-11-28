@@ -62,6 +62,7 @@ import type pg from "pg";
 import { z } from "zod";
 import type { Auth } from "../auth.js";
 import { resolveIdentity, type Identity } from "../identity.js";
+import { googleErrorReply, googleRoutes, type GoogleRoutesDeps } from "./google.js";
 import { knowledgeErrorReply, knowledgeRoutes } from "./knowledge.js";
 import { ordersRoutes } from "./orders.js";
 import { parse } from "./validate.js";
@@ -85,6 +86,10 @@ export interface MerchantRoutesOptions {
   orders?: OrderService;
   /** trabajo en segundo plano (procesar archivos y enlaces); lo comparte el servidor para el apagado ordenado */
   background?: BackgroundTasks;
+  /** Google Calendar; sin él la integración existe solo como "no configurada" */
+  google?: GoogleRoutesDeps;
+  /** consola: a dónde vuelve el callback de Google */
+  consoleURL?: string;
 }
 
 type Business = NonNullable<Identity["business"]>;
@@ -99,6 +104,8 @@ declare module "fastify" {
   interface FastifyContextConfig {
     /** también el staff (no solo merchant_admin) puede escribir en esta ruta */
     staffCanWrite?: boolean;
+    /** la ruta hace su propia autenticación (el callback de Google redirige en vez de responder 401) */
+    selfAuth?: boolean;
   }
 }
 
@@ -155,7 +162,7 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
     req.merchantUserId = identity.user.id;
   };
   app.addHook("preHandler", async (req, reply) => {
-    if (req.merchant) return; // ya pasó la guardia en onRequest
+    if (req.merchant || req.routeOptions.config.selfAuth) return; // ya pasó la guardia en onRequest, o se autentica sola
     return guard(req, reply);
   });
 
@@ -588,6 +595,19 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
   // ---------- base de conocimiento ----------
   app.register(async (scope) => knowledgeRoutes(scope, { knowledge, background, guard }));
 
+  // ---------- Google Calendar ----------
+  app.register(async (scope) =>
+    googleRoutes(scope, {
+      google: opts.google,
+      consoleURL: (opts.consoleURL ?? opts.trustedOrigins[0] ?? "").replace(/\/+$/, ""),
+      trustedOrigins: opts.trustedOrigins,
+      background,
+      guard,
+      identify: (req) => resolveIdentity(opts, req.headers),
+      clock,
+    }),
+  );
+
   // ---------- menú y pedidos ----------
   app.register(async (scope) =>
     ordersRoutes(scope, {
@@ -600,6 +620,7 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
   // ---------- errores ----------
   app.setErrorHandler((err, req, reply) => {
     if (knowledgeErrorReply(err, req, reply)) return;
+    if (googleErrorReply(err, reply)) return;
     if (err instanceof MerchantError) {
       const status = { not_found: 404, conflict: 409, unprocessable: 422 }[err.code];
       return reply

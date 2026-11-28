@@ -1,0 +1,84 @@
+import { z } from "zod";
+import { Id } from "./common.js";
+
+// ---------- Integraciones: Google Calendar ----------
+// La conexión es del negocio (una cuenta de Google); cada recurso (profesional, mesa o habitación) se vincula
+// a un calendario de esa cuenta. Nada de esto incluye tokens ni el título de los eventos del negocio.
+
+/** Vincular un recurso con un calendario de la cuenta conectada. Las dos opciones valen true si no se indican. */
+export const GoogleLinkPut = z.strictObject({
+  calendarId: z.string().min(1).max(500),
+  mirror: z.boolean().optional(),
+  import: z.boolean().optional(),
+});
+export type GoogleLinkPut = z.infer<typeof GoogleLinkPut>;
+
+/** Cambiar solo las opciones de un vínculo. */
+export const GoogleLinkPatch = z
+  .strictObject({ mirror: z.boolean().optional(), import: z.boolean().optional() })
+  .refine((v) => v.mirror !== undefined || v.import !== undefined, "Indica al menos una opción");
+export type GoogleLinkPatch = z.infer<typeof GoogleLinkPatch>;
+
+export const GoogleLinkInfo = z.object({
+  resourceId: Id,
+  resourceName: z.string(),
+  calendarId: z.string(),
+  calendarName: z.string().nullable(),
+  mirror: z.boolean(),
+  import: z.boolean(),
+  status: z.enum(["ok", "error"]),
+  lastSyncedAt: z.iso.datetime().nullable(),
+  lastError: z.string().nullable(),
+});
+export type GoogleLinkInfo = z.infer<typeof GoogleLinkInfo>;
+
+/** Sin la función configurada en el servidor solo existe `configured: false`. */
+export const GoogleStatus = z.discriminatedUnion("configured", [
+  z.object({ configured: z.literal(false) }),
+  z.object({
+    configured: z.literal(true),
+    connected: z.boolean(),
+    accountEmail: z.string().nullable(),
+    /** estado de la conexión; null si no hay cuenta conectada */
+    status: z.enum(["ok", "revoked", "error"]).nullable(),
+    lastError: z.string().nullable(),
+    links: z.array(GoogleLinkInfo),
+  }),
+]);
+export type GoogleStatus = z.infer<typeof GoogleStatus>;
+
+export const GoogleCalendarItem = z.object({
+  id: z.string(),
+  name: z.string(),
+  primary: z.boolean(),
+  /** owner | writer | reader | freeBusyReader */
+  accessRole: z.string(),
+});
+export type GoogleCalendarItem = z.infer<typeof GoogleCalendarItem>;
+export const GoogleCalendars = z.object({ calendars: z.array(GoogleCalendarItem) });
+export type GoogleCalendars = z.infer<typeof GoogleCalendars>;
+
+export const GoogleConnectResult = z.object({ url: z.url() });
+export type GoogleConnectResult = z.infer<typeof GoogleConnectResult>;
+
+export const GoogleSyncResult = z.object({
+  links: z.number().int(),
+  synced: z.number().int(),
+  failed: z.number().int(),
+});
+export type GoogleSyncResult = z.infer<typeof GoogleSyncResult>;
+
+/** Motivos con los que el callback vuelve a la consola (`?google=error&reason=...`): lista cerrada. */
+export const GOOGLE_CALLBACK_REASONS = [
+  "denied",
+  "invalid_state",
+  "expired_state",
+  "no_session",
+  "forbidden",
+  "no_refresh_token",
+  "missing_scopes",
+  "exchange_failed",
+  "not_configured",
+  "provider_error",
+] as const;
+export type GoogleCallbackReason = (typeof GOOGLE_CALLBACK_REASONS)[number];
