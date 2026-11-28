@@ -1,7 +1,9 @@
 import Fastify, { type FastifyInstance, type FastifyLoggerOptions } from "fastify";
 import {
   BackgroundTasks,
+  type ChannelAdapter,
   type ChannelDelivery,
+  type ChannelInbound,
   type BookingService,
   type EmailSender,
   type InboundProcessor,
@@ -13,6 +15,7 @@ import type pg from "pg";
 import type { Auth } from "./auth.js";
 import { authRoutes } from "./routes/auth.js";
 import type { GoogleRoutesDeps } from "./routes/google.js";
+import { instagramRoutes } from "./routes/instagram.js";
 import { merchantRoutes } from "./routes/merchant.js";
 import { platformRoutes } from "./routes/platform.js";
 import { webChatRoutes } from "./routes/web-chat.js";
@@ -24,6 +27,12 @@ export interface ServerOptions {
   whatsapp?: {
     processor: InboundProcessor;
     appSecret: string; // App Secret de la app de Meta (firma de webhooks)
+    verifyToken: string; // el que configuras en el panel de Meta al suscribir el webhook
+  };
+  /** Instagram (mensajes directos): si no se indica, el webhook /api/webhooks/instagram no existe. */
+  instagram?: {
+    adapter: ChannelAdapter;
+    pipeline: ChannelInbound;
     verifyToken: string; // el que configuras en el panel de Meta al suscribir el webhook
   };
   webChat?: WebChatProcessor;
@@ -87,6 +96,10 @@ export function buildServer(opts: ServerOptions): { app: FastifyInstance; backgr
   if (opts.whatsapp) {
     const wa = opts.whatsapp;
     app.register(async (scope) => whatsappRoutes(scope, { ...wa, background }));
+  }
+  if (opts.instagram) {
+    const ig = opts.instagram;
+    app.register(async (scope) => instagramRoutes(scope, { ...ig, background }));
   }
   if (opts.webChat) {
     const chat = opts.webChat;

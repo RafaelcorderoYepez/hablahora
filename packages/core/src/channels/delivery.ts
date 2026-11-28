@@ -1,5 +1,5 @@
 import type { Tx } from "../db/tenant.js";
-import type { ChannelAdapter, ChannelProvider } from "./adapter.js";
+import type { ChannelAccount, ChannelAdapter, ChannelProvider } from "./adapter.js";
 import { readConnectionToken } from "./connections.js";
 
 /** El canal no pudo entregar el mensaje (cuenta sin conectar, token vencido, rechazo de Meta...). */
@@ -29,7 +29,12 @@ export class ChannelDelivery {
     return this.adapters.get(channel as ChannelProvider);
   }
 
-  async send(tx: Tx, conv: { locationId: string; channel: string; externalId: string }, text: string): Promise<void> {
+  /**
+   * Fase 1 (dentro de la transacción del negocio, RLS): la cuenta y el token del sitio para esta conversación.
+   * No envía nada: el envío por red va después, FUERA de la transacción (`deliver`), para no mantener una conexión
+   * de la base y la fila bloqueadas mientras Meta responde.
+   */
+  async prepare(tx: Tx, conv: { locationId: string; channel: string; externalId: string }): Promise<PreparedSend> {
     const adapter = this.adapter(conv.channel);
     if (!adapter) throw new ChannelSendError("Canal sin adaptador");
     const { rows } = await tx.query(
@@ -45,11 +50,33 @@ export class ChannelDelivery {
       accountId = legacy.rows[0]?.wa_phone_number_id;
     }
     if (!accountId) throw new ChannelSendError("El sitio no tiene la cuenta del canal conectada");
+    let token: string | null;
     try {
-      const token = await readConnectionToken(tx, conv.locationId, adapter.provider, this.key);
-      for (const part of adapter.split(text)) await adapter.send({ id: accountId, token }, conv.externalId, part);
+      token = await readConnectionToken(tx, conv.locationId, adapter.provider, this.key);
+    } catch (err) {
+      throw new ChannelSendError("No se pudo leer el token del canal", { cause: err });
+    }
+    return { adapter, account: { id: accountId, token }, recipientId: conv.externalId };
+  }
+
+  /** Fase 2 (sin transacción): envía el texto, partido como lo acepta el canal. Un rechazo es `ChannelSendError`. */
+  async deliver(plan: PreparedSend, text: string): Promise<void> {
+    try {
+      for (const part of plan.adapter.split(text)) await plan.adapter.send(plan.account, plan.recipientId, part);
     } catch (err) {
       throw new ChannelSendError("El canal no pudo entregar el mensaje", { cause: err });
     }
   }
+
+  /** Las dos fases juntas dentro de una transacción (solo para pruebas y usos sueltos; la consola usa `staffReply`). */
+  async send(tx: Tx, conv: { locationId: string; channel: string; externalId: string }, text: string): Promise<void> {
+    await this.deliver(await this.prepare(tx, conv), text);
+  }
+}
+
+/** Lo necesario para enviar sin transacción: el adaptador, la cuenta con su token y el destinatario. */
+export interface PreparedSend {
+  adapter: ChannelAdapter;
+  account: ChannelAccount;
+  recipientId: string;
 }

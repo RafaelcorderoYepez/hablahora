@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { normalizeHistory, parseWebhook, splitForWhatsApp, verifySignature } from "../src/index.js";
+import { GraphWhatsAppSender, normalizeHistory, parseWebhook, splitForWhatsApp, verifySignature } from "../src/index.js";
 import { KeyedQueue } from "../src/util/keyed-queue.js";
 import { waPayload } from "../../../test/support/wa-payload.js";
 
@@ -111,5 +111,16 @@ describe("cola por conversación", () => {
     const q = new KeyedQueue();
     await expect(q.run("k", async () => { throw new Error("x"); })).rejects.toThrow("x");
     await expect(q.run("k", async () => 42)).resolves.toBe(42);
+  });
+});
+
+describe("envío por la Graph API de WhatsApp", () => {
+  it("corta por tiempo si Meta no responde (un Meta colgado no deja el envío esperando para siempre)", async () => {
+    const fetchImpl = ((_url: string, init: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+      })) as unknown as typeof fetch;
+    const sender = new GraphWhatsAppSender({ graphVersion: "v23.0", accessToken: async () => "tok", fetchImpl, timeoutMs: 30 });
+    await expect(sender.sendText("111", "+56911111111", "hola")).rejects.toBeTruthy();
   });
 });

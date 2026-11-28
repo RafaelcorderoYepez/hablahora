@@ -150,7 +150,7 @@ Meta ──POST /webhook──► firma HMAC ──► 200 inmediato
 
 ## Canales de mensajería (base común)
 
-WhatsApp, y más adelante Instagram y Messenger, comparten una base en `packages/core/src/channels/`. Cada canal es un
+WhatsApp e Instagram (y más adelante Messenger) comparten una base en `packages/core/src/channels/`. Cada canal es un
 **adaptador** (`ChannelAdapter`): cómo se firma y se lee su webhook (`verifySignature`, `parseWebhook`), cómo se envía
 (`send`), cómo se parte un texto largo (`split`: WhatsApp 4096 caracteres; `splitByBytes` para los 1000 bytes UTF-8 de
 Instagram), si el cliente trae teléfono (`hasPhone`) y su ventana de respuesta (`replyWindowHours`; WhatsApp 24 h).
@@ -185,6 +185,61 @@ el equipo responde también por WhatsApp (y por cualquier canal con adaptador). 
 `replyWindowHours` desde el último mensaje del cliente no se envía y la API responde 409 `reply_window_expired`. El mensaje
 se guarda (autor `staff`) solo si el envío salió bien; si el canal falla, 502 `channel_send_failed` y no queda nada. Sin
 adaptador configurado (canal apagado), 422 `channel_not_supported`. La consola muestra el aviso de las 24 horas en esos canales.
+
+## Instagram (mensajes directos)
+
+El agente atiende los mensajes directos de la cuenta de Instagram de un sitio con el mismo motor del chat web: consulta
+disponibilidad, aparta, confirma, mueve y cancela reservas, toma pedidos, pasa a una persona. Es el adaptador
+`InstagramAdapter` (`packages/core/src/channels/instagram-adapter.ts`) sobre la base común; el webhook es
+`/api/webhooks/instagram` (`apps/api/src/routes/instagram.ts`). **Solo existe con las variables de abajo**: sin ellas la
+ruta no se registra y nada cambia. Falta (M3) la pantalla y el inicio de sesión de Instagram: por ahora la conexión de un
+sitio se crea con `ChannelConnectionService.upsert`.
+
+**Reglas del canal (verificadas en la documentación de Meta; revisar de nuevo antes de pedir la revisión de la app)**
+- **Ventana de 24 horas**: solo se responde dentro de las 24 h siguientes al último mensaje del cliente. El agente nunca
+  escribe primero ni manda recordatorios por aquí (los avisos de reservas van por correo si el cliente dejó el suyo). La
+  etiqueta *Human Agent* (7 días, solo personas) **no está implementada**: pasadas las 24 h el equipo no puede responder
+  desde la consola (409 `reply_window_expired`).
+- **1000 bytes por mensaje** (UTF-8, no caracteres: una tilde pesa 2 bytes y un emoji 4). Las respuestas largas se parten con
+  `splitByBytes` en párrafos, líneas o espacios, sin cortar un emoji; una palabra larguísima se corta dura. El prompt además
+  pide mensajes de menos de ~900 bytes, sin Markdown ni tablas.
+- **Solo texto**: notas de voz, fotos, videos, archivos, stickers y publicaciones compartidas reciben un aviso fijo (es/en)
+  pidiendo escribir en texto, sin pasar por el modelo. Una **respuesta a una historia** llega al modelo como texto con la
+  nota `[respuesta a una historia]`; una mención de historia, con `[mención en una historia]`. Reacciones, lecturas,
+  postbacks y ecos (lo que escribe la propia cuenta) se ignoran.
+- Permisos: `instagram_business_basic` y `instagram_business_manage_messages`. La cuenta debe ser profesional (negocio o creador).
+- Envío: `POST {META_GRAPH_BASE}/{META_GRAPH_VERSION}/{id de la cuenta}/messages` con `Authorization: Bearer <token del sitio>`
+  y `{ recipient: { id }, message: { text } }`, con tiempo máximo de 10 s. Un token rechazado (HTTP 401, código 190, o permisos
+  revocados) deja la conexión del sitio en `expired` o `error` (la consola lo mostrará) y los mensajes siguientes se
+  ignoran; 429 y 5xx son transitorios y no tocan la conexión.
+
+**Contacto sin verificar (el cliente no trae teléfono)**: Instagram identifica al cliente con un id propio (IGSID, que es el
+`external_id` de la conversación y **nunca llega al modelo**, igual que el negocio y el sitio). Como en el chat web, el agente
+pide el contacto y lo guarda con `save_customer_contact` sin verificar. Mínimo para reservar o confirmar un pedido: **nombre
+y teléfono o correo** (con uno basta; en la web siguen siendo nombre, teléfono y correo). El cliente solo ve y gestiona lo de
+**su** conversación; los códigos por correo para ampliar eso siguen siendo solo del chat web. Las reservas quedan con
+`source = 'instagram'` y los avisos por correo solo salen si dejó correo.
+
+**Variables** (todas o ninguna; un juego parcial impide arrancar y dice qué falta): `META_APP_SECRET` (firma de los webhooks,
+`X-Hub-Signature-256`), `META_VERIFY_TOKEN` (el que escribes en el panel de Meta al suscribir el webhook) e
+`INTEGRATIONS_KEY` (cifra los tokens por sitio). Opcionales: `META_APP_ID` (lo usará el inicio de sesión de M3),
+`META_GRAPH_VERSION` (por defecto `v23.0`) y `META_GRAPH_BASE` (por defecto `https://graph.instagram.com`; en un entorno
+desplegado solo valen `graph.instagram.com` y `graph.facebook.com`, otra base es solo para tests con un Instagram falso).
+
+**Probarlo en local**
+1. Crea una app en developers.facebook.com (tipo Empresa) con el producto "Instagram" y déjala en **modo de desarrollo**: sin
+   revisión funciona con cuentas que sean administradoras, desarrolladoras o probadoras de la app.
+2. Una cuenta de Instagram **profesional** vinculada a una página de Facebook; agrégala como probadora y genera su token.
+3. Expón la API con un túnel público (p. ej. `cloudflared tunnel --url http://localhost:3000`).
+4. En `.env`: `META_APP_SECRET`, `META_VERIFY_TOKEN` (un texto largo cualquiera) e `INTEGRATIONS_KEY`; arranca con `npm run dev`.
+5. En el panel de Meta, Webhooks → Instagram: URL `https://<túnel>/api/webhooks/instagram`, el mismo token de verificación,
+   y suscribe el campo `messages`.
+6. Conecta el sitio (hasta M3, por código): `ChannelConnectionService.upsert(tenantId, { locationId, provider: "instagram",
+   accountId: <id de la cuenta profesional>, token })`. Escribe un mensaje a la cuenta desde otra y mira la conversación.
+
+**Límites conocidos**: sin Human Agent (24 h para todos), sin comentarios ni respuestas privadas, sin nombre de perfil (el
+webhook no lo trae), sin archivos, el límite por cliente es en memoria (un proceso) y los reintentos de Meta se deduplican por
+`mid`.
 
 ## Estructura
 

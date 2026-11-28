@@ -337,7 +337,7 @@ describe("respuestas del equipo por el canal", () => {
     return rows[0].id as string;
   }
   const reply = (id: string, delivery?: ChannelDelivery, text = "Hola, te escribe el equipo") =>
-    withTenant(app, IDS.tenantA, (tx) => merchantInbox.staffReply(tx, { conversationId: id, userId: "u-1", text, now }, delivery));
+    merchantInbox.staffReply(app, IDS.tenantA, { conversationId: id, userId: "u-1", text, now }, delivery);
   const stored = async (id: string) =>
     (await admin.query("SELECT author, content FROM conversation_messages WHERE conversation_id = $1 AND author = 'staff'", [id])).rows;
 
@@ -378,6 +378,49 @@ describe("respuestas del equipo por el canal", () => {
     // y se puede reintentar
     await reply(id, new ChannelDelivery([adapter], KEY));
     expect(await stored(id)).toHaveLength(1);
+  });
+
+  it("el envío va fuera de la transacción: mientras Meta responde la fila no está bloqueada, y dos respuestas simultáneas envían una sola vez", async () => {
+    const { adapter } = await connectedChannel();
+    const id = await handoffConversation();
+    const delivery = new ChannelDelivery([adapter], KEY);
+    let release!: () => void;
+    adapter.gate = new Promise<void>((r) => (release = r));
+    const started = new Promise<void>((r) => (adapter.onSendStart = r));
+    const first = reply(id, delivery, "primera");
+    await started; // el envío está en curso (esperando a Meta)
+
+    // la fila NO está bloqueada: otra conexión puede tomarla sin esperar (NOWAIT falla si hubiera candado)
+    const other = await admin.connect();
+    try {
+      await other.query("BEGIN");
+      await other.query("SELECT id FROM conversations WHERE id = $1 FOR UPDATE NOWAIT", [id]);
+      await other.query("ROLLBACK");
+    } finally {
+      other.release();
+    }
+    // y la segunda respuesta se rechaza sin enviar
+    await expect(reply(id, delivery, "segunda")).rejects.toMatchObject({ code: "conflict", reason: "reply_in_progress" });
+
+    release();
+    await first;
+    expect(adapter.sent.map((s) => s.text)).toEqual(["primera"]);
+    expect(await stored(id)).toHaveLength(1);
+    // el reclamo se soltó: una nueva respuesta sí pasa
+    adapter.gate = null;
+    await reply(id, delivery, "tercera");
+    expect(adapter.sent.map((s) => s.text)).toEqual(["primera", "tercera"]);
+    expect((await admin.query("SELECT staff_sending_until FROM conversations WHERE id = $1", [id])).rows[0].staff_sending_until).toBeNull();
+  });
+
+  it("un reclamo vencido (el proceso cayó a mitad del envío) no bloquea para siempre", async () => {
+    const { adapter } = await connectedChannel();
+    const id = await handoffConversation();
+    await admin.query("UPDATE conversations SET staff_sending_until = $2 WHERE id = $1", [id, new Date(now.getTime() + 30_000)]);
+    await expect(reply(id, new ChannelDelivery([adapter], KEY))).rejects.toMatchObject({ reason: "reply_in_progress" });
+    await admin.query("UPDATE conversations SET staff_sending_until = $2 WHERE id = $1", [id, new Date(now.getTime() - 1000)]);
+    await reply(id, new ChannelDelivery([adapter], KEY));
+    expect(adapter.sent).toHaveLength(1);
   });
 
   it("sin cuenta conectada o con la conexión caída: channel_send_failed", async () => {

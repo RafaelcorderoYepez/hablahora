@@ -81,3 +81,27 @@ $$;
 
 REVOKE EXECUTE ON FUNCTION resolve_channel_location(text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION resolve_channel_location(text, text) TO app_user;
+
+-- 6. Instagram y Messenger no traen teléfono: un pedido confirmado lleva nombre y teléfono O correo (la web y WhatsApp
+--    siguen exigiendo teléfono por el motor, que lo comprueba antes de confirmar). El CHECK de 0025 no tiene nombre:
+--    se busca por lo que dice.
+DO $$
+DECLARE c text;
+BEGIN
+  FOR c IN
+    SELECT conname FROM pg_constraint
+     WHERE conrelid = 'orders'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) LIKE '%contact_phone IS NOT NULL%'
+  LOOP
+    EXECUTE format('ALTER TABLE orders DROP CONSTRAINT %I', c);
+  END LOOP;
+END $$;
+ALTER TABLE orders ADD CONSTRAINT orders_placed_contact
+  CHECK (status = 'draft' OR (number IS NOT NULL AND placed_at IS NOT NULL AND contact_name IS NOT NULL
+                              AND (contact_phone IS NOT NULL OR contact_email IS NOT NULL)));
+
+-- 7. Respuesta del equipo en curso (el envío por el canal va FUERA de la transacción): quien responde reclama la
+--    conversación por unos segundos y así dos respuestas simultáneas no se envían las dos. Vence sola si el proceso cae.
+ALTER TABLE conversations ADD COLUMN staff_sending_until timestamptz;
+
+-- 8. Los canales de las reservas (`bookings.source`) y de las trazas (`llm_usage.channel`) son texto libre sin CHECK
+--    (sus comentarios listaban 'whatsapp' | 'voice' | 'web' | 'staff'): 'instagram' y 'messenger' ya caben, sin cambio de esquema.

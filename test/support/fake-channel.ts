@@ -45,7 +45,14 @@ export class FakeChannelAdapter implements ChannelAdapter {
     }));
   }
 
+  /** si se define, cada envío espera a esta promesa (para probar qué pasa MIENTRAS el canal responde) */
+  gate: Promise<void> | null = null;
+  /** se llama al empezar cada envío, antes de esperar la compuerta */
+  onSendStart: (() => void) | null = null;
+
   async send(account: ChannelAccount, to: string, text: string): Promise<void> {
+    this.onSendStart?.();
+    if (this.gate) await this.gate;
     if (this.failNext) {
       const err = this.failNext;
       this.failNext = null;

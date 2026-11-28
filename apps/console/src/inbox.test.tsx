@@ -252,7 +252,7 @@ describe("conversaciones", () => {
   });
 
   it("los motivos nuevos tienen texto en español y en inglés", () => {
-    for (const reason of ["reply_window_expired", "channel_send_failed", "channel_not_supported"]) {
+    for (const reason of ["reply_window_expired", "channel_send_failed", "channel_not_supported", "reply_in_progress"]) {
       expect(inboxEs.errors[reason]).toBeTruthy();
       expect(inboxEn.errors[reason]).toBeTruthy();
     }

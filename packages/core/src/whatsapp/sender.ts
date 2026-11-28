@@ -12,6 +12,8 @@ export interface GraphSenderOptions {
    */
   accessToken: (phoneNumberId: string) => Promise<string>;
   fetchImpl?: typeof fetch;
+  /** tiempo máximo de cada llamada a la Graph API (ms; por defecto 10 s): sin él, un Meta colgado dejaría el envío esperando para siempre */
+  timeoutMs?: number;
 }
 
 /** Envío por la WhatsApp Cloud API (graph.facebook.com). */
@@ -44,6 +46,7 @@ export class GraphWhatsAppSender implements WhatsAppSender {
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(this.opts.timeoutMs ?? 10_000),
       },
     );
     if (!res.ok) {

@@ -128,6 +128,25 @@ export class ChannelConnectionService {
     if (!rowCount) throw new ChannelConnectionError("not_found", "Conexión no encontrada");
   }
 
+  /**
+   * Marca el estado de la conexión de una cuenta externa cuando el canal rechaza su token (el envío no conoce
+   * el negocio: se resuelve con `resolve_channel_location`, que solo ve conexiones 'ok'). Si la cuenta ya no
+   * está 'ok' (otra falla la marcó antes, o se desconectó) no hace nada. Devuelve si cambió algo.
+   */
+  async markAccountStatus(provider: ChannelProvider, accountId: string, status: Exclude<ChannelConnectionStatus, "ok">, lastError: string): Promise<boolean> {
+    const { rows } = await this.db.query("SELECT * FROM resolve_channel_location($1, $2)", [provider, accountId]);
+    const loc = rows[0];
+    if (!loc) return false;
+    const { rowCount } = await withTenant(this.db, loc.tenant_id, (tx) =>
+      tx.query(
+        `UPDATE channel_connections SET status = $4, last_error = $5, updated_at = now()
+          WHERE provider = $1 AND external_account_id = $2 AND location_id = $3 AND status = 'ok'`,
+        [provider, accountId, loc.location_id, status, lastError.slice(0, 500)],
+      ),
+    );
+    return !!rowCount;
+  }
+
   /** El token descifrado de la conexión de ese sitio y canal, o null si no tiene (o no hay clave). */
   async readToken(tenantId: string, locationId: string, provider: ChannelProvider): Promise<string | null> {
     return withTenant(this.db, tenantId, (tx) => readConnectionToken(tx, locationId, provider, this.key));

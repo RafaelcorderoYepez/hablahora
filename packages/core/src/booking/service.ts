@@ -56,6 +56,15 @@ export interface ConversationContext {
   actorUserId?: string;
 }
 
+/**
+ * Canales donde el canal no dice quién escribe (no hay teléfono probado): el chat web, Instagram y Messenger. El
+ * agente pide el contacto, lo guarda sin verificar (`save_customer_contact`) y la conversación solo ve lo suyo.
+ * WhatsApp trae el teléfono probado por el canal; voz y consola no son conversaciones de cliente.
+ */
+export function capturesContact(channel: ConversationContext["channel"]): boolean {
+  return channel === "web" || channel === "instagram" || channel === "messenger";
+}
+
 /** Quién opera desde la consola: negocio, sucursal y usuario. */
 export interface StaffContext {
   tenantId: string;
@@ -468,9 +477,10 @@ export class BookingService {
       if (!customerId) {
         return { ok: false, reason: "customer_contact_required", alternatives: [], missing: ["name", "phone", "email"], site };
       }
-      // en la web se reserva con nombre, teléfono y email (en WhatsApp el teléfono lo da el canal)
-      if (ctx.channel === "web") {
-        const missing = await missingContact(tx, customerId);
+      // en la web se reserva con nombre, teléfono y email; en Instagram y Messenger, con nombre y teléfono o email
+      // (en WhatsApp el teléfono lo da el canal)
+      if (capturesContact(ctx.channel)) {
+        const missing = await missingContact(tx, customerId, ctx.channel);
         if (missing.length) return { ok: false, reason: "customer_contact_required", alternatives: [], missing, site };
       }
 
@@ -723,12 +733,12 @@ export class BookingService {
   }
 
   /**
-   * Guarda el contacto que el cliente escribió en el chat web y lo asocia a la
+   * Guarda el contacto que el cliente escribió en el chat (web, Instagram, Messenger) y lo asocia a la
    * conversación. Queda sin verificar: no se fusiona con otros clientes, así que
    * desde esta conversación solo se ven las reservas hechas en ella.
    */
   async saveCustomerContact(ctx: ConversationContext, input: ContactInput): Promise<SaveContactResult> {
-    if (ctx.channel !== "web" || !ctx.conversationId) return { ok: false, reason: "not_available" };
+    if (!capturesContact(ctx.channel) || !ctx.conversationId) return { ok: false, reason: "not_available" };
 
     return withTenant(this.db, ctx.tenantId, async (tx) => {
       // un teléfono sin prefijo se completa con el del país del negocio
@@ -1051,8 +1061,8 @@ export class BookingService {
       if (!customerId) {
         return { ok: false, reason: "customer_contact_required", alternatives: [], missing: ["name", "phone", "email"], site };
       }
-      if (ctx.channel === "web") {
-        const missing = await missingContact(tx, customerId);
+      if (capturesContact(ctx.channel)) {
+        const missing = await missingContact(tx, customerId, ctx.channel);
         if (missing.length) return { ok: false, reason: "customer_contact_required", alternatives: [], missing, site };
       }
       // el tope es de la conversación: cuenta los apartados de todos los sitios
@@ -1751,13 +1761,22 @@ export async function ownedCustomerIds(tx: Tx, ctx: ConversationContext): Promis
   return [...ids];
 }
 
-async function missingContact(tx: Tx, customerId: string): Promise<ContactField[]> {
+/**
+ * Lo que falta para reservar. Web: nombre, teléfono y email. Instagram y Messenger: nombre y, de teléfono o email,
+ * basta uno (el cliente no trae teléfono y pedirle todo ahí espanta; los avisos por correo solo salen si dejó correo).
+ * Sin ninguno de los dos devuelve ambos: el agente pide "teléfono o email".
+ */
+async function missingContact(tx: Tx, customerId: string, channel: ConversationContext["channel"] = "web"): Promise<ContactField[]> {
   const { rows } = await tx.query("SELECT name, phone_e164, email FROM customers WHERE id = $1", [customerId]);
   const c = rows[0] ?? {};
   const missing: ContactField[] = [];
   if (!c.name) missing.push("name");
-  if (!c.phone_e164) missing.push("phone");
-  if (!c.email) missing.push("email");
+  if (channel === "web") {
+    if (!c.phone_e164) missing.push("phone");
+    if (!c.email) missing.push("email");
+  } else if (!c.phone_e164 && !c.email) {
+    missing.push("phone", "email");
+  }
   return missing;
 }
 

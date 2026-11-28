@@ -575,7 +575,13 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
     const input = parse(StaffReply, req.body, reply);
     if (!input) return;
     const conversationId = params.data.id;
-    await run(req, (tx) => inbox.staffReply(tx, { conversationId, userId: req.merchantUserId, text: input.text, now: clock() }, opts.channels));
+    await inbox.staffReply(
+      opts.db,
+      req.merchant.tenantId,
+      { conversationId, userId: req.merchantUserId, text: input.text, now: clock() },
+      opts.channels,
+      { locationId: chosenLocation(req) },
+    );
     return run(req, (tx) => read.getConversationDetail(tx, conversationId));
   });
 

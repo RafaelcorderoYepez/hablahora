@@ -1,7 +1,16 @@
 export * from "./adapter.js";
 export { WhatsAppAdapter } from "./whatsapp-adapter.js";
+export {
+  InstagramAdapter,
+  ChannelApiError,
+  classifyError,
+  INSTAGRAM_MAX_BYTES,
+  INSTAGRAM_DEFAULT_BASE,
+  META_OFFICIAL_GRAPH_BASES,
+  type InstagramAdapterOptions,
+} from "./instagram-adapter.js";
 export { ChannelInbound, type ChannelInboundOptions } from "./inbound.js";
-export { ChannelDelivery, ChannelSendError } from "./delivery.js";
+export { ChannelDelivery, ChannelSendError, type PreparedSend } from "./delivery.js";
 export {
   ChannelConnectionService,
   ChannelConnectionError,

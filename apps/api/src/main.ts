@@ -27,6 +27,7 @@ import { dbCalendarDue, startCalendarJob } from "./calendar-jobs.js";
 import { createGoogle } from "./google-setup.js";
 import { handoffNotifier } from "./handoff-notify.js";
 import { startKnowledgeJob } from "./knowledge-jobs.js";
+import { createInstagram } from "./instagram-setup.js";
 import { initMonitoring } from "./monitoring.js";
 import { orderNotifier } from "./order-notify.js";
 import { startOrderExpiryJob } from "./order-jobs.js";
@@ -205,10 +206,26 @@ const sites = config.serveStatic
 const browserSentry = config.sentry ? new URL(config.sentry.dsn) : null;
 
 const wa = whatsapp();
-// respuestas del equipo desde la consola por los canales activos (hoy WhatsApp)
-const channels = wa ? new ChannelDelivery([wa.processor.adapter], config.integrationsKey) : undefined;
+
+// Instagram (mensajes directos): solo con META_APP_SECRET, META_VERIFY_TOKEN e INTEGRATIONS_KEY. Las conexiones por sitio
+// (cuenta y token) aún no tienen pantalla (M3): se crean con ChannelConnectionService.upsert (ver el README).
+const instagram = config.instagram
+  ? createInstagram({
+      db,
+      runner,
+      connections,
+      config: config.instagram,
+      log,
+      onUsageWarning: usageNotifier({ db, authDb, email, consoleURL, log }),
+    })
+  : undefined;
+
+// respuestas del equipo desde la consola por los canales activos (WhatsApp e Instagram)
+const activeAdapters = [...(wa ? [wa.processor.adapter] : []), ...(instagram ? [instagram.adapter] : [])];
+const channels = activeAdapters.length ? new ChannelDelivery(activeAdapters, config.integrationsKey) : undefined;
 const { app, background } = buildServer({
   whatsapp: wa ? { processor: wa.processor, appSecret: wa.appSecret, verifyToken: wa.verifyToken } : undefined,
+  instagram,
   webChat: new WebChatProcessor({
     db,
     runner,
@@ -277,5 +294,5 @@ process.on("SIGINT", shutdown);
 await app.listen({ port: config.port, host: "0.0.0.0" });
 app.log.info(
   `Entorno ${config.env}; correo ${config.email.provider}; monitoreo ${monitoring.enabled ? "activo" : "apagado"}; ` +
-    `apps ${sites.length ? sites.map((s) => s.host).join(" y ") : "servidas por Vite (desarrollo)"}; WhatsApp ${wa ? "activo" : "apagado"}; Google Calendar ${google ? "activo" : "apagado"}`,
+    `apps ${sites.length ? sites.map((s) => s.host).join(" y ") : "servidas por Vite (desarrollo)"}; WhatsApp ${wa ? "activo" : "apagado"}; Instagram ${instagram ? "activo" : "apagado"}; Google Calendar ${google ? "activo" : "apagado"}`,
 );

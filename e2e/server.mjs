@@ -9,13 +9,14 @@ import { createServer } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
-import { AgentRunner, BookingService, KnowledgeService, MemoryEmailSender, OrderService, WebChatProcessor } from "@hablahora/core";
+import { AgentRunner, BookingService, ChannelConnectionService, KnowledgeService, MemoryEmailSender, OrderService, WebChatProcessor } from "@hablahora/core";
 import { migrate, seedAuroraNorte, seedSalonAurora, AURORA } from "@hablahora/db";
 import { createAuth } from "../apps/api/dist/auth.js";
 import { createBusiness } from "../apps/api/dist/business-create.js";
 import { DEV_PASSWORD, seedAuroraUsers } from "../apps/api/dist/seed-users.js";
 import { dbCalendarDue, startCalendarJob } from "../apps/api/dist/calendar-jobs.js";
 import { createGoogle } from "../apps/api/dist/google-setup.js";
+import { createInstagram } from "../apps/api/dist/instagram-setup.js";
 import { buildServer } from "../apps/api/dist/server.js";
 import { startFakeGoogle } from "./fake-google.mjs";
 import { fichaRule } from "./ficha-rule.mjs";
@@ -243,7 +244,20 @@ const google = createGoogle({
 // pedidos: sin avisos por correo en los e2e (los de la consola de reservas tampoco los usan)
 const orders = new OrderService({ db });
 const runner = new AgentRunner({ db, bookings: new BookingService(db), knowledge, orders, chatPublicURL: `http://${chatHost}`, model: "claude-sonnet-5-5", llm });
+// Instagram solo si el entorno trae su secreto y su token de verificación (el flujo e2e completo es de M4; hoy solo
+// queda el webhook registrado, sin ninguna conexión de sitio, así que no atiende a nadie)
+const instagram =
+  process.env.META_APP_SECRET && process.env.META_VERIFY_TOKEN
+    ? createInstagram({
+        db,
+        runner,
+        connections: new ChannelConnectionService(db, Buffer.alloc(32, 7).toString("base64")),
+        config: { appSecret: process.env.META_APP_SECRET, verifyToken: process.env.META_VERIFY_TOKEN, graphBase: process.env.META_GRAPH_BASE },
+        log: { info() {}, warn() {}, error: console.error },
+      })
+    : undefined;
 const { app, background } = buildServer({
+  instagram,
   webChat: new WebChatProcessor({ db, runner, log: { info() {}, warn() {}, error: console.error } }),
   auth: { auth, authDb, db, trustedOrigins: [consoleURL], chatPublicURL: `http://${chatHost}`, consoleURL, knowledge, google: google.routes },
   web: {
