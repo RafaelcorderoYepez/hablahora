@@ -1,6 +1,6 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { Business } from "@hablahora/contracts";
-import { AgentRunner, BookingService, getAgentSettings, MemoryEmailSender, WebChatProcessor, withTenant } from "@hablahora/core";
+import { AgentRunner, BookingService, getAgentSettings, MemoryEmailSender, SITE_TOOLS as SITE_TOOL_NAMES, WebChatProcessor, withTenant } from "@hablahora/core";
 import { AURORA, AURORA_NORTE, seedAuroraNorte, seedSalonAurora } from "@hablahora/db";
 import { DateTime } from "luxon";
 import pg from "pg";
@@ -256,8 +256,8 @@ describe("el agente de un sitio", () => {
       FICHA_A.social,
       "Información de la empresa (vale para todos sus sitios):\nAceptamos tarjetas en todos los sitios.",
       "Otros sitios de la empresa:",
-      `- Aurora Norte Express (Dirección: Av. Recoleta 456, Recoleta, Santiago · Chat: ${CHAT_URL}/${N.slug})`,
-      "no reserves, muevas ni consultes disponibilidad de otro sitio",
+      `- Aurora Norte Express (site: ${N.slug} · Dirección: Av. Recoleta 456, Recoleta, Santiago · Chat: ${CHAT_URL}/${N.slug})`,
+      `parámetro \`site\` de list_services, check_availability y hold_slot`,
     ]) {
       expect(prompt).toContain(text);
     }
@@ -286,12 +286,70 @@ describe("el agente de un sitio", () => {
     expect(prompt).not.toContain("Información de la empresa");
   });
 
-  it("las herramientas siguen atadas al sitio: ninguna recibe sitio, negocio ni teléfono", async () => {
-    const { tools } = await systemOf(A.slug);
+  // lo que no puede aparecer en ninguna herramienta, con o sin varios sitios: negocio, sitio por id, teléfono, ids de sitio
+  const FORBIDDEN = /location|tenant|branch|sucursal|wa_phone|phone_number|site_id|sitio|location_id|tenant_id/i;
+  // además, nada que identifique al negocio, al cliente o al usuario, ni ids en general...
+  const IDENTITY = /phone|telefono|business|negocio|empresa|company|customer|cliente|user|(^|_)id$|Id$|ids$|Ids$/i;
+  // ...salvo los parámetros que ya son legítimos, uno por uno (herramienta.parámetro): ids de cosas que el propio cliente
+  // ve (reserva, servicio, profesional, pedido) y los datos de contacto que el cliente dicta en la conversación
+  const ALLOWED_IDENTITY = new Set([
+    "save_customer_contact.phone",
+    "save_customer_contact.customer_name",
+    "hold_slot.customer_name",
+    "hold_stay.customer_name",
+  ]);
+  const ALLOWED_ID_PARAM = /^(booking|service|resource|order|item|option|room)_ids?$/;
+  const identityProps = (tool: string, props: string[]) =>
+    props.filter((p) => IDENTITY.test(p) && !ALLOWED_IDENTITY.has(`${tool}.${p}`) && !ALLOWED_ID_PARAM.test(p));
+  const SITE_TOOLS = [...SITE_TOOL_NAMES];
+
+  it("la regla de parámetros prohibidos rechaza teléfono, negocio e ids de sitio", () => {
+    expect(identityProps("hold_slot", ["phone", "business_id", "customerId", "user_id", "tenant_id", "booking_id", "date"])).toEqual(["phone", "business_id", "customerId", "user_id", "tenant_id"]);
+    expect(identityProps("save_customer_contact", ["phone", "name"])).toEqual([]);
+  });
+
+  it("con varios sitios, solo existe `site` (enum de claves públicas) y solo en las herramientas por sitio; nada de ids, negocio ni teléfono", async () => {
+    const { tools, prompt } = await systemOf(A.slug);
     expect(tools.length).toBeGreaterThan(0);
+    // las claves permitidas son un subconjunto de las listadas en el prompt (hermanos con enlace) más la del propio sitio
+    const listed = [...prompt.matchAll(/\(site: ([a-z0-9-]+)/g)].map((m) => m[1]);
+    expect(listed).toEqual([N.slug]);
     for (const t of tools) {
       const props = Object.keys((t.input_schema as any).properties ?? {});
-      expect(props.filter((p) => /location|site|sitio|tenant|branch|sucursal|wa_phone/i.test(p)), t.name).toEqual([]);
+      expect(props.filter((p) => FORBIDDEN.test(p)), t.name).toEqual([]);
+      expect(identityProps(t.name, props), t.name).toEqual([]);
+      const siteProps = props.filter((p) => /site/i.test(p));
+      if (SITE_TOOLS.includes(t.name)) {
+        expect(siteProps, t.name).toEqual(["site"]);
+        const site = (t.input_schema as any).properties.site;
+        expect(site.type).toBe("string");
+        expect(site.enum).toEqual([A.slug, ...listed]);
+        for (const k of site.enum) expect([A.slug, ...listed]).toContain(k);
+        expect((t.input_schema as any).required ?? []).not.toContain("site");
+      } else {
+        expect(siteProps, t.name).toEqual([]);
+      }
+      // ningún parámetro lleva un id de sitio o de negocio ni uuid de ejemplo
+      expect(JSON.stringify(t.input_schema)).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}/);
     }
+    // una clave de otro negocio o de un sitio sin chat no está en la lista
+    for (const t of tools.filter((x) => SITE_TOOLS.includes(x.name))) {
+      expect(JSON.stringify((t.input_schema as any).properties.site.enum)).not.toContain(OTHER.slug);
+    }
+  });
+
+  it("un negocio de un solo sitio no tiene `site` en ninguna herramienta ni habla de otros sitios", async () => {
+    const { tools, prompt } = await systemOf(OTHER.slug);
+    expect(tools.length).toBeGreaterThan(0);
+    expect(JSON.stringify(tools)).not.toMatch(/"site"/);
+    for (const t of tools) expect(Object.keys((t.input_schema as any).properties ?? {}).filter((p) => FORBIDDEN.test(p) || /site/i.test(p)), t.name).toEqual([]);
+    expect(prompt).not.toMatch(/Otros sitios de la empresa|parámetro `site`/);
+  });
+
+  it("si el hermano apaga su chat, deja de estar en la lista y en las claves", async () => {
+    await admin.query("UPDATE locations SET chat_enabled = false WHERE id = $1", [N.location]);
+    const { tools, prompt } = await systemOf(A.slug);
+    expect(JSON.stringify(tools)).not.toMatch(/"site"/);
+    expect(prompt).not.toContain("Otros sitios de la empresa");
   });
 });

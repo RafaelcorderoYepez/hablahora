@@ -1,5 +1,5 @@
 import { BookingService, MemoryEmailSender, type ConversationContext } from "@hablahora/core";
-import { AURORA, seedSalonAurora } from "@hablahora/db";
+import { AURORA, AURORA_NORTE, seedAuroraNorte, seedSalonAurora } from "@hablahora/db";
 import { DateTime } from "luxon";
 import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -79,6 +79,37 @@ describe("aviso de reservas al negocio", () => {
     expect(m.text).toContain("+56912345678");
     expect(m.text).toContain("a las 11:00");
     expect(m.text).toContain(`http://consola.test/agenda?date=${TUE}`);
+  });
+
+  it("con un solo sitio el aviso no nombra el sitio", async () => {
+    await book("11:00");
+    expect(email.sent[0].text).not.toMatch(/Sitio:|\(sitio /);
+  });
+
+  it("una reserva en otro sitio, hecha desde la conversación de este, nombra el sitio de la reserva", async () => {
+    await seedAuroraNorte(admin);
+    const held = await svc.holdSlot(ctx, { site: AURORA_NORTE.slug, serviceId: AURORA_NORTE.services.corteMujer, date: TUE, time: "11:00", partySize: 1, customerName: "Ana Pérez" });
+    if (!held.ok) throw new Error(`no se pudo apartar: ${held.reason}`);
+    expect((await svc.confirmBooking(ctx, held.booking.id)).ok).toBe(true);
+    const [m] = email.sent;
+    expect(m.text).toContain("Sitio: Aurora Norte");
+    expect(m.text).toContain("Abre la agenda (sitio Aurora Norte): http://consola.test/agenda?date=" + TUE);
+    expect(m.text).toContain("a las 11:00");
+
+    // mover y cancelar desde la conversación del sitio de origen también nombran el sitio de la reserva
+    email.sent = [];
+    const moved = await svc.rescheduleBooking(ctx, held.booking.id, { date: TUE, time: "15:00" });
+    if (!moved.ok) throw new Error(moved.reason);
+    expect(email.sent[0].text).toContain("Sitio: Aurora Norte");
+    email.sent = [];
+    expect((await svc.cancelBooking(ctx, moved.booking.id)).ok).toBe(true);
+    expect(email.sent[0].text).toContain("Sitio: Aurora Norte");
+
+    // y una reserva del sitio de la conversación, ahora con dos sitios, dice el suyo
+    email.sent = [];
+    await book("12:00");
+    expect(email.sent[0].text).toContain("Sitio: Providencia\n");
+    expect(email.sent[0].text).not.toContain("Aurora Norte");
   });
 
   it("apartar no avisa, y soltar un apartado tampoco", async () => {

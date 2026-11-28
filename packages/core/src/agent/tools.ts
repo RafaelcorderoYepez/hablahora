@@ -13,7 +13,7 @@ import {
   type CurrencyCode,
   type Order,
 } from "@hablahora/contracts";
-import { BookingError, type BookingService, type ConversationContext } from "../booking/service.js";
+import { BookingError, type BookingService, type ConversationContext, type SiteInfo } from "../booking/service.js";
 import type { EmailCodeService } from "../customers/email-code.js";
 import type { KnowledgeService } from "../knowledge/service.js";
 import type { OrderFailure, OrderService } from "../orders/service.js";
@@ -214,6 +214,48 @@ export function toolsForModel(model: BookingModel) {
   }
 }
 
+/** Las herramientas que pueden trabajar en otro sitio de la empresa (parámetro opcional `site`). */
+export const SITE_TOOLS: ReadonlySet<string> = new Set(["list_services", "check_availability", "hold_slot", "check_stay_availability", "hold_stay"]);
+
+/**
+ * Las claves públicas de sitio (`web_chat_slug`) que el modelo puede pasar en `site`: las de los sitios hermanos
+ * con chat habilitado y enlace, más la del propio sitio si la tiene. Sin ningún hermano con clave (negocio de un
+ * solo sitio) devuelve [] y las herramientas quedan como siempre, sin parámetro `site`.
+ */
+export function siteKeysFor(s: { siteSlug?: string | null; siblings?: { chatSlug: string | null }[] }): string[] {
+  const siblings = (s.siblings ?? []).map((x) => x.chatSlug).filter((x): x is string => !!x);
+  if (!siblings.length) return [];
+  return [...new Set([...(s.siteSlug ? [s.siteSlug] : []), ...siblings])];
+}
+
+/**
+ * Agrega `site` (con `enum` de claves) a las herramientas de reserva por sitio. Se arma en cada turno: el modelo
+ * no puede escribir una clave fuera de la lista y el servidor la vuelve a validar (`resolveSite`). Sin claves
+ * devuelve las mismas herramientas, sin tocarlas.
+ */
+export function withSiteParam<T extends readonly { name: string }[]>(tools: T, keys: string[]): T {
+  if (!keys.length) return tools;
+  return tools.map((t) =>
+    SITE_TOOLS.has(t.name)
+      ? {
+          ...t,
+          input_schema: {
+            ...(t as any).input_schema,
+            properties: {
+              ...(t as any).input_schema.properties,
+              site: {
+                type: "string",
+                enum: keys,
+                description:
+                  "Clave del sitio de la empresa donde consultar o reservar (solo las de la lista de otros sitios del prompt, o la de este sitio). Sin ella, se usa el sitio de esta conversación. Los servicios y profesionales (ids) son de cada sitio: usa la misma clave en todo el proceso.",
+              },
+            },
+          },
+        }
+      : t,
+  ) as unknown as T;
+}
+
 /**
  * Solo en el chat web: ahí el canal no dice quién escribe. El contacto queda
  * asociado a esta conversación y sin verificar.
@@ -386,6 +428,12 @@ export interface ToolServices {
   knowledge?: KnowledgeService;
   /** pedidos: sin él, las herramientas de pedidos no existen */
   orders?: OrderService;
+  /**
+   * El negocio tiene otros sitios con clave (se decide una vez por turno, junto con el prompt y las herramientas):
+   * los resultados nombran el sitio y su zona horaria si no es la de la conversación. Sin esto, los resultados
+   * son los de siempre.
+   */
+  sites?: { timezone: string };
 }
 
 /**
@@ -398,16 +446,23 @@ export async function handleBookingTool(
   ctx: ConversationContext,
   name: string,
   input: Record<string, any>,
-  services: ToolServices = {},
+  extra: ToolServices = {},
 ): Promise<unknown> {
   try {
+    // con sitios hermanos (o si el modelo pidió uno) los resultados nombran el sitio de la reserva
+    // un `site` que no es texto no se ignora (sería reservar en el sitio equivocado): mismo error que una clave desconocida
+    if (input.site != null && typeof input.site !== "string") throw new BookingError("site_not_found", "Sitio no encontrado");
+    const site = optStr(input.site);
+    const multi = !!extra.sites || !!site;
+    const siteOut = (i: SiteInfo) => siteForModel(i, extra.sites?.timezone);
     switch (name as BookingToolName) {
       case "list_services": {
-        const services = await service.listServices(ctx);
+        const services = await service.listServices(ctx, site);
         // habitaciones: capacidad, noches y horas de entrada y salida; el resto, como siempre
-        const stays = services.some((s) => s.resourceKind === "room") ? await service.listStayCatalog(ctx) : [];
+        const stays = services.some((s) => s.resourceKind === "room") ? await service.listStayCatalog(ctx, site) : [];
         const stayById = new Map(stays.map((c) => [c.service.id, c]));
         return {
+          ...(multi ? { site: siteOut(await service.getSite(ctx, site)) } : {}),
           services: services.map((s) => {
             const room = stayById.get(s.id);
             if (s.resourceKind === "room" && !room) return null;
@@ -441,10 +496,12 @@ export async function handleBookingTool(
           date: str(input.date),
           partySize: int(input.party_size),
           preferredTime: input.preferred_time ? str(input.preferred_time) : undefined,
+          site,
         });
+        const where = multi ? { site: siteOut(r.site) } : {};
         return r.slots.length
-          ? { date: input.date, options: r.slots.map((s) => ({ date: s.date, time: s.time, with: s.resourceName })) }
-          : { date: input.date, options: [], reason: r.reason };
+          ? { ...where, date: input.date, options: r.slots.map((s) => ({ date: s.date, time: s.time, with: s.resourceName })) }
+          : { ...where, date: input.date, options: [], reason: r.reason };
       }
       case "hold_slot": {
         const r = await service.holdSlot(ctx, {
@@ -454,12 +511,15 @@ export async function handleBookingTool(
           partySize: int(input.party_size),
           customerName: input.customer_name ? str(input.customer_name) : undefined,
           notes: input.notes ? str(input.notes) : undefined,
+          site,
         });
+        const where = multi ? { site: siteOut(r.site) } : {};
         return r.ok
-          ? { held: true, booking_id: r.booking.id, summary: summary(r.booking), expires_at: r.booking.holdExpiresAt }
+          ? { held: true, booking_id: r.booking.id, ...where, summary: summary(r.booking, multi, ctx.locationId), expires_at: r.booking.holdExpiresAt }
           : {
               held: false,
               reason: r.reason,
+              ...where,
               ...(r.missing ? { missing: r.missing } : {}),
               alternatives: r.alternatives.map((s) => ({ date: s.date, time: s.time, with: s.resourceName })),
             };
@@ -470,10 +530,13 @@ export async function handleBookingTool(
           checkIn: str(input.check_in),
           checkOut: str(input.check_out),
           guests: int(input.guests, "guests"),
+          site,
         });
         const cur = r.currency as CurrencyCode;
+        const where = multi ? { site: siteOut(r.site) } : {};
         return r.options.length
           ? {
+              ...where,
               available: true,
               check_in: r.checkIn,
               check_out: r.checkOut,
@@ -486,6 +549,7 @@ export async function handleBookingTool(
               check_out_time: r.checkOutTime,
             }
           : {
+              ...where,
               available: false,
               reason: r.reason ?? "fully_booked",
               alternatives: r.alternatives.map((a) => ({
@@ -504,12 +568,15 @@ export async function handleBookingTool(
           guests: int(input.guests, "guests"),
           customerName: input.customer_name ? str(input.customer_name) : undefined,
           notes: input.notes ? str(input.notes) : undefined,
+          site,
         });
+        const where = multi ? { site: siteOut(r.site) } : {};
         return r.ok
-          ? { held: true, booking_id: r.booking.id, summary: summary(r.booking), expires_at: r.booking.holdExpiresAt }
+          ? { held: true, booking_id: r.booking.id, ...where, summary: summary(r.booking, multi, ctx.locationId), expires_at: r.booking.holdExpiresAt }
           : {
               held: false,
               reason: r.reason,
+              ...where,
               ...(r.missing ? { missing: r.missing } : {}),
               alternatives: r.alternatives.map(stayAlternative),
             };
@@ -521,7 +588,7 @@ export async function handleBookingTool(
           guests: input.guests != null ? int(input.guests, "guests") : undefined,
         });
         return r.ok
-          ? { rescheduled: true, booking_id: r.booking.id, status: r.booking.status, summary: summary(r.booking) }
+          ? { rescheduled: true, booking_id: r.booking.id, status: r.booking.status, summary: summary(r.booking, multi, ctx.locationId) }
           : {
               rescheduled: false,
               reason: r.reason,
@@ -532,12 +599,12 @@ export async function handleBookingTool(
       case "confirm_booking": {
         const r = await service.confirmBooking(ctx, str(input.booking_id));
         return r.ok
-          ? { confirmed: r.booking.status === "confirmed", status: r.booking.status, summary: summary(r.booking) }
+          ? { confirmed: r.booking.status === "confirmed", status: r.booking.status, summary: summary(r.booking, multi, ctx.locationId) }
           : { confirmed: false, reason: r.reason };
       }
       case "list_my_bookings": {
         const list = await service.listMyBookings(ctx);
-        return { bookings: list.map((b) => ({ booking_id: b.id, status: b.status, ...summary(b) })) };
+        return { bookings: list.map((b) => ({ booking_id: b.id, status: b.status, ...summary(b, multi, ctx.locationId) })) };
       }
       case "reschedule_booking": {
         const r = await service.rescheduleBooking(ctx, str(input.booking_id), {
@@ -546,7 +613,7 @@ export async function handleBookingTool(
           partySize: input.party_size != null ? int(input.party_size) : undefined,
         });
         return r.ok
-          ? { rescheduled: true, booking_id: r.booking.id, status: r.booking.status, summary: summary(r.booking) }
+          ? { rescheduled: true, booking_id: r.booking.id, status: r.booking.status, summary: summary(r.booking, multi, ctx.locationId) }
           : {
               rescheduled: false,
               reason: r.reason,
@@ -557,7 +624,7 @@ export async function handleBookingTool(
       case "cancel_booking": {
         const r = await service.cancelBooking(ctx, str(input.booking_id));
         return r.ok
-          ? { cancelled: true, summary: summary(r.booking) }
+          ? { cancelled: true, summary: summary(r.booking, multi, ctx.locationId) }
           : { cancelled: false, reason: r.reason, ...(r.cutoffMinutes ? { cutoff_minutes: r.cutoffMinutes } : {}) };
       }
       case "save_customer_contact": {
@@ -580,13 +647,13 @@ export async function handleBookingTool(
         return { saved: true, name: r.contact.name, phone: r.contact.phone, email: r.contact.email };
       }
       case "search_business_info": {
-        if (!services.knowledge) return { error: "unknown_tool", message: `Tool desconocido: ${name}` };
+        if (!extra.knowledge) return { error: "unknown_tool", message: `Tool desconocido: ${name}` };
         const query = str(input.query);
         if (query.length > MAX_KNOWLEDGE_QUERY) {
           throw new BookingError("invalid_input", `query debe tener ${MAX_KNOWLEDGE_QUERY} caracteres o menos`);
         }
         // negocio y sitio salen del contexto; la búsqueda sanea los términos y filtra por RLS y por sitio
-        const found = await services.knowledge.search(ctx.tenantId, ctx.locationId, query);
+        const found = await extra.knowledge.search(ctx.tenantId, ctx.locationId, query);
         return found.length ? { passages: found.map((p) => ({ source: p.source, text: p.text })) } : { passages: [], note: NO_KNOWLEDGE_NOTE };
       }
       case "get_menu":
@@ -594,17 +661,17 @@ export async function handleBookingTool(
       case "confirm_order":
       case "get_order_status":
       case "cancel_order": {
-        if (!services.orders) return { error: "unknown_tool", message: `Tool desconocido: ${name}` };
-        return await handleOrderTool(services.orders, ctx, name, input);
+        if (!extra.orders) return { error: "unknown_tool", message: `Tool desconocido: ${name}` };
+        return await handleOrderTool(extra.orders, ctx, name, input);
       }
       case "request_email_code": {
-        if (!services.emailCodes) return { error: "unknown_tool", message: `Tool desconocido: ${name}` };
-        const r = await services.emailCodes.requestCode(ctx, str(input.email));
+        if (!extra.emailCodes) return { error: "unknown_tool", message: `Tool desconocido: ${name}` };
+        const r = await extra.emailCodes.requestCode(ctx, str(input.email));
         return r.ok ? { sent: true, email: r.email } : { sent: false, reason: r.reason };
       }
       case "verify_email_code": {
-        if (!services.emailCodes) return { error: "unknown_tool", message: `Tool desconocido: ${name}` };
-        const r = await services.emailCodes.verifyCode(ctx, str(input.code));
+        if (!extra.emailCodes) return { error: "unknown_tool", message: `Tool desconocido: ${name}` };
+        const r = await extra.emailCodes.verifyCode(ctx, str(input.code));
         return r.ok
           ? { verified: true, email: r.email }
           : { verified: false, reason: r.reason, ...(r.attemptsLeft != null ? { attempts_left: r.attemptsLeft } : {}) };
@@ -794,8 +861,12 @@ function summary(b: {
   unitPrice?: number;
   totalPrice?: number;
   currency?: string;
-}) {
+  site?: { id?: string; name: string };
+}, withSite = false, conversationSite?: string) {
+  // una reserva de otro sitio siempre nombra su sitio (aunque ningún hermano tenga clave de chat)
+  const elsewhere = !!b.site?.id && !!conversationSite && b.site.id !== conversationSite;
   return {
+    ...((withSite || elsewhere) && b.site ? { site: b.site.name } : {}),
     service: b.serviceName,
     date: b.date,
     time: b.time,
@@ -822,6 +893,21 @@ function summary(b: {
 /** Un monto formateado en la moneda del negocio; sin precio, "sin precio". */
 function money(amount: number | null, currency: CurrencyCode): string {
   return amount == null ? "sin precio" : formatMoney(amount, currency);
+}
+
+/**
+ * El sitio como lo ve el modelo: su clave pública, nombre y dirección. La zona horaria solo si no es la de la
+ * conversación (entonces las horas son locales de ese sitio).
+ */
+function siteForModel(i: SiteInfo, ownTimezone?: string) {
+  return {
+    ...(i.slug ? { key: i.slug } : {}),
+    name: i.publicName,
+    ...(i.address ? { address: i.address } : {}),
+    ...(ownTimezone === undefined || i.timezone !== ownTimezone
+      ? { timezone: i.timezone, note: "Las horas son locales de este sitio." }
+      : {}),
+  };
 }
 
 function stayAlternative(a: { checkIn: string; checkOut: string; nights: number }) {

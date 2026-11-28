@@ -18,6 +18,7 @@ import { buildServer } from "../apps/api/dist/server.js";
 import { fichaRule } from "./ficha-rule.mjs";
 import { knowledgeRule } from "./knowledge-rule.mjs";
 import { orderRule } from "./order-rule.mjs";
+import { siteRule } from "./site-rule.mjs";
 
 export const E2E_PORT = Number(process.env.E2E_PORT ?? 4319);
 export const E2E_FIXTURE_PORT = Number(process.env.E2E_FIXTURE_PORT ?? 4320); // página local que lee el e2e de la base de conocimiento
@@ -143,6 +144,12 @@ const llm = async (params, opts) => {
   if (orderStep) {
     if ("text" in orderStep) return text(orderStep.text);
     return reply([{ type: "tool_use", id: `toolu_e2e_${++seq}`, name: orderStep.tool.name, input: orderStep.tool.input }], "tool_use");
+  }
+  // reservar en otro sitio de la empresa (Aurora Norte) desde el chat de Providencia, con el parámetro `site`
+  const siteStep = siteRule(params, askedText);
+  if (siteStep) {
+    if ("text" in siteStep) return text(siteStep.text);
+    return reply([{ type: "tool_use", id: `toolu_e2e_${++seq}`, name: siteStep.tool.name, input: siteStep.tool.input }], "tool_use");
   }
   // ficha del sitio y notas de la empresa: repite lo que recibió en el prompt de sistema
   const fichaStep = fichaRule(params, askedText);

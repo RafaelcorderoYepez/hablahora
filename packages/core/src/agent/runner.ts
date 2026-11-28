@@ -19,7 +19,7 @@ import type { EmailCodeService } from "../customers/email-code.js";
 import type { KnowledgeService } from "../knowledge/service.js";
 import type { OrderService } from "../orders/service.js";
 import { formatMoney, type CurrencyCode, type OrderSettings } from "@hablahora/contracts";
-import { dateContextLine, emailCodeTools, handleBookingTool, orderTools, saveCustomerContactTool, searchBusinessInfoTool, toolsForModel } from "./tools.js";
+import { dateContextLine, emailCodeTools, handleBookingTool, orderTools, saveCustomerContactTool, searchBusinessInfoTool, siteKeysFor, toolsForModel, withSiteParam } from "./tools.js";
 import { recordLlmCall, recordToolCall } from "./trace.js";
 
 /**
@@ -161,8 +161,10 @@ export class AgentRunner {
     const flush = async () => {
       for (const m of pending.splice(0)) await this.persist(conv, m, "system");
     };
+    // las claves de sitio (otros sitios con chat) también se deciden una vez por turno, con el prompt
+    const siteKeys = siteKeysFor(settings);
     const tools = [
-      ...toolsForModel(settings.bookingModel),
+      ...withSiteParam(toolsForModel(settings.bookingModel), siteKeys),
       ...(conv.channel === "web" ? [saveCustomerContactTool] : []),
       ...(conv.channel === "web" && this.opts.emailCodes ? emailCodeTools : []),
       ...(hasKnowledge ? [searchBusinessInfoTool] : []),
@@ -219,7 +221,7 @@ export class AgentRunner {
       for (const use of toolUses) {
         emit({ type: "tool", name: use.name });
         const toolStarted = performance.now();
-        const result = await this.runTool(conv, ctx, use, emit);
+        const result = await this.runTool(conv, ctx, use, emit, siteKeys.length ? { timezone: settings.timezone } : undefined);
         await withTenant(this.opts.db, conv.tenantId, (tx) =>
           recordToolCall(tx, {
             tenantId: conv.tenantId,
@@ -312,6 +314,7 @@ export class AgentRunner {
     ctx: ConversationContext,
     use: Anthropic.ToolUseBlock,
     emit: (event: AgentEvent) => void,
+    sites?: { timezone: string },
   ): Promise<Anthropic.ToolResultBlockParam> {
     try {
       let result: unknown;
@@ -326,6 +329,7 @@ export class AgentRunner {
           emailCodes: this.opts.emailCodes,
           knowledge: this.opts.knowledge,
           orders: this.opts.orders,
+          sites,
         });
       }
       const isError = typeof result === "object" && result !== null && "error" in result;
@@ -416,8 +420,10 @@ ${present.map(([k, v]) => `- ${k}: ${v}`).join("\n")}`);
     const base = this.opts.chatPublicURL?.replace(/\/+$/, "");
     const siblings = s.siblings ?? [];
     if (siblings.length) {
+      const bookable = siteKeysFor(s).length > 0;
       const lines = siblings.map((o) => {
         const parts = [
+          o.chatSlug && `site: ${o.chatSlug}`,
           clean(o.address) && `Dirección: ${clean(o.address)}`,
           clean(o.phone) && `Teléfono: ${clean(o.phone)}`,
           o.chatSlug && base && `Chat: ${base}/${o.chatSlug}`,
@@ -426,7 +432,7 @@ ${present.map(([k, v]) => `- ${k}: ${v}`).join("\n")}`);
       });
       blocks.push(`Otros sitios de la empresa:
 ${lines.join("\n")}
-Tú atiendes solo ESTE sitio: tus herramientas reservan y consultan disponibilidad únicamente aquí. Si el cliente pide algo que este sitio no ofrece o le queda más cerca otro sitio, puedes informarle de ese sitio y darle su enlace de chat, pero no reserves, muevas ni consultes disponibilidad de otro sitio, ni prometas que lo harás.`);
+${bookable ? this.siteRules(s) : "Tú atiendes solo ESTE sitio: tus herramientas reservan y consultan disponibilidad únicamente aquí. Si el cliente pide algo que este sitio no ofrece o le queda más cerca otro sitio, puedes informarle de ese sitio y darle su enlace de chat, pero no reserves, muevas ni consultes disponibilidad de otro sitio, ni prometas que lo harás."}`);
     }
 
     if (clean(s.companyInstructions)) {
@@ -438,6 +444,22 @@ ${clean(s.companyInstructions)}`);
 ${clean(s.companyInstructionsEn)}`);
     }
     return blocks.length ? `${blocks.join("\n\n")}\n\n` : "";
+  }
+
+  /**
+   * Reglas para reservar en otro sitio de la empresa (solo si hay hermanos con clave `site`). El parámetro
+   * `site` de las herramientas solo admite esas claves (y la de este sitio): el servidor lo vuelve a validar.
+   */
+  private siteRules(s: AgentSettings): string {
+    const stay = s.bookingModel === "stay";
+    const tools = stay ? "list_services, check_stay_availability y hold_stay" : "list_services, check_availability y hold_slot";
+    return `Tú atiendes este sitio, pero también puedes reservar en los otros sitios de la lista que traen una clave "site": pasa esa clave en el parámetro \`site\` de ${tools} (sin \`site\` se usa este sitio).
+- Usa solo las claves de la lista; nunca inventes una ni uses la de un sitio que no aparece. Si el cliente nombra un sitio que no está en la lista, dile que no puedes reservar ahí.
+- Los servicios${stay ? " y habitaciones" : ", profesionales y mesas"} son de cada sitio: consulta list_services con la clave del sitio elegido y usa la misma clave en todo el proceso (disponibilidad y apartado). Nunca mezcles ids de un sitio con otro.
+- Confirmar, mover y cancelar usan el id de la reserva y no llevan \`site\`: la reserva se queda en su sitio. list_my_bookings muestra las reservas de todos los sitios, cada una con el suyo.
+- El resumen antes de confirmar nombra el sitio, su dirección y la hora local. Si el horario o la zona horaria del sitio elegido son distintos, di que las horas son locales de ese sitio (el resultado de la herramienta trae su zona horaria cuando es distinta).
+- Los pedidos y la consulta de la información cargada por el negocio siguen siendo solo de ESTE sitio (y de la empresa): no tomes pedidos para otro sitio; en ese caso da su enlace de chat. Un sitio de la lista sin clave solo puedes informarlo y darle su enlace.
+- No ofrezcas otro sitio por tu cuenta ni busques disponibilidad en varios sitios si el cliente no lo pidió.`;
   }
 
   /**

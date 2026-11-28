@@ -90,6 +90,43 @@ precio por noche, total y horas de entrada y salida, o el motivo y fechas altern
 (aparta una habitación), `reschedule_stay` (cambia las fechas en un paso) y las compartidas
 (`list_services`, `save_customer_contact`, `confirm_booking`, `list_my_bookings`, `cancel_booking`).
 
+### Reservar en otro sitio desde el chat
+
+Un cliente que conversa en el chat del sitio A puede consultar disponibilidad, apartar, confirmar, ver, mover y cancelar
+reservas en el sitio B de la **misma empresa**, en los tres modelos (profesionales, mesas y estadías).
+
+- **Cómo:** `list_services`, `check_availability`, `hold_slot`, `check_stay_availability` y `hold_stay` aceptan un `site`
+  opcional: la clave pública del sitio (su enlace de chat, `web_chat_slug`). Su `enum` se arma en cada turno con los sitios
+  hermanos con chat habilitado y enlace, más el propio; el prompt lista cada sitio con su clave. Sin `site` se usa el sitio
+  de la conversación. `confirm_booking`, `reschedule_booking`/`reschedule_stay` y `cancel_booking` usan el id de la reserva
+  (que ya trae su sitio) y `list_my_bookings` muestra las reservas del cliente en **todos** los sitios, cada una con el suyo.
+  Los resultados nombran el sitio (clave, nombre, dirección) y, si su zona horaria no es la de la conversación, la traen y
+  avisan que las horas son locales de ese sitio.
+- **Seguridad:** el servidor vuelve a validar la clave (`BookingService.resolveSite`): solo sitios de la propia empresa (RLS)
+  con el chat habilitado; una clave inventada, de otra empresa, de un sitio con el chat apagado o un id dan el mismo error
+  (`site_not_found`, mismo mensaje). Ninguna herramienta recibe ids de sitio, de negocio ni teléfono. Un negocio de un solo
+  sitio no tiene el parámetro: sus herramientas y su prompt no cambian.
+- **Dónde queda cada cosa:** la reserva aparece en la agenda del sitio B (y en la lista de reservas de la consola), y se
+  avisa por correo a los administradores nombrando ese sitio; la conversación sigue en la bandeja del sitio A. Los servicios,
+  profesionales, mesas y habitaciones son de cada sitio (sus ids no se mezclan). Los profesionales que atienden en los dos
+  comparten disponibilidad (la restricción `EXCLUDE` impide la doble reserva entre sitios). El tope de apartados vivos es de
+  la conversación, no del sitio.
+- **Límites:** los **pedidos** y la base de conocimiento siguen siendo del sitio de la conversación; el agente no propone otro
+  sitio por su cuenta ni busca disponibilidad en varios a la vez; no hay conversión de zonas horarias (se muestra la hora local
+  del sitio elegido); solo sitios con el chat habilitado; WhatsApp no tiene nada específico.
+
+**Límites conocidos:**
+- El email del registro del cliente no está verificado cuando lo guarda `save_customer_contact`, y `ownedCustomerIds` une los
+  registros por email verificado: quien escribe el email de otra persona en su registro expone las reservas de ese registro al
+  dueño del email cuando este lo verifique (ya ocurría antes; ahora alcanza a todos los sitios). Quien abusa solo expone sus
+  propias reservas.
+- El tope de ritmo (`pacing_max_covers`) se serializa por sitio: dos apartados simultáneos sobre un recurso compartido desde
+  dos sitios podrían pasarse un poco del tope (la `EXCLUDE` sigue impidiendo reservar dos veces la misma hora).
+- El prompt del sistema cambia si un hermano enciende o apaga su chat a mitad de una conversación (lo cubre la red de seguridad
+  `drop_block`, igual que con conocimiento y pedidos).
+- Las métricas cuentan una conversación "con reserva" por conversación, aunque la reserva sea de otro sitio; la ocupación por
+  sitio usa `location_id` y es correcta.
+
 ## Flujo de un mensaje de WhatsApp
 
 ```
@@ -221,9 +258,8 @@ sitio" (no cambia con el selector de sitio; solo la edita `merchant_admin`). Por
   todos los sitios. Se mandan en el mismo parche pero valen para toda la empresa (solo `merchant_admin` escribe). El agente
   las lee antes de las notas del sitio; las de inglés siguen la misma regla de las notas del sitio.
 - **Otros sitios de la empresa**: si hay más de un sitio, el agente conoce a los otros con el chat activo (nombre público,
-  dirección, teléfono y enlace `CHAT_PUBLIC_URL/slug`). Atiende solo el suyo: puede informar de otro sitio y dar su enlace,
-  pero no reserva ni consulta disponibilidad allí (las herramientas están atadas al sitio de la conversación). Un sitio de
-  otra empresa nunca aparece (RLS), y no se comparten datos de clientes ni de reservas.
+  dirección, teléfono y enlace `CHAT_PUBLIC_URL/slug`) y puede reservar en ellos (ver "Reservar en otro sitio desde el chat").
+  Un sitio de otra empresa nunca aparece (RLS), y no se comparten datos de clientes ni de reservas.
 
 **Restaurantes (rubros con mesas).** Un negocio cuyo rubro reserva por mesas ve **Mesas** donde otro ve
 Equipo: cada mesa tiene capacidad mínima y máxima, los sitios donde está y los servicios que atiende,

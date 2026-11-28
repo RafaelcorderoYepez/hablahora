@@ -546,3 +546,134 @@ describe("servicios y políticas del negocio de alojamiento", () => {
 });
 
 const base = { slotIntervalMin: 15 as const, minLeadTimeMin: 120, maxAdvanceDays: 365, cancelCutoffMin: 2880, autoConfirm: true, maxPartySize: 4, pacingMaxCovers: null };
+
+describe("reservar una estadía en otro sitio de la empresa desde la conversación de este", () => {
+  const NORTE = `hotel-norte-${randomUUID().slice(0, 8)}`;
+  let norte: { locationId: string; doble: string };
+
+  beforeAll(async () => {
+    // segundo sitio del hotel: una copia de un tipo "Doble" con una habitación, política propia y chat encendido
+    await admin.query("UPDATE locations SET chat_enabled = true WHERE id = $1", [hotel.locationId]);
+    const [loc] = await q(
+      `INSERT INTO locations (tenant_id, name, public_name, address, timezone, web_chat_slug, chat_enabled)
+       VALUES ($1, 'Norte', 'Hotel Norte', 'Av. Norte 100', $2, $3, true) RETURNING id`,
+      [hotel.tenantId, SCL, NORTE],
+    );
+    await admin.query(
+      `INSERT INTO booking_policies SELECT (jsonb_populate_record(null::booking_policies,
+         to_jsonb(p) || jsonb_build_object('id', gen_random_uuid(), 'location_id', $2::uuid))).*
+         FROM booking_policies p WHERE p.location_id = $1 AND p.service_id IS NULL`,
+      [hotel.locationId, loc.id],
+    );
+    const [svcRow] = await q(
+      `INSERT INTO services SELECT (jsonb_populate_record(null::services,
+         to_jsonb(s) || jsonb_build_object('id', gen_random_uuid(), 'location_id', $2::uuid))).*
+         FROM services s WHERE s.id = $1 RETURNING id`,
+      [type.Doble, loc.id],
+    );
+    const [room] = await q(
+      `INSERT INTO resources SELECT (jsonb_populate_record(null::resources,
+         to_jsonb(r) || jsonb_build_object('id', gen_random_uuid(), 'location_id', $2::uuid, 'name', 'Norte 1'))).*
+         FROM resources r WHERE r.id = $1 RETURNING id`,
+      [rooms["Doble 1"], loc.id],
+    );
+    await admin.query("INSERT INTO service_resources (service_id, resource_id, tenant_id) VALUES ($1, $2, $3)", [svcRow.id, room.id, hotel.tenantId]);
+    await admin.query("UPDATE services SET price = 70000 WHERE id = $1", [svcRow.id]);
+    norte = { locationId: loc.id, doble: svcRow.id };
+  });
+
+  beforeEach(async () => {
+    await admin.query("UPDATE services SET price = 70000, buffer_after_min = 0 WHERE id = $1", [norte.doble]);
+  });
+
+  const inNorte = (phone: string, conv: string) => ({ site: NORTE, serviceId: norte.doble, checkIn: "2026-12-10", checkOut: "2026-12-12", guests: 2, phone, conv });
+
+  it("catálogo, disponibilidad y apartado del otro sitio; la reserva queda en B con la conversación de A", async () => {
+    const conv = randomUUID();
+    const c = ctx("+56955550001", conv);
+    expect((await svc.listStayCatalog(c, NORTE)).map((i) => i.service.id)).toEqual([norte.doble]);
+    expect((await svc.listStayCatalog(c)).map((i) => i.service.id)).not.toContain(norte.doble);
+
+    const av = await svc.checkStayAvailability(c, { site: NORTE, serviceId: norte.doble, checkIn: "2026-12-10", checkOut: "2026-12-12", guests: 2 });
+    expect(av).toMatchObject({ site: { id: norte.locationId, publicName: "Hotel Norte", address: "Av. Norte 100", slug: NORTE, timezone: SCL }, nights: 2, pricePerNight: 70000, totalPrice: 140000 });
+    expect(av.options.map((o) => o.name)).toEqual(["Norte 1"]);
+    // el tipo de un sitio no se pide con el sitio equivocado
+    await expect(svc.checkStayAvailability(c, { serviceId: norte.doble, checkIn: "2026-12-10", checkOut: "2026-12-12", guests: 2 })).rejects.toMatchObject({ code: "service_not_found" });
+
+    const held = await svc.holdStay(c, { site: NORTE, serviceId: norte.doble, checkIn: "2026-12-10", checkOut: "2026-12-12", guests: 2 });
+    expect(held).toMatchObject({ ok: true, site: { slug: NORTE }, booking: { nights: 2, unitPrice: 70000, totalPrice: 140000, site: { name: "Hotel Norte", slug: NORTE } } });
+    if (!held.ok) return;
+    expect(await q("SELECT location_id, conversation_id FROM bookings WHERE id = $1", [held.booking.id])).toEqual([
+      { location_id: norte.locationId, conversation_id: conv },
+    ]);
+    expect(await svc.confirmBooking(c, held.booking.id)).toMatchObject({ ok: true, booking: { site: { slug: NORTE } } });
+  });
+
+  it("mover la estadía de B desde la conversación de A la deja en B; cancelar también funciona", async () => {
+    const conv = randomUUID();
+    const c = ctx("+56955550002", conv);
+    const held = await svc.holdStay(c, { site: NORTE, serviceId: norte.doble, checkIn: "2026-12-10", checkOut: "2026-12-12", guests: 2 });
+    if (!held.ok) throw new Error("no apartó");
+    await svc.confirmBooking(c, held.booking.id);
+    const moved = await svc.rescheduleStay(c, held.booking.id, { checkIn: "2026-12-14", checkOut: "2026-12-17" });
+    expect(moved).toMatchObject({ ok: true, booking: { nights: 3, unitPrice: 70000, site: { slug: NORTE } } });
+    if (!moved.ok) return;
+    expect(await q("SELECT location_id, status FROM bookings WHERE id = $1", [moved.booking.id])).toEqual([
+      { location_id: norte.locationId, status: "confirmed" },
+    ]);
+    expect(await q("SELECT status FROM bookings WHERE id = $1", [held.booking.id])).toEqual([{ status: "cancelled" }]);
+    expect(await svc.cancelBooking(c, moved.booking.id)).toMatchObject({ ok: true, booking: { status: "cancelled" } });
+  });
+
+  it("mis reservas junta las estadías de los dos sitios", async () => {
+    const c = ctx("+56955550003", randomUUID());
+    expect((await svc.holdStay(c, { serviceId: type.Doble, checkIn: "2026-12-20", checkOut: "2026-12-21", guests: 2 })).ok).toBe(true);
+    expect((await svc.holdStay(c, { site: NORTE, serviceId: norte.doble, checkIn: "2026-12-22", checkOut: "2026-12-23", guests: 2 })).ok).toBe(true);
+    const mine = await svc.listMyBookings(c);
+    expect(mine.map((m) => m.site.slug)).toEqual([expect.any(String), NORTE]);
+    expect(mine[0].site.slug).not.toBe(NORTE);
+  });
+
+  it("otro cliente no puede confirmar, cancelar ni mover la estadía de B", async () => {
+    const c = ctx("+56955550004", randomUUID());
+    const held = await svc.holdStay(c, { site: NORTE, serviceId: norte.doble, checkIn: "2026-12-10", checkOut: "2026-12-12", guests: 2 });
+    if (!held.ok) throw new Error("no apartó");
+    await svc.confirmBooking(c, held.booking.id);
+    const other = ctx("+56955559999", randomUUID());
+    expect(await svc.confirmBooking(other, held.booking.id)).toEqual({ ok: false, reason: "not_found" });
+    expect(await svc.cancelBooking(other, held.booking.id)).toEqual({ ok: false, reason: "not_found" });
+    expect(await svc.rescheduleStay(other, held.booking.id, { checkIn: "2026-12-14", checkOut: "2026-12-16" })).toMatchObject({ ok: false, reason: "not_found" });
+    expect(await q("SELECT status FROM bookings WHERE id = $1", [held.booking.id])).toEqual([{ status: "confirmed" }]);
+  });
+
+  it("el tope de apartados de la conversación cuenta los dos sitios", async () => {
+    const conv = randomUUID();
+    const c = ctx("+56955550005", conv);
+    for (let i = 0; i < 2; i++) {
+      expect((await svc.holdStay(c, { serviceId: type.Doble, checkIn: `2026-12-${10 + i * 3}`, checkOut: `2026-12-${11 + i * 3}`, guests: 2 })).ok).toBe(true);
+      expect((await svc.holdStay(c, { site: NORTE, serviceId: norte.doble, checkIn: `2026-12-${10 + i * 3}`, checkOut: `2026-12-${11 + i * 3}`, guests: 2 })).ok).toBe(true);
+    }
+    expect(await svc.holdStay(c, { site: NORTE, serviceId: norte.doble, checkIn: "2026-12-25", checkOut: "2026-12-26", guests: 2 })).toMatchObject({ ok: false, reason: "too_many_holds" });
+    expect(await svc.holdStay(c, { serviceId: type.Doble, checkIn: "2026-12-25", checkOut: "2026-12-26", guests: 2 })).toMatchObject({ ok: false, reason: "too_many_holds" });
+  });
+
+  it("clave de otra empresa o de un sitio con el chat apagado: site_not_found igual", async () => {
+    const c = ctx("+56955550006", randomUUID());
+    await admin.query("UPDATE locations SET chat_enabled = false WHERE id = $1", [norte.locationId]);
+    const [other] = await q("SELECT web_chat_slug FROM locations WHERE tenant_id = $1", [salon.tenantId]);
+    const msgs = new Set<string>();
+    try {
+      for (const site of [NORTE, other.web_chat_slug, "no-existe"]) {
+        const err = await svc
+          .holdStay(c, { site, serviceId: norte.doble, checkIn: "2026-12-10", checkOut: "2026-12-12", guests: 2 })
+          .then(() => null, (e) => e);
+        expect(err).toBeInstanceOf(BookingError);
+        expect(err.code).toBe("site_not_found");
+        msgs.add(err.message);
+      }
+    } finally {
+      await admin.query("UPDATE locations SET chat_enabled = true WHERE id = $1", [norte.locationId]);
+    }
+    expect(msgs.size).toBe(1);
+  });
+});

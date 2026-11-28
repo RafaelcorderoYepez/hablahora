@@ -35,8 +35,16 @@ adelantó por decisión propia** (rama `feature/pedidos`, plan aprobado aparte; 
 - **Monolito modular en TypeScript + PostgreSQL.** Separar servicios solo cuando un módulo lo justifique.
 - **Multitenancy con RLS forzado.** Todo acceso pasa por `withTenant()`; la app usa
   un rol sin `BYPASSRLS`. `tenant_id` en todas las tablas.
-- **El LLM nunca recibe ni elige tenant, sucursal ni teléfono.** Los arma el webhook
-  (`resolve_wa_location` + número que escribe) en `ConversationContext`.
+- **El LLM nunca recibe ni elige tenant ni teléfono; el sitio, solo entre los de su propia empresa.** El tenant, el sitio de
+  la conversación y el teléfono los arma el webhook (`resolve_wa_location` + número que escribe) en `ConversationContext`.
+  Única excepción acotada: para reservar en otro sitio de la misma empresa, cinco herramientas (`list_services`,
+  `check_availability`, `hold_slot`, `check_stay_availability`, `hold_stay`) aceptan un `site` opcional: la clave pública
+  del sitio (`web_chat_slug`), nunca un id. El `enum` del esquema se arma **en cada turno** con los sitios hermanos con chat
+  habilitado y enlace (más el propio), así que el modelo no puede escribir una clave fuera de la lista, y el servidor la
+  vuelve a validar (`BookingService.resolveSite`: bajo RLS, chat habilitado, error uniforme `site_not_found`). Sin hermanos
+  no existe el parámetro y las herramientas y el prompt son idénticos a los de un negocio de un solo sitio. Confirmar,
+  mover y cancelar no llevan `site` (actúan sobre el id de la reserva, que ya trae su sitio). Un parámetro nuevo de sitio,
+  negocio o teléfono en otra herramienta rompe esta regla (lo vigila `ficha-sitios.test.ts`).
 - **La lógica de negocio vive en el backend.** El modelo decide qué hacer; disponibilidad,
   validaciones y totales los calcula el código y se exponen como tools.
 - **Sin doble reserva por construcción:** restricción `EXCLUDE` en `booking_resources`.
@@ -225,8 +233,10 @@ Detalle en el README ("Base de conocimiento"). Lo que no se rompe:
   (Negocio), no repetidos dentro de las notas del agente. Lo común a toda la empresa va en las **notas de la empresa** (Agente → "Para
   todos los sitios"); las notas del sitio son solo para lo que vale ahí.
 - Todos estos textos son libres y en el idioma del negocio: no hay versión en inglés de la ficha, el agente traduce al hablar.
-- El agente atiende solo el sitio de la conversación: puede informar de otros sitios y dar su enlace, pero sus herramientas nunca
-  reservan ni consultan disponibilidad en otro sitio. Un sitio de otra empresa nunca llega al prompt (RLS).
+- El agente atiende el sitio de la conversación: puede informar de otros sitios y dar su enlace, y **para reservas** (consultar
+  disponibilidad, apartar, confirmar, ver, mover y cancelar) también puede operar en otro sitio de la lista con su `site`
+  (ver la regla de arquitectura). **No** para pedidos ni para la base de conocimiento: esos siguen siendo del sitio de la
+  conversación (y de la empresa). Un sitio de otra empresa nunca llega al prompt (RLS).
 - Un campo nuevo de la ficha toca: migración, `Business`/`BusinessPatch`, `getBusiness`/`updateBusiness`, `getAgentSettings`,
   el bloque "Datos del sitio" del prompt, la tarjeta de Negocio (es/en) y sus tests.
 

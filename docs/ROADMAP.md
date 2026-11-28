@@ -39,6 +39,8 @@ primeros clientes y empezar por ese.
   sitio o para toda la empresa, página Conocimiento y tool `search_business_info` (README, "Base de conocimiento").
   Sigue fuera de alcance: embeddings y búsqueda por sentido, Google Drive privado (OAuth), OCR de PDF escaneados,
   guardar los archivos originales, varias instancias del servidor (pg-boss) y resúmenes/audios/preguntas guiadas.
+- ~~Reservar en otra sucursal desde el chat de un sitio~~ — hecha (README, "Reservar en otro sitio desde el chat"). Sigue fuera de
+  alcance: pedidos entre sitios, sugerir otro sitio cuando el primero está lleno (búsqueda entre sitios) y conversión de zonas horarias.
 - Imagen de fondo propia en el chat, cuando un cliente la pida (el fondo teñido y las texturas van
   en H7a parte 4).
 - Equivalente en pesos del costo del modelo en la plataforma, cuando los planes tengan precio.
