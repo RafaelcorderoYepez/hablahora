@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 /** La regla del LLM simulado de los e2e para pedidos (la usa e2e/server.mjs). */
-const { orderRule, ORDER_MARK, ORDER_CONTACT } = (await import(new URL("../../../e2e/order-rule.mjs", import.meta.url).href)) as {
+const { orderRule, ORDER_MARK, ORDER_CONTACT, ORDER_TABLE, ORDER_ADDRESS } = (await import(new URL("../../../e2e/order-rule.mjs", import.meta.url).href)) as {
   orderRule: (params: unknown, asked: string) => { tool?: { name: string; input: any }; text?: string } | null;
   ORDER_MARK: string;
   ORDER_CONTACT: { name: string; phone: string; email: string };
+  ORDER_TABLE: string;
+  ORDER_ADDRESS: string;
 };
 
 const tools = (...names: string[]) => names.map((name) => ({ name }));
@@ -53,6 +55,20 @@ describe("regla de pedidos del LLM de los e2e", () => {
     });
     const afterQuote = [...afterMenu, use("t3", "quote_order"), result("t3", QUOTED)];
     expect(orderRule({ tools: WEB, messages: afterQuote }, "")).toEqual({ text: "Resumen: 1 x Margarita. Total $9.000. ¿Lo confirmo?" });
+  });
+
+  it("las marcas 'mesa' y 'delivery' cotizan a la mesa o con dirección; sin ellas, retiro", () => {
+    const quoteFor = (text: string) => {
+      const msgs = [system(), user(text), use("t2", "get_menu"), result("t2", MENU)];
+      return (orderRule({ tools: WEB, messages: msgs }, "") as { tool: { input: any } }).tool.input;
+    };
+    const dine = quoteFor(`${ORDER_MARK} mesa`);
+    expect(dine).toMatchObject({ type: "dine_in", table_name: ORDER_TABLE });
+    expect(dine.delivery_address).toBeUndefined();
+    const delivery = quoteFor(`Quiero un ${ORDER_MARK} delivery`);
+    expect(delivery).toMatchObject({ type: "delivery", delivery_address: ORDER_ADDRESS });
+    expect(delivery.table_name).toBeUndefined();
+    expect(quoteFor(ORDER_MARK).type).toBe("pickup");
   });
 
   it("en WhatsApp no guarda el contacto (el número ya está probado): empieza por la carta", () => {

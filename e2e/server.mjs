@@ -75,6 +75,24 @@ const trattoria = await createBusiness(
 // el chat arranca apagado: el rubro ya dejó listo lo obligatorio (servicios con mesas, horario y enlace)
 await admin.query(`UPDATE locations SET chat_enabled = true WHERE tenant_id = $1`, [trattoria.tenantId]);
 
+// Carta de ejemplo del restaurante para los e2e de pedidos: una pizza con un grupo de opciones obligatorio
+// ("Tamaño", elige 1). La categoría va antes (por nombre) que la "Postres E2E" que arma el test de la consola,
+// así el LLM simulado (que pide el primer producto de la carta) siempre pide la pizza. Los ajustes de pedidos
+// (activar, tipos, envío) los hace el test desde la consola.
+{
+  const loc = (await admin.query(`SELECT id FROM locations WHERE tenant_id = $1 LIMIT 1`, [trattoria.tenantId])).rows[0].id;
+  const t = trattoria.tenantId;
+  const cat = (await admin.query(`INSERT INTO menu_categories (tenant_id, location_id, name) VALUES ($1, $2, 'Pizzas E2E') RETURNING id`, [t, loc])).rows[0].id;
+  const item = (await admin.query(`INSERT INTO menu_items (tenant_id, location_id, category_id, name, price) VALUES ($1, $2, $3, 'Margarita E2E', 9000) RETURNING id`, [t, loc, cat])).rows[0].id;
+  const group = (
+    await admin.query(`INSERT INTO menu_option_groups (tenant_id, location_id, item_id, name, min_select, max_select) VALUES ($1, $2, $3, 'Tamaño', 1, 1) RETURNING id`, [t, loc, item])
+  ).rows[0].id;
+  await admin.query(
+    `INSERT INTO menu_options (tenant_id, location_id, group_id, name, price_delta, sort_order) VALUES ($1, $2, $3, 'Mediana', 0, 0), ($1, $2, $3, 'Grande', 1500, 1)`,
+    [t, loc, group],
+  );
+}
+
 // Hotel: igual, con el rubro "hotel" (alojamiento: 8 habitaciones en 3 tipos, entrada 15:00, salida 11:00).
 // País US: los precios van en dólares.
 const HOTEL = { name: "Hotel E2E", slug: "hotel-e2e", owner: { email: "elena@hotel-e2e.test", name: "Elena" } };

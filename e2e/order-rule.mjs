@@ -4,8 +4,10 @@
 // resumen con el total del resultado. Cuando el cliente responde "sí": confirm_order y responde con el número que
 // devolvió la herramienta. No decide nada propio: solo repite lo que devuelven las herramientas.
 
-/** frase que activa la regla (en minúsculas) */
+/** frase que activa la regla (en minúsculas); "pedido e2e mesa" y "pedido e2e delivery" cambian el tipo de pedido (retiro por defecto) */
 export const ORDER_MARK = "pedido e2e";
+export const ORDER_TABLE = "Mesa 3"; // una mesa del rubro restaurante sembrado (el motor valida que exista)
+export const ORDER_ADDRESS = "Av. Siempre Viva 742, Providencia";
 export const ORDER_CONTACT = { name: "Cliente Pedido", phone: "+56 9 5555 0177", email: "pedido@cliente.test" };
 
 const textOf = (m) => (Array.isArray(m.content) ? m.content.filter((b) => b.type === "text").map((b) => b.text).join(" ") : String(m.content));
@@ -50,7 +52,14 @@ export function orderRule(params, _askedText) {
       const item = last.data.categories?.[0]?.items?.[0];
       if (!item) return { text: "La carta está vacía." };
       const optionIds = (item.option_groups ?? []).flatMap((g) => (g.options ?? []).slice(0, g.choose_min).map((o) => o.option_id));
-      return tool("quote_order", { type: "pickup", contact_name: ORDER_CONTACT.name, items: [{ item_id: item.item_id, quantity: 1, option_ids: optionIds }] });
+      const kind = mark.text.includes(`${ORDER_MARK} mesa`) ? "dine_in" : mark.text.includes(`${ORDER_MARK} delivery`) ? "delivery" : "pickup";
+      return tool("quote_order", {
+        type: kind,
+        contact_name: ORDER_CONTACT.name,
+        ...(kind === "dine_in" ? { table_name: ORDER_TABLE } : {}),
+        ...(kind === "delivery" ? { delivery_address: ORDER_ADDRESS } : {}),
+        items: [{ item_id: item.item_id, quantity: 1, option_ids: optionIds }],
+      });
     }
     if (last.name === "quote_order") {
       if (!last.data.quoted) return { text: `No pude cotizar el pedido: ${last.data.reason ?? "error"}.` };

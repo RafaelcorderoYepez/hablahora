@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
 import { addDays, CHAT, CONSOLE, nextWednesday, shot, signIn, signInPlatform, USERS } from "./support.js";
 
 // Recorridos completos con datos de prueba y el LLM simulado (solo en local y CI).
@@ -244,6 +244,153 @@ test("pedidos: el restaurante ve Pedidos y Menú y arma su carta; el salón no l
   const salon = await browser.newPage();
   await signIn(salon, USERS.valeria);
   await expect(salon.getByRole("navigation").getByRole("link", { name: /^Pedidos/ })).toHaveCount(0);
+});
+
+// Pedidos de punta a punta: el dueño activa los pedidos, un cliente pide por el chat (el LLM simulado cotiza y confirma con
+// las herramientas) y el dueño mueve los pedidos por el tablero. Comparten el restaurante sembrado y sus ajustes, así que van en orden.
+test.describe.serial("pedidos de punta a punta", () => {
+  const PICKUP = "pedido e2e";
+  const DINE_IN = "pedido e2e mesa";
+  const DELIVERY = "pedido e2e delivery";
+
+  /** El cliente escribe la frase, ve el resumen, responde "sí" y devuelve el número del pedido. */
+  async function placeOrder(browser: Browser, phrase: string, total: string): Promise<number> {
+    const customer = await (await browser.newContext({ locale: "es-MX" })).newPage();
+    await customer.goto(`${CHAT}/trattoria-e2e`);
+    await expect(customer.getByRole("heading", { name: "Trattoria E2E" })).toBeVisible();
+    await customer.getByRole("textbox").fill(`Quiero hacer un ${phrase}`);
+    await customer.getByRole("button", { name: /enviar/i }).click();
+    await expect(customer.getByText(new RegExp(`Resumen: 1 x Margarita E2E.*Total \\${total}`))).toBeVisible({ timeout: 15_000 });
+    await customer.getByRole("textbox").fill("Sí");
+    await customer.getByRole("button", { name: /enviar/i }).click();
+    const done = customer.getByText(/Listo, tu pedido #\d+ quedó confirmado\./);
+    await expect(done).toBeVisible({ timeout: 15_000 });
+    const number = Number((await done.innerText()).match(/#(\d+)/)![1]);
+    await customer.context().close();
+    return number;
+  }
+
+  /** Abre el tablero fresco (sin esperar el sondeo). */
+  async function openBoard(page: Page) {
+    await page.goto(`${CONSOLE}/pedidos`);
+    await expect(page.getByRole("heading", { level: 1, name: "Pedidos" })).toBeVisible();
+  }
+  const column = (page: Page, name: string) => page.getByRole("region", { name: new RegExp(`^${name}`) });
+  const card = (page: Page, n: number) => page.getByRole("article", { name: `Pedido #${n}` });
+
+  test("el dueño activa los pedidos para retiro, mesa y delivery con envío y deja la carta con opciones", async ({ page }) => {
+    await signIn(page, USERS.marco);
+    await openBoard(page);
+
+    // la carta sembrada tiene un producto con grupo de opciones
+    await page.getByRole("navigation").getByRole("link", { name: "Menú" }).click();
+    const pizzas = page.getByRole("region", { name: /Pizzas E2E/ });
+    await expect(pizzas.getByText("Margarita E2E")).toBeVisible();
+    await expect(pizzas.getByText("1 grupo de opciones")).toBeVisible();
+
+    await openBoard(page);
+    await page.getByRole("tab", { name: "Ajustes" }).click();
+    const settings = page.getByRole("tabpanel");
+    const enabled = settings.getByRole("switch", { name: "Tomar pedidos en este sitio" });
+    await enabled.click();
+    await expect(enabled).toBeChecked();
+    await settings.getByRole("checkbox", { name: "Mesa" }).check();
+    await settings.getByRole("checkbox", { name: "Delivery" }).check();
+    await settings.getByLabel("Costo de envío").fill("2.000");
+    await settings.getByRole("button", { name: "Guardar ajustes" }).click();
+    await expect(page.getByText("Guardado.")).toBeVisible();
+
+    // y abre el día
+    const accepting = page.getByRole("switch", { name: "Recibiendo pedidos" });
+    await accepting.click();
+    await expect(page.getByText("Ahora recibes pedidos.")).toBeVisible();
+    await expect(accepting).toBeChecked();
+  });
+
+  test("retiro: el cliente pide por el chat y el dueño lo lleva de Nuevo a Completado", async ({ page, browser }) => {
+    const number = await placeOrder(browser, PICKUP, "$9.000");
+    await signIn(page, USERS.marco);
+    await openBoard(page);
+
+    await expect(column(page, "Nuevos").getByRole("article", { name: `Pedido #${number}` })).toBeVisible();
+    await expect(card(page, number)).toContainText("Retiro");
+    await expect(card(page, number)).toContainText("$9.000");
+
+    await card(page, number).getByRole("button", { name: "Preparar" }).click();
+    await expect(column(page, "En preparación").getByRole("article", { name: `Pedido #${number}` })).toBeVisible();
+    await card(page, number).getByRole("button", { name: "Marcar listo" }).click();
+    await expect(column(page, "Listos").getByRole("article", { name: `Pedido #${number}` })).toBeVisible();
+    await card(page, number).getByRole("button", { name: "Completar" }).click();
+    await expect(card(page, number)).toHaveCount(0);
+
+    // completado: pasa al historial
+    await page.getByRole("tab", { name: "Historial" }).click();
+    await expect(page.getByRole("tabpanel")).toContainText(`#${number}`);
+  });
+
+  test("mesa: el pedido llega con su mesa y el dueño lo cancela con un motivo; delivery: el total incluye el envío", async ({ page, browser }) => {
+    const dineIn = await placeOrder(browser, DINE_IN, "$9.000");
+    const delivery = await placeOrder(browser, DELIVERY, "$11.000");
+    await signIn(page, USERS.marco);
+    await openBoard(page);
+
+    await expect(card(page, dineIn)).toContainText("Mesa 3");
+    await expect(card(page, delivery)).toContainText("Delivery");
+    await expect(card(page, delivery)).toContainText("Av. Siempre Viva 742");
+    await expect(card(page, delivery)).toContainText("$11.000");
+
+    await card(page, dineIn).getByRole("button", { name: "Cancelar pedido" }).click();
+    const sheet = page.getByRole("dialog");
+    // sin motivo no se cancela
+    await sheet.getByRole("button", { name: "Cancelar el pedido" }).click();
+    await expect(sheet.getByText("Indica el motivo de la cancelación.")).toBeVisible();
+    await sheet.getByLabel("Motivo de la cancelación").fill("Se acabó la masa");
+    await sheet.getByRole("button", { name: "Cancelar el pedido" }).click();
+    await expect(card(page, dineIn)).toHaveCount(0);
+    await expect(card(page, delivery)).toBeVisible();
+
+    await page.getByRole("tab", { name: "Historial" }).click();
+    await expect(page.getByRole("tabpanel")).toContainText(`#${dineIn}`);
+
+    // se deja el delivery en curso hasta el final para no dejar pedidos abiertos
+    await page.getByRole("tab", { name: "Tablero" }).click();
+    await card(page, delivery).getByRole("button", { name: "Preparar" }).click();
+    await card(page, delivery).getByRole("button", { name: "Marcar listo" }).click();
+    await card(page, delivery).getByRole("button", { name: "Completar" }).click();
+    await expect(card(page, delivery)).toHaveCount(0);
+  });
+
+  test("con 'Recibiendo pedidos' apagado el agente no toma el pedido", async ({ page, browser }) => {
+    await signIn(page, USERS.marco);
+    await openBoard(page);
+    const accepting = page.getByRole("switch", { name: "Recibiendo pedidos" });
+    await accepting.click();
+    await expect(page.getByText("Pedidos en pausa.")).toBeVisible();
+
+    try {
+      const customer = await (await browser.newContext({ locale: "es-MX" })).newPage();
+      await customer.goto(`${CHAT}/trattoria-e2e`);
+      await customer.getByRole("textbox").fill(`Quiero hacer un ${PICKUP}`);
+      await customer.getByRole("button", { name: /enviar/i }).click();
+      await expect(customer.getByText("No pude cotizar el pedido: orders_not_accepting.")).toBeVisible({ timeout: 15_000 });
+      await expect(customer.getByText(/Resumen:/)).toHaveCount(0);
+      await customer.context().close();
+
+      // y no quedó ningún pedido nuevo en el tablero
+      await openBoard(page);
+      await expect(column(page, "Nuevos").getByRole("article")).toHaveCount(0);
+    } finally {
+      await page.getByRole("switch", { name: "Recibiendo pedidos" }).click();
+      await expect(page.getByText("Ahora recibes pedidos.")).toBeVisible();
+    }
+  });
+
+  test("el salón no ve Pedidos ni Menú", async ({ page }) => {
+    await signIn(page, USERS.valeria);
+    const nav = page.getByRole("navigation");
+    await expect(nav.getByRole("link", { name: /^Pedidos/ })).toHaveCount(0);
+    await expect(nav.getByRole("link", { name: "Menú" })).toHaveCount(0);
+  });
 });
 
 // Un hotel (alojamiento): los recorridos comparten el mismo hotel sembrado, así que van en orden.
