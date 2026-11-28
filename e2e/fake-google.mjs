@@ -38,7 +38,13 @@ export async function startFakeGoogle(port) {
   function listEvents(cal, q) {
     const offset = q.get("pageToken") ? Number(q.get("pageToken")) : 0;
     let items;
-    if (q.get("syncToken")) {
+    const priv = q.get("privateExtendedProperty");
+    if (priv) {
+      // consulta aparte: Google no admite el filtro junto a un syncToken
+      if (q.get("syncToken")) return [400, { error: { code: 400 } }];
+      const [k, ...rest] = priv.split("=");
+      items = [...cal.events.values()].filter((e) => e.status !== "cancelled" && e.extendedProperties?.private?.[k] === rest.join("="));
+    } else if (q.get("syncToken")) {
       if (q.get("timeMin") || q.get("timeMax")) return [400, { error: { code: 400 } }];
       const since = Number(q.get("syncToken").replace("st-", ""));
       if (Number.isNaN(since)) return [410, { error: { code: 410, errors: [{ reason: "fullSyncRequired" }] } }];

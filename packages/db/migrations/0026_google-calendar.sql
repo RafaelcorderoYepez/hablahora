@@ -35,6 +35,11 @@ CREATE TABLE calendar_links (
   -- para que la ventana avance
   full_synced_at timestamptz,
   last_synced_at timestamptz,
+  -- última vez que el espejo atendió este vínculo (acuse, haya habido o no cambios): reparte los lotes de
+  -- calendar_mirror_due de forma justa, el menos atendido primero
+  last_mirrored_at timestamptz,
+  -- última vez que "sincronizar ahora" lo incluyó en su lote (mismo fin: que ninguno quede siempre fuera)
+  last_manual_sync_at timestamptz,
   status         text NOT NULL DEFAULT 'ok' CHECK (status IN ('ok', 'error')),
   last_error     text CHECK (char_length(last_error) <= 500),
   attempts       integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
@@ -142,8 +147,8 @@ $$;
 REVOKE EXECUTE ON FUNCTION calendar_sync_due(timestamptz, integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION calendar_sync_due(timestamptz, integer) TO app_user;
 
--- 8. Vínculos cuyo espejo hay que reconciliar (cada minuto, para los trabajos). Solo ids; la API reparte la carga
---    entre pasadas. Solo cuentas conectadas en buen estado.
+-- 8. Vínculos cuyo espejo hay que reconciliar (cada minuto, para los trabajos). Solo ids; el menos atendido va primero
+--    (last_mirrored_at), así que un lote acotado termina sirviendo a todos. Solo cuentas conectadas en buen estado.
 CREATE FUNCTION calendar_mirror_due(p_limit integer DEFAULT 500)
 RETURNS TABLE (tenant_id uuid, link_id uuid)
 LANGUAGE sql SECURITY DEFINER SET search_path = public AS $$
@@ -151,7 +156,7 @@ LANGUAGE sql SECURITY DEFINER SET search_path = public AS $$
     FROM calendar_links l
     JOIN calendar_connections c ON c.tenant_id = l.tenant_id AND c.status = 'ok'
    WHERE l.status = 'ok' AND l.mirror
-   ORDER BY l.id
+   ORDER BY coalesce(l.last_mirrored_at, 'epoch'::timestamptz), l.id
    LIMIT GREATEST(0, LEAST(p_limit, 2000))
 $$;
 

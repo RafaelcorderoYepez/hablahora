@@ -70,7 +70,7 @@ function ReturnBanner({ returned, reason }: { returned?: "ok" | "error"; reason?
       role={banner.ok ? "status" : "alert"}
       className={`mb-6 flex items-start gap-3 rounded-lg px-4 py-3 text-sm ${banner.ok ? "bg-success-bg text-success" : "bg-danger-bg text-danger"}`}
     >
-      <p className="flex-1 font-semibold">{texts[banner.reason] ?? texts.generic}</p>
+      <p className="flex-1 font-semibold">{Object.hasOwn(texts, banner.reason) ? texts[banner.reason] : texts.generic}</p>
       <button type="button" aria-label={t.integrations.dismiss} onClick={() => setBanner(null)} className="rounded p-0.5 focus-visible:outline-2 focus-visible:outline-accent">
         <X className="h-4 w-4" aria-hidden="true" />
       </button>
@@ -94,12 +94,29 @@ function GoogleSection({ status }: { status: Status }) {
   );
 }
 
+/**
+ * La dirección a la que se navega viene de la API: solo se acepta http(s) (nunca `javascript:` ni `data:`). No se
+ * exige el host de Google porque, fuera de un entorno desplegado, la API puede apuntar a un Google falso.
+ */
+export function isSafeAuthUrl(url: unknown): url is string {
+  if (typeof url !== "string") return false;
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" || u.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
 /** Pide a la API la dirección de Google y va hacia allá. */
 function useConnect() {
   const { t } = useI18n();
   return useMutation({
     mutationFn: () => write<GoogleConnectResult>("POST", `${BASE}/connect`),
-    onSuccess: ({ url }) => window.location.assign(url),
+    onSuccess: ({ url }) => {
+      if (!isSafeAuthUrl(url)) return void toast.error(t.common.genericError);
+      window.location.assign(url);
+    },
     onError: (err) => toast.error(errorText(err, t.cfg.errors, t.common.genericError)),
   });
 }

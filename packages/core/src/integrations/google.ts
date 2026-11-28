@@ -41,6 +41,17 @@ export class GoogleSyncTokenExpiredError extends GoogleApiError {
   }
 }
 
+/**
+ * El calendario tiene más eventos en la ventana de los que se leen (`MAX_PAGES` páginas): una lista parcial
+ * dejaría horas sin bloquear, así que no se importa nada. No es pasajera: reintentar da lo mismo.
+ */
+export class GoogleTooManyEventsError extends GoogleApiError {
+  constructor() {
+    super("El calendario tiene demasiados eventos en la ventana: elige otro calendario o reduce los eventos", 413, "too_many_events");
+    this.name = "GoogleTooManyEventsError";
+  }
+}
+
 /** Falla pasajera (429, 5xx, red, tiempo agotado): se reintenta con retroceso. */
 export class GoogleTransientError extends GoogleApiError {
   constructor(
@@ -151,7 +162,8 @@ export class GoogleCalendarClient {
   }
 
   /** Access token vigente (en memoria hasta 60 s antes de vencer). `invalid_grant` → GoogleAuthRevokedError. */
-  async refreshAccessToken(refreshToken = this.opts.refreshToken): Promise<string> {
+  async refreshAccessToken(): Promise<string> {
+    const refreshToken = this.opts.refreshToken;
     if (!refreshToken) throw new GoogleApiError("Falta el token de la cuenta", 0, "no_refresh_token");
     if (this.access && this.access.expiresAt - 60_000 > this.now()) return this.access.token;
     // una sola renovación a la vez (varias llamadas en paralelo comparten la misma)
@@ -194,7 +206,7 @@ export class GoogleCalendarClient {
     const err = (await res.json().catch(() => ({}))) as Json;
     if (res.status === 400 && err.error === "invalid_grant") throw new GoogleAuthRevokedError();
     if (res.status === 429 || res.status >= 500) {
-      throw new GoogleTransientError(`Google respondió ${res.status}`, res.status, retryAfter(res));
+      throw new GoogleTransientError(`Google respondió ${res.status}`, res.status, retryAfter(res, this.now()));
     }
     // p. ej. invalid_client o invalid_request: es un problema de configuración, no pasajero
     throw new GoogleApiError(`Google rechazó la solicitud de token (${res.status})`, res.status, safeReason(err.error));
@@ -218,9 +230,10 @@ export class GoogleCalendarClient {
         });
       }
       pageToken = body.nextPageToken;
-      if (!pageToken) break;
+      if (!pageToken) return out;
     }
-    return out;
+    // quedaban páginas: una lista parcial haría creer que otros calendarios no existen
+    throw new GoogleApiError("La cuenta tiene demasiados calendarios", 413, "too_many_calendars");
   }
 
   // --- Eventos ---------------------------------------------------------
@@ -238,7 +251,6 @@ export class GoogleCalendarClient {
   }): Promise<{ events: GoogleEvent[]; nextSyncToken: string | null }> {
     const events: GoogleEvent[] = [];
     let pageToken: string | undefined;
-    let nextSyncToken: string | null = null;
     for (let i = 0; i < MAX_PAGES; i++) {
       const q = new URLSearchParams({ singleEvents: "true", maxResults: "250" });
       if (a.syncToken) {
@@ -259,12 +271,22 @@ export class GoogleCalendarClient {
       }
       events.push(...((body.items ?? []) as GoogleEvent[]));
       pageToken = body.nextPageToken;
-      if (!pageToken) {
-        nextSyncToken = body.nextSyncToken ? String(body.nextSyncToken) : null;
-        break;
-      }
+      if (!pageToken) return { events, nextSyncToken: body.nextSyncToken ? String(body.nextSyncToken) : null };
     }
-    return { events, nextSyncToken };
+    // quedaban páginas: devolver lo leído sería una lista parcial (una importación completa es todo o nada)
+    throw new GoogleTooManyEventsError();
+  }
+
+  /**
+   * El evento de una reserva en un calendario (por la marca privada `hablahoraBooking`), o null. Consulta aparte:
+   * Google no admite `privateExtendedProperty` junto a un `syncToken`. Sirve para no duplicar el evento si un
+   * intento anterior lo creó pero no llegó a anotarlo.
+   */
+  async findEventByBooking(calendarId: string, bookingId: string): Promise<{ id: string } | null> {
+    const q = new URLSearchParams({ privateExtendedProperty: `hablahoraBooking=${bookingId}`, maxResults: "10" });
+    const body = await this.api("GET", `/calendars/${encodeURIComponent(calendarId)}/events?${q}`);
+    const found = ((body.items ?? []) as GoogleEvent[]).find((e) => e.id && e.status !== "cancelled");
+    return found ? { id: String(found.id) } : null;
   }
 
   async insertEvent(calendarId: string, event: GoogleEventInput): Promise<{ id: string }> {
@@ -331,7 +353,7 @@ export class GoogleCalendarClient {
       res.status === 429 ||
       (res.status === 403 && /rateLimitExceeded|userRateLimitExceeded|quotaExceeded|dailyLimitExceeded/i.test(reason ?? ""));
     if (rateLimited || res.status >= 500) {
-      return new GoogleTransientError(`Google respondió ${res.status}`, res.status, retryAfter(res), reason);
+      return new GoogleTransientError(`Google respondió ${res.status}`, res.status, retryAfter(res, this.now()), reason);
     }
     return new GoogleApiError(`Google respondió ${res.status}${reason ? ` (${reason})` : ""}`, res.status, reason);
   }
@@ -343,9 +365,9 @@ function safeReason(v: unknown): string | undefined {
 }
 
 /** `Retry-After` en segundos (o fecha HTTP), acotado a una hora. */
-function retryAfter(res: Response): number | undefined {
+function retryAfter(res: Response, nowMs: number): number | undefined {
   const h = res.headers.get("retry-after");
   if (!h) return undefined;
-  const secs = /^\d+$/.test(h.trim()) ? Number(h) : (Date.parse(h) - Date.now()) / 1000;
+  const secs = /^\d+$/.test(h.trim()) ? Number(h) : (Date.parse(h) - nowMs) / 1000;
   return Number.isFinite(secs) && secs >= 0 ? Math.min(Math.ceil(secs), 3600) : undefined;
 }

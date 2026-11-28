@@ -91,6 +91,20 @@ describe("copia de reservas a Google", () => {
     expect(row.fingerprint).toMatch(/^[0-9a-f]{64}$/);
   });
 
+  it("reintento tras una falla entre crear y anotar: no duplica el evento en Google", async () => {
+    const id = await create();
+    fake.failAfterInsert = 1; // Google crea el evento pero la respuesta se pierde
+    expect(await mirror()).toMatchObject({ ok: false, status: "retry", created: 0, failed: 1 });
+    expect(fake.ours(CAL)).toHaveLength(1);
+    const orphan = fake.ours(CAL)[0].id;
+    now = new Date(now.getTime() + 2 * 3600_000); // vence el retroceso
+    expect(await mirror()).toMatchObject({ ok: true, created: 1, failed: 0 });
+    expect(fake.ours(CAL)).toHaveLength(1); // sin duplicado
+    expect(fake.callsTo("POST", "/events")).toHaveLength(1);
+    expect(fake.callsTo("GET", "/events").some((c) => c.query.privateExtendedProperty === `hablahoraBooking=${id}`)).toBe(true);
+    expect((await rows())[0]).toMatchObject({ booking_id: id, external_event_id: orphan, attempts: 0 });
+  });
+
   it("es idempotente: sin cambios no vuelve a llamar a Google", async () => {
     await create();
     await mirror();

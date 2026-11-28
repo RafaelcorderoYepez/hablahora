@@ -4,6 +4,7 @@ export {
   GoogleApiError,
   GoogleAuthRevokedError,
   GoogleSyncTokenExpiredError,
+  GoogleTooManyEventsError,
   GoogleTransientError,
   GOOGLE_SCOPES,
   type GoogleClientOptions,
@@ -27,7 +28,7 @@ export {
   type SyncStatus,
   type MirrorResult,
 } from "./calendar-sync.js";
-export { saveConnection, readRefreshToken, googleClientFactory, type GoogleFactoryOptions } from "./calendar-connection.js";
+export { saveConnection, readRefreshToken, googleClientFactory, type GoogleClientFactory, type GoogleFactoryOptions } from "./calendar-connection.js";
 export {
   GoogleIntegrationService,
   GoogleIntegrationError,

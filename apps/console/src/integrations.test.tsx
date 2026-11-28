@@ -117,6 +117,16 @@ describe("integraciones: conexión", () => {
     expect(screen.getByText(/nunca el teléfono ni el correo/)).toBeTruthy();
   }, 30_000);
 
+  it.each(["javascript:alert(1)", "data:text/html,hola", "no es una url"])("rechaza una dirección que no es http(s): %s", async (bad) => {
+    status = NOT_CONNECTED;
+    api({ [`POST ${BASE}/connect`]: () => ({ url: bad }) });
+    renderAt("/integraciones");
+    fireEvent.click(await screen.findByRole("button", { name: "Conectar con Google" }, SLOW));
+    await waitFor(() => expect(sent("POST", `${BASE}/connect`)).toHaveLength(1), SLOW);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Conectar con Google" }).hasAttribute("disabled")).toBe(false), SLOW);
+    expect(assign).not.toHaveBeenCalled();
+  }, 30_000);
+
   it("conectada: cuenta, estado y botones", async () => {
     api();
     renderAt("/integraciones");
@@ -195,6 +205,9 @@ describe("integraciones: regreso de Google", () => {
     ["no_refresh_token", /Quita el acceso de HablaHora/],
     ["expired_state", /venció/],
     ["algo_raro", /No se pudo conectar la cuenta de Google/],
+    // propiedades heredadas del objeto no son motivos: caen al texto genérico
+    ["constructor", /No se pudo conectar la cuenta de Google/],
+    ["toString", /No se pudo conectar la cuenta de Google/],
   ])("error %s: muestra su explicación", async (reason, text) => {
     status = NOT_CONNECTED;
     api();

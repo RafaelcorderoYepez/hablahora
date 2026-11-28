@@ -26,17 +26,13 @@ describe("runCalendarTick", () => {
     expect(sync.mirrorLink.mock.calls.map((c) => c[1])).toEqual(["m0", "m1"]);
   });
 
-  it("acota cada pasada y reparte el espejo entre pasadas", async () => {
-    const total = CALENDAR_MIRROR_BATCH * 2 + 5;
-    const { d, sync } = deps({ syncDue: async () => ids(CALENDAR_SYNC_BATCH + 10), mirrorDue: async () => ids(total, "m") });
-    const cursor = { next: 0 };
-    await runCalendarTick(d, cursor);
+  it("acota cada pasada: pide y atiende a lo sumo un lote de cada cosa", async () => {
+    const mirrorDue = vi.fn(async (limit: number) => ids(limit + 5, "m"));
+    const { d, sync } = deps({ syncDue: async () => ids(CALENDAR_SYNC_BATCH + 10), mirrorDue });
+    await runCalendarTick(d);
+    expect(mirrorDue).toHaveBeenCalledWith(CALENDAR_MIRROR_BATCH);
     expect(sync.syncLink).toHaveBeenCalledTimes(CALENDAR_SYNC_BATCH);
     expect(sync.mirrorLink).toHaveBeenCalledTimes(CALENDAR_MIRROR_BATCH);
-    await runCalendarTick(d, cursor);
-    await runCalendarTick(d, cursor);
-    // tres pasadas cubren a todos (con una vuelta que repite algunos)
-    expect(new Set(sync.mirrorLink.mock.calls.map((c) => c[1])).size).toBe(total);
   });
 
   it("nunca lanza: un vínculo que falla no detiene a los demás", async () => {

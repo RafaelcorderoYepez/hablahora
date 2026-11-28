@@ -46,7 +46,10 @@ export interface GoogleIntegrationOptions {
   /** credenciales y URL base del cliente de Google (sin token de refresco) */
   client: Omit<GoogleClientOptions, "refreshToken">;
   /** cliente autenticado del negocio (el mismo que usa el motor de sincronización) */
-  clientFor: (tenantId: string) => Promise<GoogleCalendarClient>;
+  clientFor: ((tenantId: string) => Promise<GoogleCalendarClient>) & {
+    /** olvida el cliente en memoria del negocio (lo trae `googleClientFactory`) */
+    forget?: (tenantId: string) => void;
+  };
   sync: CalendarSyncService;
   clock?: () => Date;
 }
@@ -190,6 +193,20 @@ export class GoogleIntegrationService {
   /** Cambia solo las opciones. Apagar la importación borra los bloqueos; apagar el espejo conserva lo copiado. */
   async updateLink(tenantId: string, resourceId: string, patch: GoogleLinkPatch): Promise<GoogleLinkInfo> {
     const now = this.clock();
+    if (patch.mirror === true) {
+      // encender el espejo exige poder escribir en el calendario (la misma regla que al vincular)
+      const calendarId = await withTenant(
+        this.db,
+        tenantId,
+        async (tx) => (await tx.query("SELECT calendar_id FROM calendar_links WHERE resource_id = $1", [resourceId])).rows[0]?.calendar_id as string | undefined,
+      );
+      if (!calendarId) throw new GoogleIntegrationError("not_found", "Ese recurso no está vinculado a un calendario");
+      const cal = (await this.listCalendars(tenantId)).find((c) => c.id === calendarId);
+      if (!cal) throw new GoogleIntegrationError("google_calendar_not_found", "Ese calendario ya no está en la cuenta conectada");
+      if (!WRITE_ROLES.has(cal.accessRole)) {
+        throw new GoogleIntegrationError("google_calendar_read_only", "Ese calendario es de solo lectura: comparte su edición con la cuenta o apaga \"copiar reservas\"");
+      }
+    }
     await withTenant(this.db, tenantId, async (tx) => {
       const l = (await tx.query("SELECT id, mirror, import FROM calendar_links WHERE resource_id = $1 FOR UPDATE", [resourceId])).rows[0];
       if (!l) throw new GoogleIntegrationError("not_found", "Ese recurso no está vinculado a un calendario");
@@ -273,6 +290,7 @@ export class GoogleIntegrationService {
       return rows[0] ? { email: (rows[0].account_email as string | null) ?? null } : null;
     });
     await saveConnection(this.db, tenantId, { accountEmail, refreshToken: tokens.refreshToken }, this.key);
+    this.clientFor.forget?.(tenantId); // la conexión se reemplazó: el cliente en memoria tiene el token anterior
     const now = this.clock();
     await withTenant(this.db, tenantId, async (tx) => {
       if (previous && previous.email !== accountEmail) {
@@ -303,6 +321,7 @@ export class GoogleIntegrationService {
       await tx.query("DELETE FROM calendar_links WHERE tenant_id = $1", [tenantId]); // cascada: external_busy y booking_calendar_events
       await tx.query("DELETE FROM calendar_connections WHERE tenant_id = $1", [tenantId]);
     });
+    this.clientFor.forget?.(tenantId); // ningún cliente (ni su token en memoria) sobrevive a la desconexión
     return true;
   }
 
@@ -325,8 +344,14 @@ export class GoogleIntegrationService {
         tenantId,
         now,
       ]);
-      const { rows } = await tx.query("SELECT id FROM calendar_links ORDER BY id LIMIT $1", [MANUAL_SYNC_MAX_LINKS]);
-      return rows.map((r) => r.id as string);
+      // el menos reciente primero: con más vínculos que el lote, las pasadas sucesivas los recorren todos
+      const { rows } = await tx.query(
+        "SELECT id FROM calendar_links ORDER BY coalesce(last_manual_sync_at, 'epoch'::timestamptz), id LIMIT $1",
+        [MANUAL_SYNC_MAX_LINKS],
+      );
+      const picked = rows.map((r) => r.id as string);
+      if (picked.length) await tx.query("UPDATE calendar_links SET last_manual_sync_at = $2 WHERE id = ANY($1::uuid[])", [picked, now]);
+      return picked;
     });
     let synced = 0;
     for (const id of ids) {

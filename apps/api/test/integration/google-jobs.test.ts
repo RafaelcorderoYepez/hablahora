@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { BackgroundTasks, CalendarSyncService, googleClientFactory, saveConnection } from "@hablahora/core";
 import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { dbCalendarDue, runCalendarTick, startCalendarJob } from "../../src/calendar-jobs.js";
+import { CALENDAR_MIRROR_BATCH, dbCalendarDue, runCalendarTick, startCalendarJob } from "../../src/calendar-jobs.js";
 import { clearBookings, IDS, seed } from "../../../../test/support/fixtures.js";
 import { FakeGoogle } from "../../../../test/support/fake-google.js";
 import { ADMIN_URL, APP_URL } from "../../../../test/support/global-setup.js";
@@ -72,6 +72,30 @@ describe("pasada del trabajo contra la base", () => {
     await admin.query("UPDATE calendar_connections SET status = 'revoked'");
     expect((await app.query("SELECT * FROM calendar_mirror_due(10)")).rows).toHaveLength(0);
     expect((await app.query("SELECT * FROM calendar_mirror_due(0)")).rows).toHaveLength(0);
+  });
+
+  it("con más vínculos que el lote, las pasadas sucesivas atienden a todos (el menos atendido primero)", async () => {
+    const extra = CALENDAR_MIRROR_BATCH * 2 + 5;
+    try {
+      for (let i = 0; i < extra; i++) {
+        const [{ id }] = await q("INSERT INTO resources (tenant_id, location_id, kind, name) VALUES ($1, $2, 'staff', $3) RETURNING id", [IDS.tenantB, IDS.locB, `Extra ${i}`]);
+        await q("INSERT INTO calendar_links (tenant_id, resource_id, calendar_id, mirror, import) VALUES ($1, $2, $3, true, false)", [IDS.tenantB, id, CAL]);
+      }
+      const total = extra + 1; // más Ana
+      const served = new Set<string>();
+      const passes = Math.ceil(total / CALENDAR_MIRROR_BATCH);
+      for (let i = 0; i < passes; i++) {
+        const before = new Set((await q("SELECT id FROM calendar_links WHERE last_mirrored_at IS NOT NULL")).map((r) => r.id as string));
+        expect(await runCalendarTick(deps())).toMatchObject({ failed: 0 });
+        for (const r of await q("SELECT id FROM calendar_links WHERE last_mirrored_at IS NOT NULL")) served.add(r.id);
+        // cada pasada atiende a vínculos nuevos mientras queden sin atender (nadie se repite antes de tiempo)
+        expect(served.size - before.size).toBe(Math.min(CALENDAR_MIRROR_BATCH, total - before.size));
+      }
+      expect(served.size).toBe(total);
+      expect(await q("SELECT 1 FROM calendar_links WHERE last_mirrored_at IS NULL")).toHaveLength(0);
+    } finally {
+      await q("DELETE FROM resources WHERE name LIKE 'Extra %'");
+    }
   });
 
   it("espeja las reservas del recurso en el mismo pase", async () => {

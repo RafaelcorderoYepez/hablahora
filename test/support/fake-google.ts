@@ -19,6 +19,8 @@ export interface FakeEvent {
 
 interface Calendar {
   name: string;
+  /** rol de la cuenta en el calendario (por defecto owner) */
+  accessRole?: string;
   events: Map<string, FakeEvent>;
   version: number;
   changes: { version: number; id: string }[];
@@ -56,6 +58,8 @@ export class FakeGoogle {
   revoked = false;
   /** tamaño de página de events.list */
   pageSize = 250;
+  /** el próximo POST de evento lo crea pero responde 500 (el cliente no se entera del id) */
+  failAfterInsert = 0;
   /** los syncToken que ya existen dejan de valer (410) */
   expireSyncTokens = false;
   private calendars = new Map<string, Calendar>();
@@ -179,7 +183,7 @@ export class FakeGoogle {
         id,
         summary: cal.name,
         primary: i === 0,
-        accessRole: "owner",
+        accessRole: cal.accessRole ?? "owner",
       }));
       return json({ items }, 200);
     }
@@ -193,6 +197,10 @@ export class FakeGoogle {
       const id = `hh${++this.seq}`;
       cal.events.set(id, { status: "confirmed", ...c.body, id });
       cal.changes.push({ version: ++cal.version, id });
+      if (this.failAfterInsert > 0) {
+        this.failAfterInsert--;
+        return json({ error: { code: 503, errors: [{ reason: "backendError" }] } }, 503);
+      }
       return json({ id }, 200);
     }
     if (eventId) {
@@ -216,7 +224,12 @@ export class FakeGoogle {
   private list(cal: Calendar, q: Record<string, string>): Response {
     const offset = q.pageToken ? Number(q.pageToken) : 0;
     let items: FakeEvent[];
-    if (q.syncToken) {
+    if (q.privateExtendedProperty) {
+      // consulta aparte: Google no admite el filtro junto a un syncToken
+      if (q.syncToken) return json({ error: { code: 400, errors: [{ reason: "invalid" }] } }, 400);
+      const [k, ...rest] = q.privateExtendedProperty.split("=");
+      items = [...cal.events.values()].filter((e) => e.status !== "cancelled" && e.extendedProperties?.private?.[k] === rest.join("="));
+    } else if (q.syncToken) {
       // Google no admite ventana de fechas junto al token
       if (q.timeMin || q.timeMax) return json({ error: { code: 400, errors: [{ reason: "invalid" }] } }, 400);
       const since = Number(q.syncToken.replace("st-", ""));

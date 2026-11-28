@@ -133,8 +133,8 @@ export function googleRoutes(app: FastifyInstance, o: GoogleRoutesOptions): void
       return g.service.status(req.merchant.tenantId);
     });
 
-    // GET y POST: crea un state, así que además de la guardia se exige un origen de confianza si viene la cabecera
-    const connect = async (req: FastifyRequest, reply: FastifyReply) => {
+    // solo POST: crea un state, así que además de la guardia se exige un origen de confianza si viene la cabecera
+    inner.post(`${PREFIX}/connect`, async (req: FastifyRequest, reply: FastifyReply) => {
       if (!g) return notConfigured(reply);
       if (!adminOnly(req, reply)) return;
       const origin = req.headers.origin;
@@ -147,9 +147,7 @@ export function googleRoutes(app: FastifyInstance, o: GoogleRoutesOptions): void
       const state = g.oauth.issue(req.merchant.tenantId, req.merchantUserId);
       reply.header("cache-control", "no-store");
       return { url: googleAuthUrl({ clientId: g.clientId, redirectUri: g.redirectUri, state, authUrl: g.authUrl }) };
-    };
-    inner.get(`${PREFIX}/connect`, connect);
-    inner.post(`${PREFIX}/connect`, connect);
+    });
 
     inner.get(`${PREFIX}/calendars`, async (req, reply) => {
       if (!g) return notConfigured(reply);

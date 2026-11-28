@@ -310,6 +310,78 @@ describe("fallas de Google", () => {
     expect(l.last_error).toMatch(/calendario/i);
   });
 
+  it("más páginas que el máximo: el vínculo queda en error y NO se toca lo importado (todo o nada)", async () => {
+    fake.put(CAL, timed(TUE, "10:00", "11:00"));
+    await sync.syncLink(IDS.tenantB, linkAna);
+    expect(await busyRows()).toHaveLength(1);
+    const [before] = await q("SELECT sync_token, full_synced_at FROM calendar_links WHERE id = $1", [linkAna]);
+    // 51 eventos de a una página: una más que el máximo (50), así que quedaría una lista parcial
+    fake.pageSize = 1;
+    for (let i = 0; i < 51; i++) fake.put(CAL, timed("2026-10-14", "10:00", "11:00"));
+    now = new Date(now.getTime() + 25 * 3600_000); // toca el repaso completo
+    const r = await sync.syncLink(IDS.tenantB, linkAna);
+    expect(r).toMatchObject({ ok: false, status: "error" });
+    expect(r.error).toMatch(/demasiados eventos/);
+    const [l] = await q("SELECT status, last_error, sync_token, full_synced_at FROM calendar_links WHERE id = $1", [linkAna]);
+    expect(l.status).toBe("error");
+    expect(l.last_error).toMatch(/demasiados eventos en la ventana/);
+    expect(l.sync_token).toBe(before.sync_token);
+    expect(l.full_synced_at).toEqual(before.full_synced_at);
+    expect(await busyRows()).toHaveLength(1); // intacto
+  });
+
+  it("si cambian el calendario del vínculo mientras se espera a Google, lo traído se descarta", async () => {
+    fake.put(CAL, timed(TUE, "10:00", "11:00"));
+    const inner = googleClientFactory({ db: app, key: KEY, ...fake.clientOptions() });
+    const racing = new CalendarSyncService({
+      db: app,
+      clock: () => now,
+      clientFor: async (t) => {
+        const c = await inner(t);
+        return {
+          listEvents: async (a) => {
+            const out = await c.listEvents(a);
+            await admin.query("UPDATE calendar_links SET calendar_id = 'otro@salon.test', sync_token = NULL WHERE id = $1", [linkAna]);
+            return out;
+          },
+          findEventByBooking: (cal, id) => c.findEventByBooking(cal, id),
+          insertEvent: (cal, e) => c.insertEvent(cal, e),
+          patchEvent: (cal, id, e) => c.patchEvent(cal, id, e),
+          deleteEvent: (cal, id) => c.deleteEvent(cal, id),
+        };
+      },
+    });
+    expect(await racing.syncLink(IDS.tenantB, linkAna)).toMatchObject({ ok: true, status: "skipped" });
+    expect(await busyRows()).toHaveLength(0); // nada del calendario anterior
+    const [l] = await q("SELECT calendar_id, sync_token FROM calendar_links WHERE id = $1", [linkAna]);
+    expect(l).toEqual({ calendar_id: "otro@salon.test", sync_token: null });
+  });
+
+  it("si apagan la importación mientras se espera a Google, no se escribe nada", async () => {
+    fake.put(CAL, timed(TUE, "10:00", "11:00"));
+    const inner = googleClientFactory({ db: app, key: KEY, ...fake.clientOptions() });
+    const racing = new CalendarSyncService({
+      db: app,
+      clock: () => now,
+      clientFor: async (t) => {
+        const c = await inner(t);
+        return {
+          listEvents: async (a) => {
+            const out = await c.listEvents(a);
+            await admin.query("UPDATE calendar_links SET import = false WHERE id = $1", [linkAna]);
+            return out;
+          },
+          findEventByBooking: (cal, id) => c.findEventByBooking(cal, id),
+          insertEvent: (cal, e) => c.insertEvent(cal, e),
+          patchEvent: (cal, id, e) => c.patchEvent(cal, id, e),
+          deleteEvent: (cal, id) => c.deleteEvent(cal, id),
+        };
+      },
+    });
+    expect(await racing.syncLink(IDS.tenantB, linkAna)).toMatchObject({ ok: true, status: "skipped" });
+    expect(await busyRows()).toHaveLength(0);
+  });
+
   it("nunca lanza, ni con una base rota", async () => {
     const broken = new CalendarSyncService({ db: { connect: async () => { throw new Error("sin base"); } } as unknown as pg.Pool, clientFor: async () => { throw new Error("x"); } });
     await expect(broken.syncLink(IDS.tenantB, linkAna)).resolves.toMatchObject({ ok: false, status: "error" });

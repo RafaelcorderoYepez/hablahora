@@ -32,6 +32,8 @@ export interface CalendarApi {
     timeMin?: Date;
     timeMax?: Date;
   }): Promise<{ events: GoogleEvent[]; nextSyncToken: string | null }>;
+  /** el evento de una reserva (por su marca privada), para no duplicarlo al reintentar */
+  findEventByBooking(calendarId: string, bookingId: string): Promise<{ id: string } | null>;
   insertEvent(calendarId: string, event: GoogleEventInput): Promise<{ id: string }>;
   patchEvent(calendarId: string, eventId: string, event: GoogleEventInput): Promise<void>;
   deleteEvent(calendarId: string, eventId: string): Promise<void>;
@@ -256,10 +258,14 @@ export class CalendarSyncService {
       // mismo candado que el trigger de booking_resources: o la reserva ve este bloqueo, o este bloqueo
       // espera a que la reserva termine (ver migración 0026)
       await tx.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`calendar_busy:${link.resourceId}`]);
-      const current = await tx.query("SELECT sync_token FROM calendar_links WHERE id = $1 FOR UPDATE", [link.id]);
-      if (!current.rows[0]) return { ok: false, status: "skipped" as const, error: "El vínculo ya no existe" };
-      // otra pasada ya avanzó el token mientras esperábamos a Google: no la pisamos
-      if ((current.rows[0].sync_token ?? null) !== (link.syncToken ?? null)) return { ok: true, status: "skipped" as const };
+      const current = await tx.query("SELECT sync_token, calendar_id, import FROM calendar_links WHERE id = $1 FOR UPDATE", [link.id]);
+      const cur = current.rows[0];
+      if (!cur) return { ok: false, status: "skipped" as const, error: "El vínculo ya no existe" };
+      // mientras esperábamos a Google: otra pasada avanzó el token, cambiaron de calendario o apagaron la
+      // importación. Lo traído ya no corresponde al vínculo y no se escribe nada.
+      if ((cur.sync_token ?? null) !== (link.syncToken ?? null) || cur.calendar_id !== link.calendarId || cur.import !== true) {
+        return { ok: true, status: "skipped" as const };
+      }
       if (full) await tx.query("DELETE FROM external_busy WHERE link_id = $1", [link.id]);
       else if (removals.size) {
         await tx.query("DELETE FROM external_busy WHERE link_id = $1 AND external_event_id = ANY($2::text[])", [
@@ -379,6 +385,9 @@ export class CalendarSyncService {
       const link = await loadLink(tx, linkId);
       if (!link || !link.mirror) return null;
       if (!(await connectionOk(tx, tenantId))) return null;
+      // acuse de atención: calendar_mirror_due entrega primero al menos atendido, así que con más vínculos que el
+      // lote todos acaban sirviéndose
+      await tx.query("UPDATE calendar_links SET last_mirrored_at = $2 WHERE id = $1", [linkId, now]);
       return { link, ...(await this.planMirror(tx, link, now)) };
     });
     if (!plan) return empty;
@@ -418,7 +427,15 @@ export class CalendarSyncService {
             } else throw err;
           }
         } else {
-          const { id } = await client.insertEvent(link.calendarId, op.c.body);
+          // un intento anterior pudo crear el evento y fallar antes de anotarlo: se busca por la marca privada
+          const found = await client.findEventByBooking(link.calendarId, op.c.bookingId);
+          let id: string;
+          if (found) {
+            id = found.id;
+            await client.patchEvent(link.calendarId, id, op.c.body);
+          } else {
+            id = (await client.insertEvent(link.calendarId, op.c.body)).id;
+          }
           await this.saveRow(tenantId, link.id, op.c.bookingId, id, op.c.fingerprint, false, now);
           result.created++;
         }
@@ -600,22 +617,6 @@ export class CalendarSyncService {
 
   private async dbWrite(tenantId: string, sql: string, params: unknown[]) {
     await withTenant(this.db, tenantId, (tx) => tx.query(sql, params));
-  }
-
-  // ===================================================================
-  // Limpieza
-  // ===================================================================
-
-  /**
-   * Quita todo lo importado y lo copiado de un vínculo (desvincular o apagar una opción). Los eventos ya
-   * creados en Google se quedan allí. Es lo que la fase de rutas llama antes de borrar el vínculo.
-   */
-  async clearLinkData(tenantId: string, linkId: string, what: { busy?: boolean; mirror?: boolean } = { busy: true, mirror: true }) {
-    await withTenant(this.db, tenantId, async (tx) => {
-      if (what.busy) await tx.query("DELETE FROM external_busy WHERE link_id = $1", [linkId]);
-      if (what.mirror) await tx.query("DELETE FROM booking_calendar_events WHERE link_id = $1", [linkId]);
-      if (what.busy) await tx.query("UPDATE calendar_links SET sync_token = NULL, full_synced_at = NULL WHERE id = $1", [linkId]);
-    });
   }
 }
 

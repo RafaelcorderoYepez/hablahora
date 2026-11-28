@@ -156,6 +156,37 @@ describe("token de la cuenta cifrado en reposo", () => {
     expect(await readRefreshToken(app, IDS.tenantA, KEY)).toBe("nuevo");
   });
 
+  it("un blob copiado a la fila de otro negocio no se descifra (ligado al negocio con AAD)", async () => {
+    await saveConnection(app, IDS.tenantA, { accountEmail: "a@x.cl", refreshToken: "token-de-A" }, KEY);
+    await admin.query(
+      "UPDATE calendar_connections SET refresh_token_enc = (SELECT refresh_token_enc FROM calendar_connections WHERE tenant_id = $1) WHERE tenant_id = $2",
+      [IDS.tenantA, IDS.tenantB],
+    );
+    await expect(readRefreshToken(app, IDS.tenantB, KEY)).rejects.toBeInstanceOf(SecretCryptoError);
+    await expect(googleClientFactory({ db: app, key: KEY, ...new FakeGoogle().clientOptions() })(IDS.tenantB)).rejects.toBeInstanceOf(SecretCryptoError);
+    expect(await readRefreshToken(app, IDS.tenantA, KEY)).toBe("token-de-A");
+    await saveConnection(app, IDS.tenantB, { accountEmail: "b@x.cl", refreshToken: "tok" }, KEY); // deja B como estaba
+  });
+
+  it("el cliente en memoria no sobrevive a olvidar, a perder la conexión ni a reemplazarla", async () => {
+    const fake = new FakeGoogle();
+    const factory = googleClientFactory({ db: app, key: KEY, ...fake.clientOptions() });
+    const first = await factory(IDS.tenantA);
+    expect(await factory(IDS.tenantA)).toBe(first); // se reutiliza
+    expect(factory.size()).toBe(1);
+    factory.forget(IDS.tenantA);
+    expect(factory.size()).toBe(0);
+    const second = await factory(IDS.tenantA);
+    expect(second).not.toBe(first);
+    await saveConnection(app, IDS.tenantA, { accountEmail: "nuevo@x.cl", refreshToken: "otro-token" }, KEY);
+    const third = await factory(IDS.tenantA); // token guardado distinto: cliente nuevo
+    expect(third).not.toBe(second);
+    expect(factory.size()).toBe(1);
+    await admin.query("DELETE FROM calendar_connections WHERE tenant_id = $1", [IDS.tenantA]);
+    await expect(factory(IDS.tenantA)).rejects.toThrow(/conectada/);
+    expect(factory.size()).toBe(0); // sin conexión no queda ningún cliente
+  });
+
   it("sin conexión no hay cliente", async () => {
     await admin.query("DELETE FROM calendar_connections WHERE tenant_id = $1", [IDS.tenantA]);
     await expect(googleClientFactory({ db: app, key: KEY, ...new FakeGoogle().clientOptions() })(IDS.tenantA)).rejects.toThrow(/conectada/);

@@ -160,7 +160,7 @@ async function connect(v: Awaited<ReturnType<typeof valeria>>) {
 describe("connect", () => {
   it("devuelve la URL del consentimiento con los alcances mínimos, offline y un state firmado", async () => {
     const v = await valeria();
-    for (const res of [await v.post(`${G}/connect`), await v.get(`${G}/connect`)]) {
+    for (const res of [await v.post(`${G}/connect`)]) {
       expect(res.statusCode).toBe(200);
       expect(res.headers["cache-control"]).toBe("no-store");
       const u = new URL(res.json().url);
@@ -182,14 +182,12 @@ describe("connect", () => {
     const v = await valeria();
     const c = await camila();
     expect((await server.app.inject({ method: "POST", url: `${G}/connect`, headers: { origin: ORIGIN } })).statusCode).toBe(401);
-    expect((await server.app.inject({ method: "GET", url: `${G}/connect` })).statusCode).toBe(401);
     expect((await c.post(`${G}/connect`)).statusCode).toBe(403);
-    expect((await c.get(`${G}/connect`)).statusCode).toBe(403);
     expect((await v.send("POST", `${G}/connect`, {}, { origin: "https://evil.example" })).statusCode).toBe(403);
     expect((await v.send("POST", `${G}/connect`, {}, { origin: null })).statusCode).toBe(403);
-    expect((await v.send("GET", `${G}/connect`, undefined, { origin: "https://evil.example" })).statusCode).toBe(403);
-    expect((await v.send("GET", `${G}/connect`, undefined, { origin: null, headers: { "sec-fetch-site": "cross-site" } })).statusCode).toBe(403);
-    expect((await v.send("GET", `${G}/connect`, undefined, { origin: null })).statusCode).toBe(200);
+    // ya no hay GET: crear un state es una escritura
+    expect((await v.get(`${G}/connect`)).statusCode).toBe(404);
+    expect((await v.send("GET", `${G}/connect`, undefined, { origin: null })).statusCode).toBe(404);
   });
 
   it("sin la configuración del servidor responde 409 google_not_configured", async () => {

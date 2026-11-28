@@ -727,7 +727,7 @@ Todo el equipo lee `status`; lo demás es de `merchant_admin` y las escrituras e
 | Ruta | Qué hace |
 | --- | --- |
 | `GET /status` | `{configured, connected, accountEmail, status, lastError, links[]}`; sin la función, `{configured:false}` |
-| `GET\|POST /connect` | `{url}` de la pantalla de consentimiento (`access_type=offline`, `prompt=consent`, `state` firmado) |
+| `POST /connect` | `{url}` de la pantalla de consentimiento (`access_type=offline`, `prompt=consent`, `state` firmado) |
 | `GET /callback?code&state` | la abre Google con la cookie de la sesión; guarda el token cifrado y redirige a `/integraciones?google=ok` (o `?google=error&reason=...`, de una lista cerrada) |
 | `GET /calendars` | los calendarios de la cuenta (409 `google_auth_revoked` si Google revocó el acceso) |
 | `PUT /links/:resourceId` | vincula un recurso a un calendario de la cuenta (`calendarId`, `mirror`, `import`) y sincroniza enseguida |
@@ -755,6 +755,23 @@ Un token revocado deja la conexión en `revoked` y sus vínculos en error visibl
 - **Eventos de día completo** bloquean los días completos en la zona horaria del recurso; los recurrentes llegan expandidos.
 - **Un calendario puede servir a varios recursos** (bloqueará a todos); la consola lo avisa.
 - Los `state` ya usados se recuerdan en memoria (una sola instancia, como el resto de los trabajos).
+
+#### Límites conocidos
+
+- **Una sola instancia:** el registro de `state` usados (repetición del OAuth) y el limitador de `POST /sync` viven en memoria; con
+  varias instancias harían falta en la base o en un almacén compartido.
+- **El sondeo incremental supone que Google devuelve un `nextSyncToken` utilizable** junto con `timeMin`/`timeMax`. Está pendiente
+  de verificar con el Google real; si no lo devolviera, cada pasada sería una importación completa (correcta, pero más cara).
+- **Más de 50 páginas de eventos (12 500) en la ventana:** la importación falla entera (el vínculo queda en error con "demasiados
+  eventos") y no toca los bloqueos que ya había; nunca importa una lista parcial.
+- **Cambios fuera de la ventana de 60 días:** un evento que cambia fuera del horizonte se guarda igual y se limpia solo cuando
+  termina (más de un día atrás) o en el repaso completo diario.
+- **`isExternalBusyConflict` depende del texto del mensaje del trigger** (`El recurso está ocupado en el calendario externo`); si
+  se cambia ese texto en la migración, hay que cambiarlo allí también.
+- **Sin rotación de `INTEGRATIONS_KEY`:** el token va cifrado con esa clave y ligado al negocio (AES-GCM con el id del negocio como
+  dato autenticado). Si se pierde o se cambia, los negocios deben volver a conectar su cuenta.
+- **El `POST /connect` devuelve una URL que la consola abre tal cual** (solo se exige `http(s)`: en producción es la de Google; la
+  consola no distingue una URL sobrescrita para pruebas).
 
 ### Pruebas
 
