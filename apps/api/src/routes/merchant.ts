@@ -64,6 +64,7 @@ import { z } from "zod";
 import type { Auth } from "../auth.js";
 import { resolveIdentity, type Identity } from "../identity.js";
 import { googleErrorReply, googleRoutes, type GoogleRoutesDeps } from "./google.js";
+import { instagramConnectRoutes, type InstagramConnectDeps } from "./instagram-connect.js";
 import { knowledgeErrorReply, knowledgeRoutes } from "./knowledge.js";
 import { ordersRoutes } from "./orders.js";
 import { parse } from "./validate.js";
@@ -89,6 +90,8 @@ export interface MerchantRoutesOptions {
   background?: BackgroundTasks;
   /** Google Calendar; sin él la integración existe solo como "no configurada" */
   google?: GoogleRoutesDeps;
+  /** conexión de Instagram por sitio (inicio de sesión de Instagram); sin ella solo existe como "no configurada" */
+  instagramConnect?: InstagramConnectDeps;
   /** consola: a dónde vuelve el callback de Google */
   consoleURL?: string;
   /** entrega de las respuestas del equipo por los canales de mensajería; sin él solo se responde en el chat web */
@@ -614,6 +617,17 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
       guard,
       identify: (req) => resolveIdentity(opts, req.headers),
       clock,
+    }),
+  );
+
+  // ---------- Instagram (conexión por sitio) ----------
+  app.register(async (scope) =>
+    instagramConnectRoutes(scope, {
+      instagram: opts.instagramConnect,
+      consoleURL: (opts.consoleURL ?? opts.trustedOrigins[0] ?? "").replace(/\/+$/, ""),
+      trustedOrigins: opts.trustedOrigins,
+      guard,
+      identify: (req) => resolveIdentity(opts, req.headers),
     }),
   );
 

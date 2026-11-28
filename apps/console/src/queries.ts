@@ -20,6 +20,7 @@ import type {
   Closure,
   GoogleCalendars,
   GoogleStatus,
+  InstagramStatus,
   Hours,
   InvitationInfo,
   KnowledgeDetail,
@@ -128,6 +129,15 @@ export const webChatQuery = queryOptions({ queryKey: ["web-chat"], queryFn: () =
 export const googleStatusQuery = queryOptions({
   queryKey: ["google", "status"],
   queryFn: () => api<GoogleStatus>("/api/merchant/integrations/google/status"),
+  staleTime: 30_000,
+  retry: false,
+});
+// ---------- integraciones: Instagram (por sitio) ----------
+
+/** Conexión de cada sitio (lo lee todo el equipo; sin la función en el servidor, `configured: false`). El menú usa esta misma consulta. */
+export const instagramStatusQuery = queryOptions({
+  queryKey: ["instagram", "status"],
+  queryFn: () => api<InstagramStatus>("/api/merchant/integrations/instagram/status"),
   staleTime: 30_000,
   retry: false,
 });
@@ -257,11 +267,11 @@ export const customersQuery = (q: string) =>
 
 // ---------- conversaciones y paso a humano ----------
 
-export const conversationsQuery = (handoff: boolean) =>
+export const conversationsQuery = (handoff: boolean, channel?: string) =>
   infiniteQueryOptions({
-    queryKey: ["conversations", { handoff }],
+    queryKey: ["conversations", { handoff, channel: channel ?? null }],
     queryFn: ({ pageParam }) =>
-      api<ConversationPage>(`/api/merchant/conversations?${params({ handoff: handoff ? "true" : undefined, cursor: pageParam })}`),
+      api<ConversationPage>(`/api/merchant/conversations?${params({ handoff: handoff ? "true" : undefined, channel, cursor: pageParam })}`),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.nextCursor ?? undefined,
   });

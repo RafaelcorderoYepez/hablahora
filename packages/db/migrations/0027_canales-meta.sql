@@ -17,6 +17,8 @@ CREATE TABLE channel_connections (
   -- descifra. NULL = sin token propio (WhatsApp con el token global del entorno).
   token_enc           bytea,
   token_expires_at    timestamptz,
+  -- cuándo se obtuvo o renovó el token (Meta solo renueva los de 24 h o más)
+  token_issued_at     timestamptz,
   status              text NOT NULL DEFAULT 'ok' CHECK (status IN ('ok', 'expired', 'error', 'disabled')),
   last_error          text CHECK (char_length(last_error) <= 500),
   created_at          timestamptz NOT NULL DEFAULT now(),
@@ -105,3 +107,22 @@ ALTER TABLE conversations ADD COLUMN staff_sending_until timestamptz;
 
 -- 8. Los canales de las reservas (`bookings.source`) y de las trazas (`llm_usage.channel`) son texto libre sin CHECK
 --    (sus comentarios listaban 'whatsapp' | 'voice' | 'web' | 'staff'): 'instagram' y 'messenger' ya caben, sin cambio de esquema.
+
+-- 9. Renovación de tokens (Instagram: los de larga duración vencen a los 60 días y se renuevan, solo si tienen 24 h o más
+--    y no han vencido). Devuelve SOLO ids: las conexiones en buen estado cuyo token vence en la ventana indicada. Quien
+--    llama (el trabajo periódico) entra después a cada negocio con su propio withTenant().
+CREATE FUNCTION channel_tokens_due(p_provider text, p_now timestamptz, p_window interval DEFAULT interval '10 days', p_limit integer DEFAULT 50)
+RETURNS TABLE (tenant_id uuid, connection_id uuid)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+  SELECT c.tenant_id, c.id
+    FROM channel_connections c
+   WHERE c.provider = p_provider AND c.status = 'ok' AND c.token_enc IS NOT NULL
+     AND c.token_expires_at IS NOT NULL
+     AND c.token_expires_at > p_now AND c.token_expires_at <= p_now + p_window
+     AND (c.token_issued_at IS NULL OR c.token_issued_at <= p_now - interval '24 hours')
+   ORDER BY c.token_expires_at, c.id
+   LIMIT GREATEST(0, LEAST(p_limit, 200))
+$$;
+
+REVOKE EXECUTE ON FUNCTION channel_tokens_due(text, timestamptz, interval, integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION channel_tokens_due(text, timestamptz, interval, integer) TO app_user;

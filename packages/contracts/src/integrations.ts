@@ -82,3 +82,50 @@ export const GOOGLE_CALLBACK_REASONS = [
   "provider_error",
 ] as const;
 export type GoogleCallbackReason = (typeof GOOGLE_CALLBACK_REASONS)[number];
+
+// ---------- Integraciones: Instagram (mensajes directos) ----------
+// La conexión es de cada sitio (una cuenta profesional de Instagram por sitio). El token nunca sale del servidor.
+
+export const InstagramSiteStatus = z.object({
+  locationId: z.uuid(),
+  locationName: z.string(),
+  connected: z.boolean(),
+  /** 'expired' también cuando el token ya venció por fecha */
+  status: z.enum(["ok", "expired", "error", "disabled"]).nullable(),
+  username: z.string().nullable(),
+  expiresAt: z.string().nullable(),
+  /** vence en menos de 7 días y sigue vivo */
+  expiringSoon: z.boolean(),
+  lastError: z.string().nullable(),
+});
+export type InstagramSiteStatus = z.infer<typeof InstagramSiteStatus>;
+
+export const InstagramStatus = z.discriminatedUnion("configured", [
+  z.object({ configured: z.literal(false) }),
+  z.object({ configured: z.literal(true), sites: z.array(InstagramSiteStatus) }),
+]);
+export type InstagramStatus = z.infer<typeof InstagramStatus>;
+
+/** Cuerpo de conectar, desconectar y renovar: el sitio (debe ser del negocio). */
+export const InstagramSiteBody = z.strictObject({ locationId: z.uuid() });
+export type InstagramSiteBody = z.infer<typeof InstagramSiteBody>;
+
+export const InstagramConnectResult = z.object({ url: z.url() });
+export type InstagramConnectResult = z.infer<typeof InstagramConnectResult>;
+
+/** Motivos con los que el callback vuelve a la consola (`?instagram=error&reason=...`): lista cerrada. */
+export const INSTAGRAM_CALLBACK_REASONS = [
+  "denied",
+  "invalid_state",
+  "expired_state",
+  "no_session",
+  "forbidden",
+  "not_professional",
+  "account_in_use",
+  "location_not_found",
+  "exchange_failed",
+  "subscribe_failed",
+  "not_configured",
+  "provider_error",
+] as const;
+export type InstagramCallbackReason = (typeof INSTAGRAM_CALLBACK_REASONS)[number];

@@ -16,6 +16,7 @@ import type { Auth } from "./auth.js";
 import { authRoutes } from "./routes/auth.js";
 import type { GoogleRoutesDeps } from "./routes/google.js";
 import { instagramRoutes } from "./routes/instagram.js";
+import type { InstagramConnectDeps } from "./routes/instagram-connect.js";
 import { merchantRoutes } from "./routes/merchant.js";
 import { platformRoutes } from "./routes/platform.js";
 import { webChatRoutes } from "./routes/web-chat.js";
@@ -59,6 +60,8 @@ export interface ServerOptions {
     consoleURL?: string;
     /** Google Calendar (apagado si no se indica: la consola ve "no configurada") */
     google?: GoogleRoutesDeps;
+    /** Instagram: conexión por sitio desde la consola (apagado si no se indica) */
+    instagramConnect?: InstagramConnectDeps;
     /** modelo de CLAUDE_MODEL (lo que usa el agente si la plataforma no fija otro) */
     serverModel?: string;
     /** respuestas del equipo por WhatsApp y otros canales (sin él, la consola solo responde en el chat web) */

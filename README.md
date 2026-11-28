@@ -173,8 +173,8 @@ guardar nada):
 (`UNIQUE (location_id, provider)` y `UNIQUE (provider, external_account_id)`), con el token cifrado con AES-256-GCM
 (`integrations/crypto.ts`) y AAD = id de la conexión, vencimiento, estado y último error. Necesita `INTEGRATIONS_KEY`; sin
 ella el modo por sitio no existe y WhatsApp sigue con `WA_ACCESS_TOKEN`, igual que siempre. El emisor de WhatsApp resuelve
-el token del sitio primero y el global después (`whatsappAccessToken`). Aún no hay pantalla ni OAuth (M3): el servicio es
-el motor.
+el token del sitio primero y el global después (`whatsappAccessToken`). La pantalla y el OAuth de Instagram (Integraciones) usan este
+servicio; WhatsApp sigue sin pantalla.
 
 **`resolve_channel_location`** (SECURITY DEFINER, solo ids) convive con `resolve_wa_location`: para WhatsApp, si la cuenta
 no tiene ninguna conexión, cae al número de siempre (`locations.wa_phone_number_id`, token global); si tiene una conexión
@@ -192,8 +192,8 @@ El agente atiende los mensajes directos de la cuenta de Instagram de un sitio co
 disponibilidad, aparta, confirma, mueve y cancela reservas, toma pedidos, pasa a una persona. Es el adaptador
 `InstagramAdapter` (`packages/core/src/channels/instagram-adapter.ts`) sobre la base común; el webhook es
 `/api/webhooks/instagram` (`apps/api/src/routes/instagram.ts`). **Solo existe con las variables de abajo**: sin ellas la
-ruta no se registra y nada cambia. Falta (M3) la pantalla y el inicio de sesión de Instagram: por ahora la conexión de un
-sitio se crea con `ChannelConnectionService.upsert`.
+ruta no se registra y nada cambia. Cada sitio conecta su cuenta desde **Integraciones** en la consola (inicio de sesión de
+Instagram, ver "Conectar desde la consola"), y el token se renueva solo.
 
 **Reglas del canal (verificadas en la documentación de Meta; revisar de nuevo antes de pedir la revisión de la app)**
 - **Ventana de 24 horas**: solo se responde dentro de las 24 h siguientes al último mensaje del cliente. El agente nunca
@@ -222,20 +222,75 @@ y teléfono o correo** (con uno basta; en la web siguen siendo nombre, teléfono
 
 **Variables** (todas o ninguna; un juego parcial impide arrancar y dice qué falta): `META_APP_SECRET` (firma de los webhooks,
 `X-Hub-Signature-256`), `META_VERIFY_TOKEN` (el que escribes en el panel de Meta al suscribir el webhook) e
-`INTEGRATIONS_KEY` (cifra los tokens por sitio). Opcionales: `META_APP_ID` (lo usará el inicio de sesión de M3),
-`META_GRAPH_VERSION` (por defecto `v23.0`) y `META_GRAPH_BASE` (por defecto `https://graph.instagram.com`; en un entorno
+`INTEGRATIONS_KEY` (cifra los tokens por sitio). Opcionales: `META_APP_ID` (**obligatoria para conectar desde la consola**: sin ella el webhook y las conexiones
+hechas a mano siguen funcionando, pero Integraciones no ofrece Instagram), `META_GRAPH_VERSION` (por defecto `v23.0`) y `META_GRAPH_BASE` (por defecto `https://graph.instagram.com`; en un entorno
 desplegado solo valen `graph.instagram.com` y `graph.facebook.com`, otra base es solo para tests con un Instagram falso).
 
-**Probarlo en local**
-1. Crea una app en developers.facebook.com (tipo Empresa) con el producto "Instagram" y déjala en **modo de desarrollo**: sin
-   revisión funciona con cuentas que sean administradoras, desarrolladoras o probadoras de la app.
-2. Una cuenta de Instagram **profesional** vinculada a una página de Facebook; agrégala como probadora y genera su token.
-3. Expón la API con un túnel público (p. ej. `cloudflared tunnel --url http://localhost:3000`).
-4. En `.env`: `META_APP_SECRET`, `META_VERIFY_TOKEN` (un texto largo cualquiera) e `INTEGRATIONS_KEY`; arranca con `npm run dev`.
-5. En el panel de Meta, Webhooks → Instagram: URL `https://<túnel>/api/webhooks/instagram`, el mismo token de verificación,
-   y suscribe el campo `messages`.
-6. Conecta el sitio (hasta M3, por código): `ChannelConnectionService.upsert(tenantId, { locationId, provider: "instagram",
-   accountId: <id de la cuenta profesional>, token })`. Escribe un mensaje a la cuenta desde otra y mira la conversación.
+### Conectar desde la consola
+
+Integraciones → tarjeta **Instagram**: una fila por sitio (cada sitio tiene su propia cuenta; una cuenta pertenece a un solo
+sitio del mundo). Lo ven todos los miembros; **conectar, renovar y desconectar son del administrador**. La tarjeta solo
+aparece si el servidor tiene `META_APP_ID`, `META_APP_SECRET`, `META_VERIFY_TOKEN` e `INTEGRATIONS_KEY`.
+
+Flujo (inicio de sesión de Instagram, "Business Login"; `apps/api/src/routes/instagram-connect.ts`, `meta-oauth.ts`,
+`packages/core/src/channels/instagram-account.ts` y `instagram-connect.ts`):
+1. `POST /api/merchant/integrations/instagram/connect { locationId }` (administrador, origen de confianza; el sitio debe ser del
+   negocio, validado bajo RLS) devuelve la URL de `https://www.instagram.com/oauth/authorize` con `client_id`, `redirect_uri`,
+   `response_type=code`, `scope=instagram_business_basic,instagram_business_manage_messages` y un `state` firmado.
+2. El `state` (HMAC con una clave derivada de `INTEGRATIONS_KEY` con la etiqueta `meta-oauth`) lleva negocio, usuario **y sitio**,
+   vence a los 10 minutos y es de un solo uso; el callback lo exige ligado a la sesión que vuelve.
+3. `GET /api/merchant/integrations/instagram/callback` (sin guardia, con sesión verificada: administrador de un negocio activo)
+   canjea el código en `POST https://api.instagram.com/oauth/access_token` (token de 1 h), lo cambia por uno de **60 días**
+   (`GET https://graph.instagram.com/access_token?grant_type=ig_exchange_token`, solo desde el servidor), lee la cuenta
+   (`GET /{versión}/me?fields=user_id,username,account_type`; solo cuentas de negocio o creador) y guarda la conexión
+   `(sitio, instagram)` con el token **cifrado** (AES-256-GCM, AAD = id de la conexión). Luego suscribe los webhooks de la
+   cuenta (`POST /{versión}/{ig-user-id}/subscribed_apps` con `subscribed_fields=messages`; **verificar contra la documentación
+   vigente de Meta**, está aislado en `InstagramAccountClient.subscribe`). Termina redirigiendo a
+   `{CONSOLE_URL}/integraciones?instagram=ok` o `?instagram=error&reason=<motivo>`.
+4. Motivos de error (lista cerrada, con texto en es/en): `denied`, `invalid_state`, `expired_state`, `no_session`, `forbidden`,
+   `not_professional`, `account_in_use` (la cuenta ya está en otro sitio u otro negocio; no se dice de quién),
+   `location_not_found`, `exchange_failed`, `subscribe_failed` (la conexión queda guardada en estado `error`), `not_configured`,
+   `provider_error`. Nada de lo recibido se repite en la respuesta.
+5. `GET /status` (todo el equipo) lista los sitios `{ locationId, locationName, connected, status ok|expired|error|disabled,
+   username, expiresAt, expiringSoon, lastError }` sin tokens; `POST /disconnect { locationId }` quita la suscripción (si
+   se puede), el token y la conexión; `POST /refresh { locationId }` renueva ahora (Meta solo renueva tokens de 24 h o más:
+   antes, 409 `instagram_refresh_too_early`). Errores: `{ error, reason, message }`.
+
+**Ciclo de vida del token** (`apps/api/src/channel-jobs.ts`): el de larga duración vale 60 días. Cada 3 horas un trabajo busca
+(función SECURITY DEFINER `channel_tokens_due`, solo ids) las conexiones `ok` cuyo token vence en los próximos 10 días y tiene
+24 h o más, y las renueva (`GET https://graph.instagram.com/refresh_access_token?grant_type=ig_refresh_token`), de a una y
+hasta 20 por pasada, sin solaparse. Un rechazo de Meta deja la conexión en `expired` o `error` con un texto fijo y **no se
+reintenta** hasta que el administrador reconecte (los mensajes de esa cuenta se ignoran mientras tanto); un fallo transitorio
+(red, 5xx) se reintenta en la siguiente pasada. Un token no renovado en 60 días muere. A menos de 7 días de vencer, la consola
+muestra "Vence pronto". Solo corre si se puede conectar desde la consola (hay `META_APP_ID`) y con una sola instancia.
+
+**Configurar la app de Meta (en este orden)**
+1. En developers.facebook.com crea una app (tipo Empresa) y déjala en **modo de desarrollo**: sin revisión funciona con
+   cuentas administradoras, desarrolladoras o probadoras de la app.
+2. Agrega el producto **Instagram** → "API setup with Instagram login". Ahí están el *Instagram app ID* y el *Instagram app
+   secret* (los de ese panel, no los de la app de Facebook): son `META_APP_ID` y `META_APP_SECRET`.
+3. Permisos: `instagram_business_basic` e `instagram_business_manage_messages`.
+4. En "Business login settings", agrega la **URL de redirección exacta** (debe coincidir carácter a carácter):
+   `{origen de CONSOLE_URL}/api/merchant/integrations/instagram/callback`. En desarrollo:
+   `http://localhost:5174/api/merchant/integrations/instagram/callback` (Meta suele exigir https: usa el túnel público de abajo
+   apuntando a la consola o a la API, y esa URL como `CONSOLE_URL`).
+5. Webhooks (a nivel de la app, a mano): URL de devolución `https://<host público>/api/webhooks/instagram`, token de verificación
+   igual a `META_VERIFY_TOKEN`, y suscribe el campo **messages**. La suscripción de cada cuenta la hace HablaHora al conectarla.
+6. Roles → agrega tu cuenta de Instagram como **probadora** de la app (y acepta la invitación desde Instagram → Ajustes →
+   Sitios web y apps).
+7. Convierte la cuenta a **profesional** (negocio o creador) en los ajustes de Instagram.
+8. Expón la API con un túnel público (p. ej. `cloudflared tunnel --url http://localhost:3000`). En `.env`: `META_APP_ID`,
+   `META_APP_SECRET`, `META_VERIFY_TOKEN` (un texto largo cualquiera) e `INTEGRATIONS_KEY` (`openssl rand -base64 32`);
+   arranca con `npm run dev`, entra a Integraciones y pulsa "Conectar Instagram". Escribe a la cuenta desde otro perfil y
+   mira la conversación.
+
+Para tests y e2e, `META_OAUTH_BASE` (pantalla de consentimiento y canje del código) y `META_API_BASE` (token largo, renovación,
+`/me`, suscripción) apuntan a un Instagram falso; **no se permiten en un entorno desplegado** (config.ts los rechaza con
+`NODE_ENV=production`, un `CONSOLE_URL` o `CHAT_PUBLIC_URL` que no sea localhost o un `SENTRY_ENVIRONMENT` desplegado).
+
+**Límites de la conexión**: una cuenta por sitio y canal; sin renovación manual antes de 24 h; la desconexión quita la
+suscripción en Meta solo si el token aún sirve (si no, la baja local se hace igual); los `state` usados se recuerdan en memoria
+(un proceso); sin Messenger todavía.
 
 **Límites conocidos**: sin Human Agent (24 h para todos), sin comentarios ni respuestas privadas, sin nombre de perfil (el
 webhook no lo trae), sin archivos, el límite por cliente es en memoria (un proceso) y los reintentos de Meta se deduplican por

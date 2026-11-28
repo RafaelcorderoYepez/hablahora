@@ -87,6 +87,11 @@ const Env = z.object({
   // base de la Graph API (por defecto graph.instagram.com). Fuera de un entorno desplegado se puede apuntar a un
   // Instagram falso; desplegado solo valen las dos bases oficiales de Meta
   META_GRAPH_BASE: url("META_GRAPH_BASE").optional(),
+  // inicio de sesión de Instagram (M3): bases sobrescribibles SOLO fuera de un entorno desplegado (un Instagram falso en
+  // tests y e2e). OAUTH_BASE sirve la pantalla de consentimiento y el canje del código; API_BASE, el Graph de Instagram
+  // (token de larga duración, renovación, /me y suscripción de webhooks)
+  META_OAUTH_BASE: url("META_OAUTH_BASE").optional(),
+  META_API_BASE: url("META_API_BASE").optional(),
 
   WA_APP_SECRET: z.string().optional(),
   WA_VERIFY_TOKEN: z.string().optional(),
@@ -118,7 +123,21 @@ export interface Config {
   integrationsKey: string | null;
   whatsapp: { appSecret: string; verifyToken: string; accessToken: string; graphVersion: string } | null;
   /** Instagram: apagado (null) si no hay variables de Meta; la clave es INTEGRATIONS_KEY ya validada */
-  instagram: { appId: string | null; appSecret: string; verifyToken: string; graphVersion: string; graphBase: string; key: string } | null;
+  instagram: {
+    appId: string | null;
+    appSecret: string;
+    verifyToken: string;
+    graphVersion: string;
+    graphBase: string;
+    key: string;
+    /** el inicio de sesión de Instagram (conectar desde la consola) solo existe con META_APP_ID */
+    connectEnabled: boolean;
+    /** la que hay que registrar en el panel de Meta: pasa por el origen de la consola (y su proxy /api) */
+    redirectUri: string;
+    /** solo fuera de entornos desplegados */
+    oauthBase?: string;
+    apiBase?: string;
+  } | null;
   /** Google Calendar: apagado si falta alguna de las tres variables (y entonces no hay nada más) */
   google: GoogleConfig;
 }
@@ -143,6 +162,7 @@ export type GoogleConfig =
     };
 
 export const GOOGLE_CALLBACK_PATH = "/api/merchant/integrations/google/callback";
+export const INSTAGRAM_CALLBACK_PATH = "/api/merchant/integrations/instagram/callback";
 
 export class ConfigError extends Error {
   constructor(public problems: string[]) {
@@ -281,6 +301,19 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     );
   }
 
+  const metaOverrides = (
+    [
+      ["META_OAUTH_BASE", e.META_OAUTH_BASE],
+      ["META_API_BASE", e.META_API_BASE],
+    ] as const
+  ).filter(([, v]) => v);
+  if (metaOverrides.length && deployed) {
+    // mandaría el secreto de la app, el código de autorización y los tokens a otro servidor
+    problems.push(
+      `${metaOverrides.map(([n]) => n).join(", ")} no se permite en un entorno desplegado (${deployed}): solo sirve para tests con un Instagram falso. Quítala`,
+    );
+  }
+
   const serveStatic = e.SERVE_STATIC ?? production;
   // en producción la API vive en el mismo dominio que la consola (cookies del mismo origen)
   const baseURL = e.BETTER_AUTH_URL ?? (production ? originOf(e.CONSOLE_URL) : `http://localhost:${e.PORT}`);
@@ -365,6 +398,10 @@ export function loadConfig(source: Record<string, string | undefined> = process.
             graphVersion: e.META_GRAPH_VERSION,
             graphBase,
             key: e.INTEGRATIONS_KEY!.trim(),
+            connectEnabled: !!e.META_APP_ID,
+            redirectUri: `${originOf(e.CONSOLE_URL)}${INSTAGRAM_CALLBACK_PATH}`,
+            oauthBase: e.META_OAUTH_BASE?.replace(/\/+$/, ""),
+            apiBase: e.META_API_BASE?.replace(/\/+$/, ""),
           }
         : null,
     whatsapp:

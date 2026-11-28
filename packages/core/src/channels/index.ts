@@ -21,3 +21,5 @@ export {
 } from "./connections.js";
 export { SenderRateLimiter, DEFAULT_SENDER_RATE_LIMIT } from "./rate-limit.js";
 export { CHANNEL_TEXTS, channelText } from "./messages.js";
+export * from "./instagram-account.js";
+export * from "./instagram-connect.js";

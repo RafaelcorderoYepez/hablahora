@@ -27,7 +27,8 @@ import { dbCalendarDue, startCalendarJob } from "./calendar-jobs.js";
 import { createGoogle } from "./google-setup.js";
 import { handoffNotifier } from "./handoff-notify.js";
 import { startKnowledgeJob } from "./knowledge-jobs.js";
-import { createInstagram } from "./instagram-setup.js";
+import { createInstagram, createInstagramConnect } from "./instagram-setup.js";
+import { dbChannelDue, startChannelJob } from "./channel-jobs.js";
 import { initMonitoring } from "./monitoring.js";
 import { orderNotifier } from "./order-notify.js";
 import { startOrderExpiryJob } from "./order-jobs.js";
@@ -220,6 +221,18 @@ const instagram = config.instagram
     })
   : undefined;
 
+// Conectar Instagram desde la consola (inicio de sesión de Instagram): además necesita META_APP_ID. Sin él, el webhook y
+// las conexiones hechas a mano siguen funcionando, pero la consola ve "no configurada".
+const instagramConnect =
+  config.instagram?.connectEnabled && config.instagram.appId
+    ? createInstagramConnect({
+        db,
+        connections,
+        config: { ...config.instagram, appId: config.instagram.appId },
+        log: { warn: (m) => console.warn(m) },
+      })
+    : undefined;
+
 // respuestas del equipo desde la consola por los canales activos (WhatsApp e Instagram)
 const activeAdapters = [...(wa ? [wa.processor.adapter] : []), ...(instagram ? [instagram.adapter] : [])];
 const channels = activeAdapters.length ? new ChannelDelivery(activeAdapters, config.integrationsKey) : undefined;
@@ -248,6 +261,7 @@ const { app, background } = buildServer({
     knowledge,
     orders,
     google: google?.routes,
+    instagramConnect: instagramConnect?.routes,
     channels,
   },
   logger: { level: "info", hooks: monitoring.loggerHooks },
@@ -277,7 +291,13 @@ const calendarJob = google
   ? startCalendarJob({ intervalMs: config.google.enabled ? config.google.tickMs : undefined, sync: google.sync, ...dbCalendarDue(db), log: { error: (err, message) => app.log.error({ err }, message) }, background })
   : null;
 
+// Instagram: cada pocas horas renueva los tokens que vencen pronto (solo si se puede conectar desde la consola).
+const channelJob = instagramConnect
+  ? startChannelJob({ instagram: instagramConnect.service, ...dbChannelDue(db), log: { error: (err, message) => app.log.error({ err }, message) }, background })
+  : null;
+
 const shutdown = async () => {
+  channelJob?.stop();
   clearInterval(expiry);
   calendarJob?.stop();
   orderJob.stop();
@@ -294,5 +314,5 @@ process.on("SIGINT", shutdown);
 await app.listen({ port: config.port, host: "0.0.0.0" });
 app.log.info(
   `Entorno ${config.env}; correo ${config.email.provider}; monitoreo ${monitoring.enabled ? "activo" : "apagado"}; ` +
-    `apps ${sites.length ? sites.map((s) => s.host).join(" y ") : "servidas por Vite (desarrollo)"}; WhatsApp ${wa ? "activo" : "apagado"}; Instagram ${instagram ? "activo" : "apagado"}; Google Calendar ${google ? "activo" : "apagado"}`,
+    `apps ${sites.length ? sites.map((s) => s.host).join(" y ") : "servidas por Vite (desarrollo)"}; WhatsApp ${wa ? "activo" : "apagado"}; Instagram ${instagram ? (instagramConnect ? "activo, con conexión desde la consola" : "activo") : "apagado"}; Google Calendar ${google ? "activo" : "apagado"}`,
 );

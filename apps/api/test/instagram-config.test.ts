@@ -51,10 +51,25 @@ describe("Instagram: configuración", () => {
       graphVersion: "v23.0",
       graphBase: "https://graph.instagram.com",
       key: KEY,
+      connectEnabled: false,
+      redirectUri: "http://localhost:5174/api/merchant/integrations/instagram/callback",
+      oauthBase: undefined,
+      apiBase: undefined,
     });
   });
 
-  it("META_APP_ID es opcional (lo usará el inicio de sesión de M3); versión y base se pueden fijar", () => {
+  it("META_APP_ID es opcional para el webhook, pero sin él no se puede conectar desde la consola", () => {
+    expect(loadConfig({ ...BASE, ...META }).instagram?.connectEnabled).toBe(false);
+    const ig = loadConfig({ ...BASE, ...META, META_APP_ID: "12345" }).instagram;
+    expect(ig?.connectEnabled).toBe(true);
+    // la dirección a registrar en Meta pasa por el origen de la consola
+    expect(ig?.redirectUri).toBe("http://localhost:5174/api/merchant/integrations/instagram/callback");
+    expect(loadConfig({ ...PROD, ...META, META_APP_ID: "12345" }).instagram?.redirectUri).toBe(
+      "https://app.hablahora.test/api/merchant/integrations/instagram/callback",
+    );
+  });
+
+  it("META_APP_ID es opcional; versión y base se pueden fijar", () => {
     const ig = loadConfig({ ...BASE, ...META, META_APP_ID: "12345", META_GRAPH_VERSION: "v24.0", META_GRAPH_BASE: "https://graph.facebook.com/" }).instagram;
     expect(ig).toMatchObject({ appId: "12345", graphVersion: "v24.0", graphBase: "https://graph.facebook.com" });
   });
@@ -94,6 +109,34 @@ describe("Instagram: configuración", () => {
 
     it("fuera de lo desplegado, una base de prueba (Instagram falso) vale", () => {
       expect(loadConfig({ ...BASE, ...META, META_GRAPH_BASE: "http://127.0.0.1:4322" }).instagram?.graphBase).toBe("http://127.0.0.1:4322");
+    });
+  });
+
+  describe("las bases del inicio de sesión de Instagram", () => {
+    const FAKE = { META_OAUTH_BASE: "http://127.0.0.1:4323/", META_API_BASE: "http://127.0.0.1:4322" };
+
+    it("fuera de lo desplegado se pueden apuntar a un Instagram falso", () => {
+      const ig = loadConfig({ ...BASE, ...META, META_APP_ID: "1", ...FAKE }).instagram;
+      expect(ig).toMatchObject({ oauthBase: "http://127.0.0.1:4323", apiBase: "http://127.0.0.1:4322" });
+    });
+
+    it("en un entorno desplegado se rechazan (mandarían el secreto, el código y los tokens a otro servidor)", () => {
+      expect(problems({ ...PROD, ...META, META_APP_ID: "1", ...FAKE })).toEqual([
+        expect.stringMatching(/META_OAUTH_BASE, META_API_BASE no se permite en un entorno desplegado \(NODE_ENV=production\)/),
+      ]);
+      expect(problems({ ...PROD, ...META, META_APP_ID: "1", META_API_BASE: "https://graph.instagram.com" })).toEqual([
+        expect.stringMatching(/META_API_BASE no se permite/),
+      ]);
+      expect(problems({ ...BASE, ...META, SENTRY_ENVIRONMENT: "staging", META_OAUTH_BASE: "http://127.0.0.1:1" })).toEqual([
+        expect.stringContaining("SENTRY_ENVIRONMENT=staging"),
+      ]);
+      expect(problems({ ...BASE, ...META, CONSOLE_URL: "https://app.hablahora.test", META_API_BASE: "http://127.0.0.1:1" })).toEqual([
+        expect.stringContaining("CONSOLE_URL no apunta a localhost"),
+      ]);
+    });
+
+    it("deben ser URL", () => {
+      expect(problems({ ...BASE, ...META, META_OAUTH_BASE: "nada" })).toEqual([expect.stringContaining("META_OAUTH_BASE")]);
     });
   });
 });

@@ -1,8 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import type { GoogleCalendarItem, GoogleCalendars, GoogleConnectResult, GoogleLinkInfo, GoogleStatus, GoogleSyncResult, BookingModel } from "@hablahora/contracts";
+import type {
+  GoogleCalendarItem,
+  GoogleCalendars,
+  GoogleConnectResult,
+  GoogleLinkInfo,
+  GoogleStatus,
+  GoogleSyncResult,
+  BookingModel,
+  InstagramConnectResult,
+  InstagramSiteStatus,
+} from "@hablahora/contracts";
 import { Badge, Button, ConfirmDialog } from "@hablahora/ui";
-import { AlertTriangle, CalendarSync, X } from "lucide-react";
+import { AlertTriangle, CalendarSync, MessageCircle, X } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { toast } from "sonner";
 import { errorText } from "../api.js";
@@ -10,9 +20,10 @@ import { PageHeader } from "../components/AppShell.js";
 import { Card, Loaded, ReadOnlyNote, useCanEdit } from "../components/common.js";
 import { useBookingModel, useResources, type Resource } from "../booking-model.js";
 import { useI18n, type Locale } from "../i18n.js";
-import { googleCalendarsQuery, googleStatusQuery, write } from "../queries.js";
+import { googleCalendarsQuery, googleStatusQuery, instagramStatusQuery, write } from "../queries.js";
 
 const BASE = "/api/merchant/integrations/google";
+const IG_BASE = "/api/merchant/integrations/instagram";
 
 const dateTime = (iso: string, locale: Locale) =>
   new Intl.DateTimeFormat(locale === "en" ? "en-US" : "es", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
@@ -22,24 +33,30 @@ const isReadOnly = (c: GoogleCalendarItem | undefined) => c !== undefined && c.a
 
 type Status = Extract<GoogleStatus, { configured: true }>;
 
-export function IntegrationsPage({ returned, reason }: { returned?: "ok" | "error"; reason?: string }) {
+export function IntegrationsPage({ returned, instagramReturned, reason }: { returned?: "ok" | "error"; instagramReturned?: "ok" | "error"; reason?: string }) {
   const { t } = useI18n();
   const status = useQuery(googleStatusQuery);
+  // Instagram es opcional: sin la función en el servidor (o si la consulta falla) simplemente no hay tarjeta
+  const instagram = useQuery(instagramStatusQuery);
+  const igStatus = instagram.data?.configured ? instagram.data : null;
   return (
     <>
       <PageHeader title={t.integrations.title} subtitle={t.integrations.subtitle} />
-      <ReturnBanner returned={returned} reason={reason} />
+      <ReturnBanner provider="google" returned={returned} reason={reason} />
+      <ReturnBanner provider="instagram" returned={instagramReturned} reason={reason} />
       <ReadOnlyNote />
       <Loaded query={status}>
-        {(s) =>
-          s.configured ? (
-            <GoogleSection status={s} />
-          ) : (
-            <p role="status" className="rounded-lg bg-info-bg px-4 py-3 text-sm text-info">
-              {t.integrations.notConfigured}
-            </p>
-          )
-        }
+        {(s) => (
+          <div className="flex flex-col gap-6">
+            {s.configured ? <GoogleSection status={s} /> : null}
+            {igStatus ? <InstagramSection sites={igStatus.sites} /> : null}
+            {!s.configured && !igStatus && !instagram.isPending ? (
+              <p role="status" className="rounded-lg bg-info-bg px-4 py-3 text-sm text-info">
+                {t.integrations.notConfigured}
+              </p>
+            ) : null}
+          </div>
+        )}
       </Loaded>
     </>
   );
@@ -47,18 +64,18 @@ export function IntegrationsPage({ returned, reason }: { returned?: "ok" | "erro
 
 // ---------- el regreso desde la pantalla de Google ----------
 
-/** Muestra el resultado de `?google=ok|error&reason=`, limpia la dirección y vuelve a pedir el estado. */
-function ReturnBanner({ returned, reason }: { returned?: "ok" | "error"; reason?: string }) {
+/** Muestra el resultado de `?google=ok|error&reason=` (o `?instagram=...`), limpia la dirección y vuelve a pedir el estado. */
+function ReturnBanner({ provider, returned, reason }: { provider: "google" | "instagram"; returned?: "ok" | "error"; reason?: string }) {
   const { t } = useI18n();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [banner, setBanner] = useState<{ ok: boolean; reason: string } | null>(null);
-  const texts = t.integrations.returned;
+  const texts = provider === "google" ? t.integrations.returned : t.integrations.ig.returned;
 
   useEffect(() => {
     if (!returned) return;
     setBanner(returned === "ok" ? { ok: true, reason: "ok" } : { ok: false, reason: reason ?? "generic" });
-    void queryClient.invalidateQueries({ queryKey: ["google"] });
+    void queryClient.invalidateQueries({ queryKey: [provider] });
     void navigate({ to: "/integraciones", search: {}, replace: true });
     // solo cuando llega el parámetro; el texto se fija en ese momento
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -429,6 +446,165 @@ function ResourceRow({
             onConfirm={() => unlink.mutate()}
           />
         </>
+      ) : null}
+    </li>
+  );
+}
+
+// ---------- tarjeta de Instagram (una conexión por sitio) ----------
+
+const dateOnly = (iso: string, locale: Locale) =>
+  new Intl.DateTimeFormat(locale === "en" ? "en-US" : "es", { day: "numeric", month: "short", year: "numeric" }).format(new Date(iso));
+
+function InstagramSection({ sites }: { sites: InstagramSiteStatus[] }) {
+  const { t } = useI18n();
+  const i = t.integrations.ig;
+  const queryClient = useQueryClient();
+  const canEdit = useCanEdit();
+  const [confirming, setConfirming] = useState<InstagramSiteStatus | null>(null);
+  // el sitio con una acción en curso (para deshabilitar solo sus botones)
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const refresh = () => queryClient.invalidateQueries({ queryKey: instagramStatusQuery.queryKey });
+  const connect = useMutation({
+    mutationFn: (locationId: string) => write<InstagramConnectResult>("POST", `${IG_BASE}/connect`, { locationId }),
+    onMutate: (locationId) => setBusy(locationId),
+    onSuccess: ({ url }) => {
+      if (!isSafeAuthUrl(url)) return void toast.error(t.common.genericError);
+      window.location.assign(url);
+    },
+    onError: (err) => toast.error(errorText(err, t.cfg.errors, t.common.genericError)),
+    onSettled: () => setBusy(null),
+  });
+  const renew = useMutation({
+    mutationFn: (locationId: string) => write("POST", `${IG_BASE}/refresh`, { locationId }),
+    onMutate: (locationId) => setBusy(locationId),
+    onSuccess: async () => {
+      toast.success(i.renewed);
+      await refresh();
+    },
+    onError: (err) => {
+      toast.error(errorText(err, t.cfg.errors, t.common.genericError));
+      void refresh();
+    },
+    onSettled: () => setBusy(null),
+  });
+  const disconnect = useMutation({
+    mutationFn: (locationId: string) => write("POST", `${IG_BASE}/disconnect`, { locationId }),
+    onMutate: (locationId) => setBusy(locationId),
+    onSuccess: async () => {
+      toast.success(i.disconnected);
+      await refresh();
+    },
+    onError: (err) => {
+      toast.error(errorText(err, t.cfg.errors, t.common.genericError));
+      void refresh();
+    },
+    onSettled: () => setBusy(null),
+  });
+
+  return (
+    <Card title={i.title} hint={i.hint}>
+      <ul className="flex flex-col divide-y divide-line rounded-lg border border-line">
+        {sites.map((site) => (
+          <InstagramRow
+            key={site.locationId}
+            site={site}
+            showName={sites.length > 1}
+            canEdit={canEdit}
+            busy={busy === site.locationId}
+            onConnect={() => connect.mutate(site.locationId)}
+            onRenew={() => renew.mutate(site.locationId)}
+            onDisconnect={() => setConfirming(site)}
+          />
+        ))}
+      </ul>
+      <div className="flex flex-col gap-1 rounded-lg bg-bg px-4 py-3 text-sm">
+        <p className="font-semibold">{i.notesTitle}</p>
+        <ul className="list-disc pl-5 text-muted">
+          {i.notes.map((n) => (
+            <li key={n}>{n}</li>
+          ))}
+        </ul>
+      </div>
+      <ConfirmDialog
+        open={confirming !== null}
+        onOpenChange={(o) => !o && setConfirming(null)}
+        title={i.disconnectTitle(confirming?.username ?? confirming?.locationName ?? "")}
+        description={i.disconnectBody}
+        confirmLabel={i.disconnect}
+        cancelLabel={t.common.cancel}
+        onConfirm={() => {
+          if (confirming) disconnect.mutate(confirming.locationId);
+          setConfirming(null);
+        }}
+      />
+    </Card>
+  );
+}
+
+function InstagramRow(props: {
+  site: InstagramSiteStatus;
+  showName: boolean;
+  canEdit: boolean;
+  busy: boolean;
+  onConnect: () => void;
+  onRenew: () => void;
+  onDisconnect: () => void;
+}) {
+  const { t, locale } = useI18n();
+  const i = t.integrations.ig;
+  const { site, canEdit, busy } = props;
+  const state: "none" | "ok" | "soon" | "expired" | "error" | "disabled" = !site.connected
+    ? "none"
+    : site.status === "ok"
+      ? site.expiringSoon
+        ? "soon"
+        : "ok"
+      : (site.status ?? "error");
+  const tone = state === "ok" ? "success" : state === "soon" ? "warning" : state === "none" || state === "disabled" ? undefined : "danger";
+  // el servidor guarda el texto en español: se traduce el que conocemos y, si no, uno genérico (nunca texto crudo de Meta)
+  const serverError = site.lastError ? (Object.hasOwn(i.serverErrors, site.lastError) ? i.serverErrors[site.lastError] : i.genericError) : null;
+  const needsReconnect = state === "expired" || state === "error" || state === "disabled";
+
+  return (
+    <li className="flex flex-col gap-3 px-4 py-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <MessageCircle className="h-5 w-5 text-muted" aria-hidden="true" />
+        {props.showName ? <span className="font-semibold">{site.locationName}</span> : null}
+        <Badge tone={tone}>{i.status[state]}</Badge>
+        {site.connected && site.username ? <span className="min-w-0 truncate text-sm font-semibold">@{site.username}</span> : null}
+        {site.connected && site.expiresAt && state !== "expired" ? <span className="text-sm text-muted">{i.expires(dateOnly(site.expiresAt, locale))}</span> : null}
+      </div>
+      {state === "soon" ? (
+        <p role="note" className="flex items-start gap-2 rounded-lg bg-warning-bg px-3 py-2 text-sm text-warning">
+          <AlertTriangle className="mt-0.5 h-4 w-4 flex-none" aria-hidden="true" />
+          {i.expiringBody}
+        </p>
+      ) : null}
+      {needsReconnect ? (
+        <p role="alert" className="rounded-lg bg-danger-bg px-3 py-2 text-sm text-danger">
+          {state === "expired" ? i.expiredBody : (serverError ?? i.genericError)}
+        </p>
+      ) : null}
+      {canEdit ? (
+        <div className="flex flex-wrap gap-3">
+          {state === "none" || needsReconnect ? (
+            <Button onClick={props.onConnect} disabled={busy}>
+              {busy ? i.connecting : state === "none" ? i.connect : i.reconnect}
+            </Button>
+          ) : null}
+          {state === "ok" || state === "soon" ? (
+            <Button variant="outline" onClick={props.onRenew} disabled={busy}>
+              {i.renew}
+            </Button>
+          ) : null}
+          {site.connected ? (
+            <Button variant="outline" onClick={props.onDisconnect} disabled={busy}>
+              {i.disconnect}
+            </Button>
+          ) : null}
+        </div>
       ) : null}
     </li>
   );

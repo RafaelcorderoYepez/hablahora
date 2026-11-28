@@ -28,7 +28,7 @@ import { MenuPage } from "./routes/Menu.js";
 import { OrdersPage } from "./routes/Orders.js";
 import { BookingsPage, type BookingsSearch } from "./routes/Bookings.js";
 import { ConversationPage } from "./routes/Conversation.js";
-import { ConversationsPage } from "./routes/Conversations.js";
+import { CONVERSATION_CHANNELS, ConversationsPage, type ConversationChannel } from "./routes/Conversations.js";
 import { lazy, Suspense } from "react";
 import { PlatformBusinessesPage } from "./routes/platform/Businesses.js";
 import { PlatformHealthPage } from "./routes/platform/Health.js";
@@ -228,23 +228,28 @@ const integrationsRoute = createRoute({
   getParentRoute: parent,
   path: "/integraciones",
   // el regreso de Google: `?google=ok` o `?google=error&reason=...` (la página lo muestra y limpia la dirección)
-  validateSearch: (s: Record<string, unknown>): { google?: "ok" | "error"; reason?: string } => ({
+  validateSearch: (s: Record<string, unknown>): { google?: "ok" | "error"; instagram?: "ok" | "error"; reason?: string } => ({
     ...(s.google === "ok" || s.google === "error" ? { google: s.google } : {}),
+    ...(s.instagram === "ok" || s.instagram === "error" ? { instagram: s.instagram } : {}),
     ...(typeof s.reason === "string" && /^[a-z_]{1,40}$/.test(s.reason) ? { reason: s.reason } : {}),
   }),
   component: function Integrations() {
-    const { google, reason } = integrationsRoute.useSearch();
-    return <IntegrationsPage returned={google} reason={reason} />;
+    const { google, instagram, reason } = integrationsRoute.useSearch();
+    return <IntegrationsPage returned={google} instagramReturned={instagram} reason={reason} />;
   },
 });
 
 const conversationsRoute = createRoute({
   getParentRoute: parent,
   path: "/conversaciones",
-  validateSearch: (s: Record<string, unknown>): { espera?: true } => (s.espera === true || s.espera === "true" ? { espera: true } : {}),
+  validateSearch: (s: Record<string, unknown>): { espera?: true; canal?: ConversationChannel } => ({
+    ...(s.espera === true || s.espera === "true" ? { espera: true as const } : {}),
+    // el router conserva las claves de la dirección que no se devuelven: un canal desconocido se anula explícitamente
+    canal: typeof s.canal === "string" && (CONVERSATION_CHANNELS as readonly string[]).includes(s.canal) ? (s.canal as ConversationChannel) : undefined,
+  }),
   component: function Conversations() {
-    const { espera } = conversationsRoute.useSearch();
-    return <ConversationsPage waiting={!!espera} />;
+    const { espera, canal } = conversationsRoute.useSearch();
+    return <ConversationsPage waiting={!!espera} channel={canal} />;
   },
 });
 

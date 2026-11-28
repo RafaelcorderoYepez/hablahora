@@ -15,6 +15,8 @@ export interface ChannelConnection {
   status: ChannelConnectionStatus;
   lastError: string | null;
   tokenExpiresAt: Date | null;
+  /** cuándo se obtuvo o renovó el token */
+  tokenIssuedAt: Date | null;
   hasToken: boolean;
 }
 
@@ -38,6 +40,7 @@ function map(r: any): ChannelConnection {
     status: r.status,
     lastError: r.last_error,
     tokenExpiresAt: r.token_expires_at,
+    tokenIssuedAt: r.token_issued_at ?? null,
     hasToken: r.token_enc != null,
   };
 }
@@ -73,6 +76,8 @@ export class ChannelConnectionService {
       displayName?: string | null;
       token?: string | null;
       tokenExpiresAt?: Date | null;
+      /** cuándo se obtuvo el token (por defecto, ahora) */
+      tokenIssuedAt?: Date | null;
     },
   ): Promise<ChannelConnection> {
     if (a.token && !this.key) {
@@ -82,22 +87,23 @@ export class ChannelConnectionService {
       return await withTenant(this.db, tenantId, async (tx) => {
         // serializa los reemplazos del mismo sitio y canal: el id (y por tanto el AAD) no puede cambiar a medias
         await tx.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`channel_conn:${a.locationId}:${a.provider}`]);
-        const existing = await tx.query("SELECT id, token_enc FROM channel_connections WHERE location_id = $1 AND provider = $2", [
+        const existing = await tx.query("SELECT id, token_enc, token_issued_at FROM channel_connections WHERE location_id = $1 AND provider = $2", [
           a.locationId,
           a.provider,
         ]);
         const id: string = existing.rows[0]?.id ?? randomUUID();
         const blob = a.token ? encryptSecret(a.token, this.key!, id) : (existing.rows[0]?.token_enc ?? null);
+        const issuedAt = a.token ? (a.tokenIssuedAt ?? new Date()) : (existing.rows[0]?.token_issued_at ?? null);
         const { rows } = await tx.query(
           `INSERT INTO channel_connections
-             (id, tenant_id, location_id, provider, external_account_id, display_name, token_enc, token_expires_at, status, last_error)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'ok', NULL)
+             (id, tenant_id, location_id, provider, external_account_id, display_name, token_enc, token_expires_at, token_issued_at, status, last_error)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'ok', NULL)
            ON CONFLICT (location_id, provider) DO UPDATE
              SET external_account_id = EXCLUDED.external_account_id, display_name = EXCLUDED.display_name,
-                 token_enc = EXCLUDED.token_enc, token_expires_at = EXCLUDED.token_expires_at,
+                 token_enc = EXCLUDED.token_enc, token_expires_at = EXCLUDED.token_expires_at, token_issued_at = EXCLUDED.token_issued_at,
                  status = 'ok', last_error = NULL, updated_at = now()
            RETURNING *`,
-          [id, tenantId, a.locationId, a.provider, a.accountId, a.displayName ?? null, blob, a.tokenExpiresAt ?? null],
+          [id, tenantId, a.locationId, a.provider, a.accountId, a.displayName ?? null, blob, a.tokenExpiresAt ?? null, issuedAt],
         );
         return map(rows[0]);
       });
@@ -114,6 +120,49 @@ export class ChannelConnectionService {
       const { rows } = await tx.query("SELECT * FROM channel_connections WHERE location_id = $1 AND provider = $2", [locationId, provider]);
       return rows[0] ? map(rows[0]) : null;
     });
+  }
+
+  async getById(tenantId: string, id: string): Promise<ChannelConnection | null> {
+    return withTenant(this.db, tenantId, async (tx) => {
+      const { rows } = await tx.query("SELECT * FROM channel_connections WHERE id = $1", [id]);
+      return rows[0] ? map(rows[0]) : null;
+    });
+  }
+
+  /** Las conexiones de un canal en todos los sitios del negocio (sin tokens). */
+  async list(tenantId: string, provider: ChannelProvider): Promise<ChannelConnection[]> {
+    return withTenant(this.db, tenantId, async (tx) => {
+      const { rows } = await tx.query("SELECT * FROM channel_connections WHERE provider = $1 ORDER BY created_at, id", [provider]);
+      return rows.map(map);
+    });
+  }
+
+  /** El token descifrado de una conexión por su id (para renovarlo o darlo de baja), o null. */
+  async readTokenById(tenantId: string, id: string): Promise<string | null> {
+    if (!this.key) return null;
+    return withTenant(this.db, tenantId, async (tx) => {
+      const { rows } = await tx.query("SELECT id, token_enc FROM channel_connections WHERE id = $1", [id]);
+      return rows[0]?.token_enc ? decryptSecret(rows[0].token_enc, this.key!, rows[0].id) : null;
+    });
+  }
+
+  /** Guarda un token renovado (cifrado con el AAD de la misma fila) y deja la conexión 'ok'. */
+  async replaceToken(tenantId: string, id: string, token: string, expiresAt: Date, issuedAt: Date): Promise<void> {
+    if (!this.key) throw new ChannelConnectionError("encryption_unavailable", "Falta INTEGRATIONS_KEY: no se pueden guardar tokens por sitio");
+    const blob = encryptSecret(token, this.key, id);
+    const { rowCount } = await withTenant(this.db, tenantId, (tx) =>
+      tx.query(
+        "UPDATE channel_connections SET token_enc = $2, token_expires_at = $3, token_issued_at = $4, status = 'ok', last_error = NULL, updated_at = now() WHERE id = $1",
+        [id, blob, expiresAt, issuedAt],
+      ),
+    );
+    if (!rowCount) throw new ChannelConnectionError("not_found", "Conexión no encontrada");
+  }
+
+  /** Borra la conexión (y con ella el token cifrado). Devuelve si existía. */
+  async remove(tenantId: string, id: string): Promise<boolean> {
+    const { rowCount } = await withTenant(this.db, tenantId, (tx) => tx.query("DELETE FROM channel_connections WHERE id = $1", [id]));
+    return !!rowCount;
   }
 
   /** Cambia el estado (un token vencido o rechazado por Meta deja la conexión visible en error). */
