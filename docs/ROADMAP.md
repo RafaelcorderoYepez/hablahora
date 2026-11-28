@@ -13,7 +13,7 @@ cliente es un restaurante, las mesas (v3) pasan antes que WhatsApp (v2).**
   cola por conversación) y está apagado.
 - **Mesas:** el mismo motor que las horas (recurso + horario + capacidad), con la restricción
   `EXCLUDE` contra la doble reserva.
-- **Pedidos:** previsto como un módulo aparte del de reservas.
+- **Pedidos:** módulo aparte del de reservas, ya hecho para restaurantes (ver v4).
 
 ## Versiones
 
@@ -21,7 +21,7 @@ cliente es un restaurante, las mesas (v3) pasan antes que WhatsApp (v2).**
 |---|---|---|---|
 | **v2** | WhatsApp y recordatorios | Verificación del negocio en Meta; un número por comercio (Embedded Signup); plantillas aprobadas para recordatorios fuera de la ventana de 24 h; pg-boss para las tareas programadas; versión vigente de la Graph API. | Mediano (mucho es trámite con Meta) |
 | **v3** | Reserva de mesas | Mesas con capacidad, combinaciones para grupos grandes, turnos, plano simple en la consola, recursos con cupo compartido. | Mediano |
-| **v4** | Pedidos con menú configurable | Catálogo, categorías, modificadores, carrito, totales calculados en el motor, estados del pedido; probablemente pagos. | Grande |
+| **v4** | Pedidos con menú configurable | **Hecho para restaurantes** (retiro, a la mesa y delivery, sin pago en línea): carta con categorías y grupos de opciones, totales calculados y congelados en el motor, estados del pedido, tablero y avisos (README, "Pedidos"). **Sigue fuera:** pagos en línea, integración con POS, zonas de reparto y geocodificación, canal WhatsApp, pedidos tomados por el equipo desde la consola, impresión de comandas, modificadores avanzados y combos, propinas. | Grande (lo hecho) |
 | **v4+** | Integración con POS | Enviar pedidos (y mesas, si el POS las maneja) al sistema de caja. Una integración por POS. | Mediano por POS |
 | **v5** | Voz (Twilio) | Atención por teléfono: latencia, voz natural, interrupciones, costo por minuto. Twilio también puede servir para SMS o como proveedor de WhatsApp (en ese caso entra en v2). | Grande |
 | **Después** | App móvil | El chat web y WhatsApp ya cubren el celular. Primero una PWA (chat instalable); app nativa solo si hay demanda. | Según demanda |

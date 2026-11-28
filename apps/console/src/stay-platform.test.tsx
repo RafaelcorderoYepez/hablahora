@@ -124,6 +124,7 @@ describe("rubros de alojamiento", () => {
       nameEs: "Posada",
       nameEn: "Inn",
       bookingModel: "stay",
+      modules: ["booking"], // el formulario de rubros lo manda (solo reservas, salvo que se marque Pedidos)
       staffLabel: { es: { one: "Habitación", other: "Habitaciones" }, en: { one: "Room", other: "Rooms" } },
       agentInstructionsEs: null,
       agentInstructionsEn: null,

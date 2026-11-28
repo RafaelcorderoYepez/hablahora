@@ -8,6 +8,7 @@ import {
   Building2,
   CalendarClock,
   CalendarDays,
+  ClipboardList,
   ChartColumn,
   Activity,
   Check,
@@ -30,20 +31,23 @@ import {
   Store,
   UserRound,
   Utensils,
+  UtensilsCrossed,
   Users,
 } from "lucide-react";
 import { Fragment, useEffect, useState, useSyncExternalStore } from "react";
-import type { BookingModel, HideablePage } from "@hablahora/contracts";
+import type { BookingModel, HideablePage, ModuleKey } from "@hablahora/contracts";
 import { authClient } from "../auth-client.js";
-import { useBookingModelState, useHiddenPages } from "../booking-model.js";
+import { useBookingModelState, useHiddenPages, useModules } from "../booking-model.js";
 import { useI18n, type Locale, type Messages } from "../i18n.js";
-import { handoffCountQuery, locationsQuery, meQuery, organizationsQuery } from "../queries.js";
+import { handoffCountQuery, locationsQuery, meQuery, orderCountQuery, organizationsQuery } from "../queries.js";
 import { chooseSite, currentSite, loadSite, siteColor, subscribeSite } from "../site.js";
 
 const NAV = [
   { to: "/", key: "home", icon: House },
   { to: "/agenda", key: "agenda", icon: CalendarDays },
   { to: "/reservas", key: "bookings", icon: ListChecks },
+  { to: "/pedidos", key: "orders", icon: ClipboardList },
+  { to: "/menu", key: "menuItems", icon: UtensilsCrossed },
   { to: "/conversaciones", key: "conversations", icon: MessagesSquare },
   { to: "/metricas", key: "metrics", icon: ChartColumn },
   { to: "/negocio", key: "business", icon: Building2 },
@@ -69,6 +73,9 @@ const OPTIONAL_PAGE: Record<string, HideablePage> = {
   "/conocimiento": "knowledge",
 };
 
+/** Las páginas de un módulo opcional: solo aparecen si el negocio lo tiene (`business.modules`). */
+const MODULE_PAGE: Record<string, ModuleKey> = { "/pedidos": "orders", "/menu": "orders" };
+
 const PLATFORM_NAV = [
   { to: "/plataforma", key: "overview", icon: LayoutDashboard },
   { to: "/plataforma/negocios", key: "businesses", icon: Store },
@@ -90,12 +97,17 @@ function NavLinks({ variant, onNavigate }: { variant: ShellVariant; onNavigate?:
   const model = useBookingModelState(variant === "business") ?? "staff";
   const hidden = useHiddenPages(variant === "business");
   const waiting = useQuery({ ...handoffCountQuery, enabled: variant === "business" }).data?.count ?? 0;
+  const modules = useModules(variant === "business");
+  // pedidos nuevos sin atender (cada 15 s; solo si el negocio tiene el módulo)
+  const newOrders = useQuery({ ...orderCountQuery, enabled: variant === "business" && modules.includes("orders") }).data?.count ?? 0;
   const items =
     variant === "platform"
       ? PLATFORM_NAV.map((n) => ({ ...n, label: t.platform.nav[n.key] }))
       : // quien atiende se llama distinto según el modelo: Equipo, Mesas o Habitaciones; en alojamiento, la agenda es el calendario y los servicios son tipos de habitación
         NAV.filter(
-          (n) => (RESOURCE_PAGE[n.to] === undefined || RESOURCE_PAGE[n.to] === model) && !hidden.includes(OPTIONAL_PAGE[n.to] as HideablePage),
+          (n) => (RESOURCE_PAGE[n.to] === undefined || RESOURCE_PAGE[n.to] === model) &&
+          !hidden.includes(OPTIONAL_PAGE[n.to] as HideablePage) &&
+          (MODULE_PAGE[n.to] === undefined || modules.includes(MODULE_PAGE[n.to]!)),
         ).map((n) => ({
           ...n,
           label: t.nav[model === "stay" && n.to === "/agenda" ? "calendar" : model === "stay" && n.to === "/servicios" ? "roomTypes" : n.key],
@@ -116,6 +128,11 @@ function NavLinks({ variant, onNavigate }: { variant: ShellVariant; onNavigate?:
           {key === "conversations" && waiting > 0 ? (
             <span className="rounded-full bg-brand px-1.5 text-xs font-semibold text-white tabular-nums" aria-label={`${waiting} ${t.inbox.waiting}`}>
               {waiting}
+            </span>
+          ) : null}
+          {key === "orders" && newOrders > 0 ? (
+            <span className="rounded-full bg-brand px-1.5 text-xs font-semibold text-white tabular-nums" aria-label={`${newOrders} ${t.orders.newOrdersLabel}`}>
+              {newOrders}
             </span>
           ) : null}
         </Link>

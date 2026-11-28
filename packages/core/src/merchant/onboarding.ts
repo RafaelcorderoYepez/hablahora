@@ -74,9 +74,10 @@ export async function createBusinessRecords(db: Db, b: NewBusiness): Promise<{ t
     // tenants no tiene RLS: es el índice de negocios
     const { rows } = await client.query(
       // sin plan, el trigger pone el plan por defecto
-      `INSERT INTO tenants (name, business_type_id, auth_organization_id, plan_id, country, currency)
-       VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-      [b.name, type.id, b.organizationId, b.planId ?? null, b.country, currency],
+      // los módulos del negocio se copian del rubro (la plataforma puede cambiarlos después)
+      `INSERT INTO tenants (name, business_type_id, auth_organization_id, plan_id, country, currency, modules)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::text[]) RETURNING id`,
+      [b.name, type.id, b.organizationId, b.planId ?? null, b.country, currency, type.modules],
     );
     const tenantId: string = rows[0].id;
     // el resto sí tiene RLS: el tenant vale hasta el final de la transacción

@@ -1592,7 +1592,7 @@ async function guestNameFor(tx: Tx, customerId: string, name: string | undefined
  * 2. en WhatsApp, el del teléfono verificado (se crea al apartar y se asocia);
  * 3. si no, nadie: en la web el cliente aún no dejó su contacto.
  */
-async function resolveCustomer(
+export async function resolveCustomer(
   tx: Tx,
   ctx: ConversationContext,
   opts: { create: boolean; name?: string },
@@ -1620,7 +1620,7 @@ async function resolveCustomer(
  * Clientes cuyas reservas puede ver y tocar esta conversación: el suyo y,
  * si el cliente probó su email con un código, todos los del negocio con ese email.
  */
-async function ownedCustomerIds(tx: Tx, ctx: ConversationContext): Promise<string[]> {
+export async function ownedCustomerIds(tx: Tx, ctx: ConversationContext): Promise<string[]> {
   const ids = new Set<string>();
   const own = await resolveCustomer(tx, ctx, { create: false });
   if (own) ids.add(own);
@@ -1683,7 +1683,7 @@ export function normalizePhone(raw: string, country: CountryCode): string | null
   }
 }
 
-async function tenantCountry(tx: Tx, tenantId: string): Promise<CountryCode> {
+export async function tenantCountry(tx: Tx, tenantId: string): Promise<CountryCode> {
   const { rows } = await tx.query("SELECT country FROM tenants WHERE id = $1", [tenantId]);
   return rows[0].country;
 }

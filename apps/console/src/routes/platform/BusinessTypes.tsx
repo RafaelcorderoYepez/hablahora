@@ -8,6 +8,7 @@ import {
   type BookingModel,
   type BusinessType,
   type HideablePage,
+  type ModuleKey,
 } from "@hablahora/contracts";
 import { Badge, Button, ConfirmDialog, Field, Input, Select, Sheet, SwitchField, Textarea } from "@hablahora/ui";
 import { Plus, Trash2 } from "lucide-react";
@@ -111,6 +112,7 @@ interface Draft {
   isActive: boolean;
   sortOrder: string;
   hiddenPages: HideablePage[];
+  modules: ModuleKey[];
   weekdays: number[];
   start: string;
   end: string;
@@ -174,6 +176,7 @@ function toDraft(bt: BusinessType | null): Draft {
     isActive: bt?.isActive ?? true,
     sortOrder: String(bt?.sortOrder ?? 0),
     hiddenPages: bt?.hiddenPages ?? [],
+    modules: bt?.modules ?? ["booking"],
     weekdays: d?.hours?.weekdays ?? [1, 2, 3, 4, 5],
     start: d?.hours?.start ?? "09:00",
     end: d?.hours?.end ?? "18:00",
@@ -302,6 +305,7 @@ function toInput(f: Draft): unknown {
     isActive: f.isActive,
     sortOrder: int(f.sortOrder) ?? 0,
     hiddenPages: f.hiddenPages,
+    modules: f.modules,
     defaults,
   };
 }
@@ -404,6 +408,24 @@ function TypeForm({ type, onDone }: { type: BusinessType | null; onDone: () => v
                 {t.nav[page]}
               </label>
             ))}
+          </div>
+        </fieldset>
+        <fieldset className="flex flex-col gap-2">
+          <legend className="text-sm font-semibold">{p.modulesTitle}</legend>
+          <p className="text-sm text-muted">{p.modulesHint}</p>
+          <div className="flex flex-wrap gap-x-4 gap-y-2">
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked disabled />
+              {p.moduleNames.booking}
+            </label>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={f.modules.includes("orders")}
+                onChange={(e) => set({ modules: e.target.checked ? ["booking", "orders"] : ["booking"] })}
+              />
+              {p.moduleNames.orders}
+            </label>
           </div>
         </fieldset>
       </Section>

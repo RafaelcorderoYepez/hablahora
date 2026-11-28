@@ -6,6 +6,7 @@ import { platformEn, platformEs } from "./i18n-platform.js";
 import { stayEn, stayEs } from "./i18n-stay.js";
 import { configEn, configEs } from "./i18n-config.js";
 import { knowledgeEn, knowledgeEs } from "./i18n-knowledge.js";
+import { ordersEn, ordersEs } from "./i18n-orders.js";
 
 export type Locale = "es" | "en";
 export type Role = "owner" | "admin" | "member";
@@ -23,6 +24,8 @@ const es = {
     home: "Inicio",
     agenda: "Agenda",
     bookings: "Reservas",
+    orders: "Pedidos",
+    menuItems: "Menú",
     conversations: "Conversaciones",
     metrics: "Métricas",
     business: "Negocio",
@@ -164,6 +167,7 @@ const es = {
   staffNote: "Tu rol es staff: puedes ver la configuración, pero no cambiarla.",
   cfg: configEs,
   knowledge: knowledgeEs,
+  orders: ordersEs,
   agenda: agendaEs,
   inbox: inboxEs,
   metrics: metricsEs,
@@ -186,6 +190,8 @@ const en: Messages = {
     home: "Home",
     agenda: "Schedule",
     bookings: "Bookings",
+    orders: "Orders",
+    menuItems: "Menu",
     conversations: "Conversations",
     metrics: "Insights",
     business: "Business",
@@ -327,6 +333,7 @@ const en: Messages = {
   staffNote: "You're staff: you can see the setup, but not change it.",
   cfg: configEn,
   knowledge: knowledgeEn,
+  orders: ordersEn,
   agenda: agendaEn,
   inbox: inboxEn,
   metrics: metricsEn,

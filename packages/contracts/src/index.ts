@@ -10,3 +10,4 @@ export * from "./chat.js";
 export * from "./onboarding.js";
 export * from "./platform.js";
 export * from "./knowledge.js";
+export * from "./orders.js";

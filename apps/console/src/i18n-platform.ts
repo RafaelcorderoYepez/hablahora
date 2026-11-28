@@ -91,6 +91,10 @@ export const platformEs = {
   hiddenPagesHint:
     "Solo cambia el menú de la consola de los negocios de este rubro (y el acceso por la dirección de la página): la función sigue activa y sus datos no se borran. Horario y Chat web no se pueden ocultar: el chat los necesita para atender.",
   hiddenPagesCount: (n: number) => (n === 1 ? "1 página oculta" : `${n} páginas ocultas`),
+  modulesTitle: "Módulos",
+  modulesHint: "Lo que incluyen los negocios nuevos de este rubro. Las reservas siempre están. Pedidos agrega las páginas Pedidos y Menú.",
+  businessModulesHint: "Reservas siempre está activo. Activar Pedidos muestra Pedidos y Menú en la consola del negocio; el dueño habilita los pedidos en su sitio.",
+  moduleNames: { booking: "Reservas", orders: "Pedidos" } as Record<string, string>,
   bookingModels: { staff: "Con profesionales (citas)", table: "Con mesas", stay: "Con habitaciones por noche (alojamiento)" } as Record<string, string>,
   typeGeneral: "General",
   typeKey: "Clave",
@@ -379,6 +383,10 @@ export const platformEn: PlatformMessages = {
   hiddenPagesHint:
     "This only changes the console menu for businesses of this type (and access by page address): the feature stays on and its data is kept. Hours and Web chat can't be hidden: the chat needs them to take bookings.",
   hiddenPagesCount: (n: number) => (n === 1 ? "1 page hidden" : `${n} pages hidden`),
+  modulesTitle: "Modules",
+  modulesHint: "What new businesses of this type include. Bookings is always on. Orders adds the Orders and Menu pages.",
+  businessModulesHint: "Bookings is always on. Turning on Orders shows Orders and Menu in the business console; the owner enables orders at their site.",
+  moduleNames: { booking: "Bookings", orders: "Orders" } as Record<string, string>,
   bookingModels: { staff: "With team members (appointments)", table: "With tables", stay: "With rooms by the night (lodging)" },
   typeGeneral: "General",
   typeKey: "Key",

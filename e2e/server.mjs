@@ -9,7 +9,7 @@ import { createServer } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
-import { AgentRunner, BookingService, KnowledgeService, MemoryEmailSender, WebChatProcessor } from "@hablahora/core";
+import { AgentRunner, BookingService, KnowledgeService, MemoryEmailSender, OrderService, WebChatProcessor } from "@hablahora/core";
 import { migrate, seedAuroraNorte, seedSalonAurora, AURORA } from "@hablahora/db";
 import { createAuth } from "../apps/api/dist/auth.js";
 import { createBusiness } from "../apps/api/dist/business-create.js";
@@ -17,6 +17,7 @@ import { DEV_PASSWORD, seedAuroraUsers } from "../apps/api/dist/seed-users.js";
 import { buildServer } from "../apps/api/dist/server.js";
 import { fichaRule } from "./ficha-rule.mjs";
 import { knowledgeRule } from "./knowledge-rule.mjs";
+import { orderRule } from "./order-rule.mjs";
 
 export const E2E_PORT = Number(process.env.E2E_PORT ?? 4319);
 export const E2E_FIXTURE_PORT = Number(process.env.E2E_FIXTURE_PORT ?? 4320); // página local que lee el e2e de la base de conocimiento
@@ -74,6 +75,24 @@ const trattoria = await createBusiness(
 // el chat arranca apagado: el rubro ya dejó listo lo obligatorio (servicios con mesas, horario y enlace)
 await admin.query(`UPDATE locations SET chat_enabled = true WHERE tenant_id = $1`, [trattoria.tenantId]);
 
+// Carta de ejemplo del restaurante para los e2e de pedidos: una pizza con un grupo de opciones obligatorio
+// ("Tamaño", elige 1). La categoría va antes (por nombre) que la "Postres E2E" que arma el test de la consola,
+// así el LLM simulado (que pide el primer producto de la carta) siempre pide la pizza. Los ajustes de pedidos
+// (activar, tipos, envío) los hace el test desde la consola.
+{
+  const loc = (await admin.query(`SELECT id FROM locations WHERE tenant_id = $1 LIMIT 1`, [trattoria.tenantId])).rows[0].id;
+  const t = trattoria.tenantId;
+  const cat = (await admin.query(`INSERT INTO menu_categories (tenant_id, location_id, name) VALUES ($1, $2, 'Pizzas E2E') RETURNING id`, [t, loc])).rows[0].id;
+  const item = (await admin.query(`INSERT INTO menu_items (tenant_id, location_id, category_id, name, price) VALUES ($1, $2, $3, 'Margarita E2E', 9000) RETURNING id`, [t, loc, cat])).rows[0].id;
+  const group = (
+    await admin.query(`INSERT INTO menu_option_groups (tenant_id, location_id, item_id, name, min_select, max_select) VALUES ($1, $2, $3, 'Tamaño', 1, 1) RETURNING id`, [t, loc, item])
+  ).rows[0].id;
+  await admin.query(
+    `INSERT INTO menu_options (tenant_id, location_id, group_id, name, price_delta, sort_order) VALUES ($1, $2, $3, 'Mediana', 0, 0), ($1, $2, $3, 'Grande', 1500, 1)`,
+    [t, loc, group],
+  );
+}
+
 // Hotel: igual, con el rubro "hotel" (alojamiento: 8 habitaciones en 3 tipos, entrada 15:00, salida 11:00).
 // País US: los precios van en dólares.
 const HOTEL = { name: "Hotel E2E", slug: "hotel-e2e", owner: { email: "elena@hotel-e2e.test", name: "Elena" } };
@@ -118,6 +137,12 @@ const llm = async (params, opts) => {
   if (knowledgeStep) {
     if ("text" in knowledgeStep) return text(knowledgeStep.text);
     return reply([{ type: "tool_use", id: `toolu_e2e_${++seq}`, name: knowledgeStep.tool.name, input: knowledgeStep.tool.input }], "tool_use");
+  }
+  // pedidos: si la herramienta está disponible y el cliente usa la marca, arma el pedido de retiro y lo confirma tras el "sí"
+  const orderStep = orderRule(params, askedText);
+  if (orderStep) {
+    if ("text" in orderStep) return text(orderStep.text);
+    return reply([{ type: "tool_use", id: `toolu_e2e_${++seq}`, name: orderStep.tool.name, input: orderStep.tool.input }], "tool_use");
   }
   // ficha del sitio y notas de la empresa: repite lo que recibió en el prompt de sistema
   const fichaStep = fichaRule(params, askedText);
@@ -184,7 +209,9 @@ const fixture = createServer((req, res) => {
 });
 await new Promise((ok) => fixture.listen(E2E_FIXTURE_PORT, "127.0.0.1", ok));
 const knowledge = new KnowledgeService({ db, allowPrivateUrls: true });
-const runner = new AgentRunner({ db, bookings: new BookingService(db), knowledge, chatPublicURL: `http://${chatHost}`, model: "claude-sonnet-5-5", llm });
+// pedidos: sin avisos por correo en los e2e (los de la consola de reservas tampoco los usan)
+const orders = new OrderService({ db });
+const runner = new AgentRunner({ db, bookings: new BookingService(db), knowledge, orders, chatPublicURL: `http://${chatHost}`, model: "claude-sonnet-5-5", llm });
 const { app } = buildServer({
   webChat: new WebChatProcessor({ db, runner, log: { info() {}, warn() {}, error: console.error } }),
   auth: { auth, authDb, db, trustedOrigins: [consoleURL], chatPublicURL: `http://${chatHost}`, consoleURL, knowledge },

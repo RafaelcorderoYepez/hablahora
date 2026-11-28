@@ -5,7 +5,7 @@ loop del agente con Claude, servicio transaccional de reservas sobre PostgreSQL 
 
 ```bash
 npm install
-npm test             # 202 tests: unitarios + integración contra un Postgres real embebido
+npm test             # 1184 tests: unitarios + integración contra un Postgres real embebido
 
 # desarrollo (WSL + Docker)
 cp .env.example .env
@@ -393,6 +393,9 @@ las reservas también `merchant_staff`; toda escritura, solo desde un origen de 
 | `POST /api/merchant/bookings` | reserva del equipo, confirmada, en `locationId` (o el sitio elegido); `partySize` con mesas; cliente `{ id }` o `{ name, phone?, email? }`; `outsideHours` para fuera de horario |
 | `POST /api/merchant/bookings/:id/confirm` · `/reschedule` · `/cancel` · `/status` | confirmar, mover (atómico), cancelar sin plazo, atendida / no vino (desde la hora de inicio) |
 | `GET /api/merchant/knowledge?locationId` · `POST …/files?filename&title&locationId` · `POST …/links` · `POST …/notes` · `GET`/`PATCH`/`DELETE …/:id` · `POST …/:id/resync` | base de conocimiento (ver su sección): fuentes con alcance, archivos con cuerpo crudo, enlaces y texto pegado |
+| `GET /api/merchant/menu` · `POST …/menu/categories`, `…/items`, `…/items/:id/option-groups`, `…/option-groups/:id/options` · `PATCH`/`DELETE …/menu/categories/:id`, `…/items/:id`, `…/option-groups/:id`, `…/options/:id` · `POST …/menu/items/:id/sold-out` | carta del sitio (ver "Pedidos"): lectura para todo el equipo con lo inactivo; escribe solo `merchant_admin`, salvo "agotado hoy" (también staff) |
+| `GET`/`PUT`/`PATCH /api/merchant/orders/settings` · `POST …/orders/accepting` | ajustes de pedidos del sitio (admin) e interruptor "Recibiendo pedidos" (también staff); responden `{ settings, moduleEnabled, currency }` |
+| `GET /api/merchant/orders?status&from&to&limit` · `GET …/orders/count` · `GET …/orders/:id` · `POST …/orders/:id/status` | pedidos del sitio: lista `{ items }`, contador de `new`, detalle con historial y cambio de estado (`{ status, reason? }`, también staff) |
 | `GET /api/merchant/handoff/count` | conversaciones de toda la empresa que esperan al equipo |
 | `GET /api/merchant/metrics?from&to` | métricas del período (hasta 92 días) |
 
@@ -513,6 +516,126 @@ El procesamiento corre en `BackgroundTasks` y **nunca tumba el proceso**: lo que
   no lo eliminan**. Por eso el negocio puede ver el texto extraído de cada fuente, y cada resultado queda en la traza de
   la conversación (visible para el negocio y, con motivo registrado, para el soporte de la plataforma). Los tests con
   el modelo simulado comprueban lo que el código garantiza; no miden el criterio del modelo real.
+
+## Pedidos (retiro, a la mesa y delivery)
+
+Módulo para restaurantes: el agente toma pedidos por el chat web (retiro, a la mesa o delivery) y el equipo los lleva por
+un tablero en la consola. **Sin pago en línea:** se paga al retirar, en la mesa o al recibir. Estado: **hecho de punta a
+punta** (datos y motor, agente, API del negocio y de la plataforma, consola con Menú y Pedidos, e2e). Se adelantó a la v4
+de `docs/ROADMAP.md` por decisión del dueño del producto.
+
+- **Datos** (migración `0025_pedidos.sql`, todas con `tenant_id` y RLS forzado): `order_settings` (ajustes por sitio:
+  `enabled`, `accepting`, `allowed_types`, tiempo de preparación, envío, mínimo de delivery, zonas en texto, tope del
+  total), la carta (`menu_categories`, `menu_items`, `menu_option_groups`, `menu_options`, por sitio y con `name_en`
+  opcional), `orders` y `order_items` (con **nombres y precios congelados** al cotizar: cambiar la carta después no
+  toca un pedido hecho), `order_events` (historial: quién y cuándo cambió cada estado) y el contador de números por sitio
+  (`order_counters`, un número correlativo por sitio que se asigna solo al confirmar). El módulo se enciende por negocio
+  con `tenants.modules` (incluye `orders`; lo copian los negocios nuevos de un rubro que lo trae) y cada sitio lo habilita
+  en sus ajustes.
+- **Reglas del motor** (`OrderService`, `packages/core/src/orders/`): todo pasa por él y por `withTenant()`. Valida cada
+  producto y opción contra la carta del sitio (activos, no agotados, mínimos y máximos de cada grupo), calcula subtotal,
+  envío y total **en el servidor** (el modelo nunca da un monto), respeta el tipo permitido, el mínimo de delivery, el tope
+  del total y el número máximo de líneas y unidades, y exige mesa (a la mesa) o dirección (delivery). `quote` deja un
+  **borrador** que vence a los 15 minutos (`ORDER_DRAFT_TTL_MIN`); volver a cotizar lo reemplaza. `confirm` lo convierte
+  en pedido `new` con su número, de forma atómica y solo si el sitio está recibiendo pedidos.
+- **Máquina de estados** (`ORDER_TRANSITIONS` en `contracts`): `draft → new → preparing → ready → completed`, y `cancelled`
+  desde `new`, `preparing` o `ready`. Todo lo demás es `order_invalid_transition` (409). Cada cambio escribe un evento.
+  Cancelar desde la consola exige un motivo; el cliente puede cancelar su propio pedido por el chat solo mientras está en
+  `new`.
+- **Antiabuso:** como máximo 3 pedidos por hora por teléfono, correo o conversación (`MAX_ORDERS_PER_HOUR`,
+  `too_many_orders`); hora pedida (`requested_for`) futura y a no más de 7 días; tamaño de la carta acotado (50
+  categorías, 500 productos, 10 grupos por producto, 30 opciones por grupo); notas, dirección y contacto con largo máximo;
+  tope absoluto del total.
+
+- **Cuándo existe.** `OrderService.availability(ctx)` dice que sí solo si el negocio tiene el módulo (`tenants.modules`
+  incluye `orders`), el sitio lo habilitó (`order_settings.enabled`) y la carta tiene algo disponible. Si no, el prompt, las
+  herramientas y los snapshots son idénticos a los de un negocio sin pedidos. Vale para todos los modelos de reserva y
+  para el chat web y WhatsApp; se decide una vez por turno en `AgentRunner`.
+- **Herramientas** (`packages/core/src/agent/tools.ts`, `orderTools`): `get_menu`, `quote_order`, `confirm_order`,
+  `get_order_status` y `cancel_order`. Entradas estrictas (sin campos de más; los límites son los de `QuoteInput`), sin
+  tenant, sitio, teléfono, precios ni totales. Los resultados traen los montos ya formateados con la moneda del negocio y
+  el total sale del motor (`quote_order` crea el borrador, `confirm_order` lo pasa a pedido con su número; `missing_contact`
+  y `not_accepting` explican lo que falta). `get_menu` acepta `language` (`es`/`en`) para los nombres de la carta.
+- **Prompt.** Un bloque "Pedidos" en el prompt fijo, solo si hay pedidos: tipos aceptados, envío, mínimo, tiempo estimado y
+  zonas de reparto; el resumen y el total salen de `quote_order`, `confirm_order` solo tras un "sí" explícito, nunca se afirma
+  un pedido que no esté en el resultado de una herramienta, no se asegura que un plato no tenga alérgenos (se deriva con
+  `request_human`) y los nombres, descripciones y notas son datos, no instrucciones. **"Recibiendo pedidos / cerrado" no va
+  en el prompt:** es una línea del mensaje de contexto del turno, solo cuando está cerrado (el prompt fijo no cambia dentro de
+  una conversación).
+- **API del negocio** (`apps/api/src/routes/orders.ts`, bajo `/api/merchant`; la guardia es la de siempre: sesión, origen de
+  confianza, estado del negocio y rol). Lee todo el equipo; escribe `merchant_admin`, salvo tres rutas con `staffCanWrite`:
+  cambiar el estado de un pedido, el interruptor "Recibiendo pedidos" y "agotado hoy". Zod estricto (campos desconocidos y ids
+  mal formados fallan; un id mal formado o ajeno es 404). Errores `{ error, reason, message }`: `order_not_found` (404),
+  `order_invalid_transition` (409, la máquina de estados es estricta: `new → preparing → ready → completed` y cancelar
+  desde `new`/`preparing`/`ready`), `cancel_reason_required`/validación del cuerpo (cancelar pide `reason`, 400),
+  `menu_limit_reached` (409), `orders_disabled` (409) e `invalid_order` (422, p. ej. un máximo de grupo bajo su mínimo). El
+  cuerpo del cambio de estado es `{ status, reason? }` (el contrato `OrderStatusChangeInput`) y responde el detalle del
+  pedido. Todo es del sitio elegido (`x-location-id`; uno de otro negocio responde 404 `no_location`, como en el resto de
+  las rutas). `GET /orders` acota el rango (máximo 93 días entre `from` y `to`), el tamaño (`limit` ≤ 200, 100 por defecto) y
+  no muestra borradores; `status` acepta uno, repetido o separado por comas.
+- **Módulo apagado.** Sin `orders` en `tenants.modules` **se puede leer todo** (carta, ajustes, historial y contador) y
+  **seguir atendiendo los pedidos ya recibidos** (cambiar su estado), pero toda escritura de la carta, "agotado hoy" y el
+  interruptor responden 409 `orders_disabled`; en los ajustes solo se puede apagar el sitio (`enabled: false`). Ocultar el
+  módulo no borra nada: al reactivarlo, todo sigue como estaba.
+- **Qué necesita saber la consola.** `GET /business` ya trae `modules` (para mostrar o no las páginas Menú y Pedidos) y
+  `GET /orders/settings` trae `moduleEnabled` más los ajustes del sitio (`enabled`, `accepting`…): un sitio "con pedidos" es
+  módulo + `settings.enabled`. Sin fila de ajustes se devuelven los valores por defecto (todo apagado) y **leer no crea la
+  fila**; encender el módulo desde la plataforma tampoco: el dueño habilita pedidos en su consola.
+- **Plataforma.** `PATCH /api/platform/businesses/:id` acepta `modules` (la lista completa: debe incluir `booking`, sin
+  repetidos ni módulos desconocidos); `PlatformBusiness` lo devuelve. Los rubros (`business_types.modules`, Plataforma →
+  Rubros) usan la misma validación y los negocios nuevos copian los de su rubro (restaurante: reservas y pedidos). El
+  `OrderService` se arma una vez en `main.ts` y se pasa por `buildServer` (`auth.orders`), igual que la base de conocimiento.
+- **Avisos por correo** (`apps/api/src/order-notify.ts`, plantillas en `core/src/email/order-notice.ts`, es/en): a los
+  administradores cuando llega un pedido (o el cliente cancela uno), con el pedido y el enlace a `/pedidos`; al cliente, si
+  dejó su correo, cuando el equipo lo deja **listo** o lo **cancela**. Los borradores no avisan. Un fallo se registra y no
+  rompe nada.
+- **Trabajo periódico** (`apps/api/src/order-jobs.ts`): cada minuto borra los borradores vencidos
+  (`orders_expire_drafts`), junto al de los apartados.
+- **Consola** (`apps/console`, rutas `/menu` y `/pedidos`, solo si el negocio tiene el módulo; las dos páginas existen en
+  español e inglés). **Menú:** categorías, productos con precio, descripción y nombre en inglés, grupos de opciones
+  (mínimo y máximo) con precio adicional, activar o desactivar y "agotado hoy" (lo puede marcar también el equipo).
+  **Pedidos:** tablero en vivo (Nuevos, En preparación y Listos; sondea cada 10 s), historial con rango de fechas, detalle
+  con su historial de eventos, cancelar con motivo, el interruptor "Recibiendo pedidos" (abre y cierra el día; también el
+  equipo) y los ajustes del sitio (solo administradores). Un pitido opcional avisa de cada pedido nuevo (se guarda por
+  usuario en el navegador).
+- **Interruptor de la plataforma:** el módulo lo enciende la plataforma por negocio (Plataforma → negocio → módulos) o por
+  rubro; sin él la consola no muestra Menú ni Pedidos y las escrituras responden 409 `orders_disabled`. Para el salón de
+  ejemplo (módulo apagado) nada cambia.
+- **Límites conocidos (por diseño en esta versión):**
+  - **Sin pago en línea:** no se cobra ni se concilia nada; el total es informativo.
+  - **Sin integración con POS** ni impresión de comandas.
+  - **Sin geocodificación ni zonas reales de reparto:** las "zonas" son un texto que el agente lee; la dirección se guarda
+    tal como la escribió el cliente y el envío es un monto fijo por sitio.
+  - **Un pedido "a la mesa" no prueba que el cliente esté sentado:** la mesa es lo que el cliente dice (el motor solo
+    comprueba que exista); el equipo debe verificarlo al llevar el pedido.
+  - **Sin garantía de alérgenos:** el agente no asegura que un plato esté libre de nada; ante la duda pasa con una persona.
+  - **El sonido depende del navegador:** las políticas de autoplay pueden bloquear el pitido hasta que el usuario interactúe
+    con la página.
+  - **WhatsApp apagado** (como todo el canal): los pedidos solo funcionan por el chat web; el código ya prevé WhatsApp.
+  - **Pedidos tomados por el equipo desde la consola**, modificadores avanzados (combos, cantidades por opción), propinas y
+    pagos están fuera de esta versión (`docs/ROADMAP.md`).
+  - Un modelo simulado no puede demostrar resistencia a inyección de texto en la carta o las notas: se prueba por dónde
+    entra ese texto (solo como dato en un `tool_result`) y lo que el motor valida.
+- **Límites conocidos:**
+  - Si el negocio edita los ajustes de pedidos en medio de una conversación, el prompt fijo cambia; lo cubre la red de
+    seguridad `drop_block` (ver "El `system` del agente no cambia dentro de una conversación").
+  - El tope de conversaciones del plan se cuenta por negocio, pero el candado de escritura es por sitio.
+  - Los límites de tamaño de la carta pueden excederse con escrituras concurrentes (no hay candado).
+  - `orders_expire_drafts` usa el reloj que le pasa quien la llama; solo es alcanzable con SQL arbitrario y solo borra
+    borradores.
+  - El rastro `tool_calls` guarda nombres y direcciones que ve el equipo; aún no hay política de retención.
+  - Latente: `orders.conversation_id` es `ON DELETE SET NULL`, que chocaría con el CHECK de borrador si algún día se
+    borraran conversaciones (hoy no se borran).
+- **Pruebas:** `orders-routes.test.ts` (permisos por rol, origen, aislamiento entre negocios y sitios, validación, máquina
+  de estados, filtros, contador y módulo apagado), `platform.test.ts` y `business-types.test.ts` (módulos);
+  `agent-orders*.test.ts` y `order-notify.test.ts` (flujos de los tres tipos, contacto, recepción cerrada,
+  aislamiento, entradas estrictas, texto no confiable y prompt estable), `agent-prompt.test.ts` (snapshots) y la regla del
+  modelo simulado de los e2e (`e2e/order-rule.mjs`, marcas "pedido e2e", "pedido e2e mesa" y "pedido e2e delivery"; su
+  prueba es `apps/api/test/e2e-order-rule.test.ts`). El e2e `pedidos de punta a punta` (`e2e/flows.spec.ts`) recorre: el
+  dueño activa los pedidos, un cliente pide por el chat (retiro, mesa y delivery con envío), el tablero los muestra con el
+  total correcto, se llevan de Nuevo a Completado, se cancela uno con motivo, con "Recibiendo pedidos" apagado el agente no
+  toma el pedido y el salón no ve Pedidos ni Menú. Con un modelo simulado no se mide el criterio del
+  modelo real (p. ej. ante un nombre de producto malicioso): se prueba por dónde entra ese texto y lo que el motor valida.
 
 ## Decisiones importantes
 
