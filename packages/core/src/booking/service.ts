@@ -135,7 +135,7 @@ export interface BookingView {
   partySize: number;
   resourceNames: string[];
   /** el sitio donde es la reserva (nombre público y clave) */
-  site: { name: string; slug: string | null };
+  site: { id: string; name: string; slug: string | null };
   holdExpiresAt?: string;
   /** a nombre de quién es, si no es el cliente que la pidió */
   guestName?: string | null;
@@ -530,7 +530,7 @@ export class BookingService {
               time: slot.localTime,
               partySize: input.partySize,
               resourceNames: [loaded.resourceNames.get(resourceId)!],
-              site: { name: site.publicName, slug: site.slug },
+              site: { id: site.id, name: site.publicName, slug: site.slug },
               holdExpiresAt: expiresAt.toISOString(),
               guestName,
             },
@@ -1499,7 +1499,7 @@ export class BookingService {
     const { rows } = await tx.query(
       `SELECT b.id, b.status, b.starts_at, b.ends_at, b.party_size, b.hold_expires_at, b.guest_name, b.nights, b.unit_price,
               s.name AS service_name, s.resource_kind, t.currency,
-              l.timezone, coalesce(l.public_name, l.name) AS site_name, l.web_chat_slug AS site_slug,
+              l.timezone, b.location_id, coalesce(l.public_name, l.name) AS site_name, l.web_chat_slug AS site_slug,
               coalesce(array_agg(r.name ORDER BY r.name) FILTER (WHERE r.name IS NOT NULL), '{}') AS resource_names
          FROM bookings b
          JOIN services s ON s.id = b.service_id
@@ -1521,7 +1521,7 @@ export class BookingService {
       time: local.toFormat("HH:mm"),
       partySize: r.party_size,
       resourceNames: r.resource_names,
-      site: { name: r.site_name, slug: r.site_slug ?? null },
+      site: { id: r.location_id, name: r.site_name, slug: r.site_slug ?? null },
       holdExpiresAt: r.hold_expires_at?.toISOString(),
       guestName: r.guest_name,
     };

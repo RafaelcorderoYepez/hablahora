@@ -1,6 +1,6 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { Business } from "@hablahora/contracts";
-import { AgentRunner, BookingService, getAgentSettings, MemoryEmailSender, WebChatProcessor, withTenant } from "@hablahora/core";
+import { AgentRunner, BookingService, getAgentSettings, MemoryEmailSender, SITE_TOOLS as SITE_TOOL_NAMES, WebChatProcessor, withTenant } from "@hablahora/core";
 import { AURORA, AURORA_NORTE, seedAuroraNorte, seedSalonAurora } from "@hablahora/db";
 import { DateTime } from "luxon";
 import pg from "pg";
@@ -288,7 +288,25 @@ describe("el agente de un sitio", () => {
 
   // lo que no puede aparecer en ninguna herramienta, con o sin varios sitios: negocio, sitio por id, teléfono, ids de sitio
   const FORBIDDEN = /location|tenant|branch|sucursal|wa_phone|phone_number|site_id|sitio|location_id|tenant_id/i;
-  const SITE_TOOLS = ["list_services", "check_availability", "hold_slot"];
+  // además, nada que identifique al negocio, al cliente o al usuario, ni ids en general...
+  const IDENTITY = /phone|telefono|business|negocio|empresa|company|customer|cliente|user|(^|_)id$|Id$|ids$|Ids$/i;
+  // ...salvo los parámetros que ya son legítimos, uno por uno (herramienta.parámetro): ids de cosas que el propio cliente
+  // ve (reserva, servicio, profesional, pedido) y los datos de contacto que el cliente dicta en la conversación
+  const ALLOWED_IDENTITY = new Set([
+    "save_customer_contact.phone",
+    "save_customer_contact.customer_name",
+    "hold_slot.customer_name",
+    "hold_stay.customer_name",
+  ]);
+  const ALLOWED_ID_PARAM = /^(booking|service|resource|order|item|option|room)_ids?$/;
+  const identityProps = (tool: string, props: string[]) =>
+    props.filter((p) => IDENTITY.test(p) && !ALLOWED_IDENTITY.has(`${tool}.${p}`) && !ALLOWED_ID_PARAM.test(p));
+  const SITE_TOOLS = [...SITE_TOOL_NAMES];
+
+  it("la regla de parámetros prohibidos rechaza teléfono, negocio e ids de sitio", () => {
+    expect(identityProps("hold_slot", ["phone", "business_id", "customerId", "user_id", "tenant_id", "booking_id", "date"])).toEqual(["phone", "business_id", "customerId", "user_id", "tenant_id"]);
+    expect(identityProps("save_customer_contact", ["phone", "name"])).toEqual([]);
+  });
 
   it("con varios sitios, solo existe `site` (enum de claves públicas) y solo en las herramientas por sitio; nada de ids, negocio ni teléfono", async () => {
     const { tools, prompt } = await systemOf(A.slug);
@@ -299,6 +317,7 @@ describe("el agente de un sitio", () => {
     for (const t of tools) {
       const props = Object.keys((t.input_schema as any).properties ?? {});
       expect(props.filter((p) => FORBIDDEN.test(p)), t.name).toEqual([]);
+      expect(identityProps(t.name, props), t.name).toEqual([]);
       const siteProps = props.filter((p) => /site/i.test(p));
       if (SITE_TOOLS.includes(t.name)) {
         expect(siteProps, t.name).toEqual(["site"]);

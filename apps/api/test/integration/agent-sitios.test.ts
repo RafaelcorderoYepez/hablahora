@@ -517,4 +517,19 @@ describe("claves fuera de la lista", () => {
     expect(await handleBookingTool(bookings, other, "cancel_booking", { booking_id: (mine as any).booking_id })).toMatchObject({ cancelled: false });
     expect(await handleBookingTool(bookings, other, "list_my_bookings", {})).toEqual({ bookings: [] });
   });
+
+  it("una reserva en un sitio con el chat apagado igual nombra su sitio en list_my_bookings, confirm y cancel", async () => {
+    const ctx: ConversationContext = { tenantId: AURORA.tenant, locationId: AURORA.location, channel: "whatsapp", verifiedPhone: "+56912345678" };
+    const input = { service_id: AURORA_NORTE.services.corteMujer, date: TUE, party_size: 1, time: "11:00", site: AURORA_NORTE.slug, customer_name: "Ana" };
+    const held = (await handleBookingTool(bookings, ctx, "hold_slot", input)) as any;
+    expect(held).toMatchObject({ held: true });
+    // ahora el hermano apaga su chat: sin claves de sitios en el turno, pero la reserva sigue siendo de Norte
+    await admin.query("UPDATE locations SET chat_enabled = false WHERE id = $1", [AURORA_NORTE.location]);
+    const confirmed = (await handleBookingTool(bookings, ctx, "confirm_booking", { booking_id: held.booking_id })) as any;
+    expect(confirmed.summary.site).toBe("Aurora Norte");
+    const list = (await handleBookingTool(bookings, ctx, "list_my_bookings", {})) as any;
+    expect(list.bookings.map((b: any) => b.site)).toEqual(["Aurora Norte"]);
+    const cancelled = (await handleBookingTool(bookings, ctx, "cancel_booking", { booking_id: held.booking_id })) as any;
+    expect(cancelled.summary.site).toBe("Aurora Norte");
+  });
 });

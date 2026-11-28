@@ -515,7 +515,7 @@ export async function handleBookingTool(
         });
         const where = multi ? { site: siteOut(r.site) } : {};
         return r.ok
-          ? { held: true, booking_id: r.booking.id, ...where, summary: summary(r.booking, multi), expires_at: r.booking.holdExpiresAt }
+          ? { held: true, booking_id: r.booking.id, ...where, summary: summary(r.booking, multi, ctx.locationId), expires_at: r.booking.holdExpiresAt }
           : {
               held: false,
               reason: r.reason,
@@ -572,7 +572,7 @@ export async function handleBookingTool(
         });
         const where = multi ? { site: siteOut(r.site) } : {};
         return r.ok
-          ? { held: true, booking_id: r.booking.id, ...where, summary: summary(r.booking, multi), expires_at: r.booking.holdExpiresAt }
+          ? { held: true, booking_id: r.booking.id, ...where, summary: summary(r.booking, multi, ctx.locationId), expires_at: r.booking.holdExpiresAt }
           : {
               held: false,
               reason: r.reason,
@@ -588,7 +588,7 @@ export async function handleBookingTool(
           guests: input.guests != null ? int(input.guests, "guests") : undefined,
         });
         return r.ok
-          ? { rescheduled: true, booking_id: r.booking.id, status: r.booking.status, summary: summary(r.booking, multi) }
+          ? { rescheduled: true, booking_id: r.booking.id, status: r.booking.status, summary: summary(r.booking, multi, ctx.locationId) }
           : {
               rescheduled: false,
               reason: r.reason,
@@ -599,12 +599,12 @@ export async function handleBookingTool(
       case "confirm_booking": {
         const r = await service.confirmBooking(ctx, str(input.booking_id));
         return r.ok
-          ? { confirmed: r.booking.status === "confirmed", status: r.booking.status, summary: summary(r.booking, multi) }
+          ? { confirmed: r.booking.status === "confirmed", status: r.booking.status, summary: summary(r.booking, multi, ctx.locationId) }
           : { confirmed: false, reason: r.reason };
       }
       case "list_my_bookings": {
         const list = await service.listMyBookings(ctx);
-        return { bookings: list.map((b) => ({ booking_id: b.id, status: b.status, ...summary(b, multi) })) };
+        return { bookings: list.map((b) => ({ booking_id: b.id, status: b.status, ...summary(b, multi, ctx.locationId) })) };
       }
       case "reschedule_booking": {
         const r = await service.rescheduleBooking(ctx, str(input.booking_id), {
@@ -613,7 +613,7 @@ export async function handleBookingTool(
           partySize: input.party_size != null ? int(input.party_size) : undefined,
         });
         return r.ok
-          ? { rescheduled: true, booking_id: r.booking.id, status: r.booking.status, summary: summary(r.booking, multi) }
+          ? { rescheduled: true, booking_id: r.booking.id, status: r.booking.status, summary: summary(r.booking, multi, ctx.locationId) }
           : {
               rescheduled: false,
               reason: r.reason,
@@ -624,7 +624,7 @@ export async function handleBookingTool(
       case "cancel_booking": {
         const r = await service.cancelBooking(ctx, str(input.booking_id));
         return r.ok
-          ? { cancelled: true, summary: summary(r.booking, multi) }
+          ? { cancelled: true, summary: summary(r.booking, multi, ctx.locationId) }
           : { cancelled: false, reason: r.reason, ...(r.cutoffMinutes ? { cutoff_minutes: r.cutoffMinutes } : {}) };
       }
       case "save_customer_contact": {
@@ -861,10 +861,12 @@ function summary(b: {
   unitPrice?: number;
   totalPrice?: number;
   currency?: string;
-  site?: { name: string };
-}, withSite = false) {
+  site?: { id?: string; name: string };
+}, withSite = false, conversationSite?: string) {
+  // una reserva de otro sitio siempre nombra su sitio (aunque ningún hermano tenga clave de chat)
+  const elsewhere = !!b.site?.id && !!conversationSite && b.site.id !== conversationSite;
   return {
-    ...(withSite && b.site ? { site: b.site.name } : {}),
+    ...((withSite || elsewhere) && b.site ? { site: b.site.name } : {}),
     service: b.serviceName,
     date: b.date,
     time: b.time,

@@ -115,6 +115,18 @@ reservas en el sitio B de la **misma empresa**, en los tres modelos (profesional
   sitio por su cuenta ni busca disponibilidad en varios a la vez; no hay conversión de zonas horarias (se muestra la hora local
   del sitio elegido); solo sitios con el chat habilitado; WhatsApp no tiene nada específico.
 
+**Límites conocidos:**
+- El email del registro del cliente no está verificado cuando lo guarda `save_customer_contact`, y `ownedCustomerIds` une los
+  registros por email verificado: quien escribe el email de otra persona en su registro expone las reservas de ese registro al
+  dueño del email cuando este lo verifique (ya ocurría antes; ahora alcanza a todos los sitios). Quien abusa solo expone sus
+  propias reservas.
+- El tope de ritmo (`pacing_max_covers`) se serializa por sitio: dos apartados simultáneos sobre un recurso compartido desde
+  dos sitios podrían pasarse un poco del tope (la `EXCLUDE` sigue impidiendo reservar dos veces la misma hora).
+- El prompt del sistema cambia si un hermano enciende o apaga su chat a mitad de una conversación (lo cubre la red de seguridad
+  `drop_block`, igual que con conocimiento y pedidos).
+- Las métricas cuentan una conversación "con reserva" por conversación, aunque la reserva sea de otro sitio; la ocupación por
+  sitio usa `location_id` y es correcta.
+
 ## Flujo de un mensaje de WhatsApp
 
 ```

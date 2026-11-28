@@ -191,7 +191,7 @@ describe("reservar en otro sitio desde la conversación de este", () => {
     expect(held.ok).toBe(true);
     if (!held.ok) return;
     expect(held.site).toMatchObject({ id: locB2, slug: CORAL });
-    expect(held.booking.site).toEqual({ name: "Coral Gables", slug: CORAL });
+    expect(held.booking.site).toEqual({ id: locB2, name: "Coral Gables", slug: CORAL });
     expect(await rows("SELECT location_id, conversation_id FROM bookings WHERE id = $1", [held.booking.id])).toEqual([
       { location_id: locB2, conversation_id: convId },
     ]);
@@ -302,8 +302,8 @@ describe("reservar en otro sitio desde la conversación de este", () => {
     for (const cc of [c, conv(locB2, "+1101")]) {
       const mine = await svc.listMyBookings(cc);
       expect(mine.map((m) => [m.time, m.site])).toEqual([
-        ["10:00", { name: "Brickell", slug: "salon-demo" }],
-        ["13:00", { name: "Coral Gables", slug: CORAL }],
+        ["10:00", { id: expect.any(String), name: "Brickell", slug: "salon-demo" }],
+        ["13:00", { id: locB2, name: "Coral Gables", slug: CORAL }],
       ]);
     }
     expect(await svc.listMyBookings(conv(IDS.locB, "+1999"))).toEqual([]); // otro cliente no ve nada
