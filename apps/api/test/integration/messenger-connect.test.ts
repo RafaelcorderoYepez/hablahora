@@ -378,6 +378,36 @@ describe("callback con varias páginas: selección pendiente", () => {
     expect((await v.post(`${M}/select`, { selectionId: id, pageId: FAKE_PAGE.id })).statusCode).toBe(200);
   });
 
+  it("account_in_use conserva la selección: se puede elegir otra página y entonces se consume", async () => {
+    await admin.query(
+      `INSERT INTO channel_connections (tenant_id, location_id, provider, external_account_id, display_name, status) VALUES ($1, $2, 'messenger', $3, 'ajena', 'ok')`,
+      [other.tenantId, other.locationId, FAKE_PAGE_2.id],
+    );
+    const v = await valeria();
+    const id = await toSelection(v);
+    expect((await v.post(`${M}/select`, { selectionId: id, pageId: FAKE_PAGE_2.id })).json()).toMatchObject({ reason: "messenger_account_in_use" });
+    expect((await v.get(`${M}/selection/${id}`)).statusCode).toBe(200);
+    expect((await v.post(`${M}/select`, { selectionId: id, pageId: FAKE_PAGE.id })).statusCode).toBe(200);
+    expect((await v.get(`${M}/selection/${id}`)).statusCode).toBe(404);
+  });
+
+  it("si la suscripción falla, la selección sigue y se puede reintentar", async () => {
+    const v = await valeria();
+    const id = await toSelection(v);
+    fake.fail("subscribe", 500);
+    expect((await v.post(`${M}/select`, { selectionId: id, pageId: FAKE_PAGE.id })).statusCode).toBe(503);
+    expect((await v.get(`${M}/selection/${id}`)).statusCode).toBe(200);
+  });
+
+  it("dos elecciones a la vez de la misma selección crean una sola conexión", async () => {
+    const v = await valeria();
+    const id = await toSelection(v);
+    const body = { selectionId: id, pageId: FAKE_PAGE.id };
+    const codes = (await Promise.all([v.post(`${M}/select`, body), v.post(`${M}/select`, body)])).map((r) => r.statusCode).sort();
+    expect(codes).toEqual([200, 404]);
+    expect(await rows()).toHaveLength(1);
+  });
+
   it("select valida el cuerpo, exige administrador y origen de confianza", async () => {
     const v = await valeria();
     const id = await toSelection(v);

@@ -640,7 +640,6 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
     messengerConnectRoutes(scope, {
       messenger: opts.messengerConnect,
       consoleURL: (opts.consoleURL ?? opts.trustedOrigins[0] ?? "").replace(/\/+$/, ""),
-      trustedOrigins: opts.trustedOrigins,
       guard,
       identify: (req) => resolveIdentity(opts, req.headers),
     }),

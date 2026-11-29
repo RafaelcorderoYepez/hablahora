@@ -538,11 +538,19 @@ describe("errores de la Graph API", () => {
     expect(graph.map((g) => [g.auth, g.body.message.text])).toEqual([["Bearer tok-nuevo", "¡de vuelta!"]]);
   });
 
-  it("permisos revocados (200) o HTTP 401: la conexión queda en 'error' o 'expired'", async () => {
-    graphReply = metaError(403, { message: "Permissions error", code: 200 });
+  it("un error de permisos (200 o 10) no toca la conexión: la página sigue enrutando", async () => {
+    for (const error of [{ message: "Permissions error", code: 200 }, { message: "perm", code: 10, error_subcode: 1 }]) {
+      graphReply = metaError(403, error);
+      await dm("hola", [say("x")]);
+      expect(await status()).toMatchObject({ status: "ok", last_error: null });
+    }
+  });
+
+  it("sesión inválida (102) o HTTP 401: la conexión queda en 'error' o 'expired'", async () => {
+    graphReply = metaError(400, { message: "Session problem", code: 102 });
     await dm("hola", [say("x")]);
     expect(await status()).toMatchObject({ status: "error", last_error: expect.stringContaining("rechazó") });
-    expect((await status()).last_error).not.toContain("Permissions error"); // el texto de Meta no se guarda
+    expect((await status()).last_error).not.toContain("Session problem"); // el texto de Meta no se guarda
     await connections().upsert(IDS.tenantA, { locationId: IDS.locA, provider: "messenger", accountId: "page-1", token: "t2" });
     graphReply = () => new Response("unauthorized", { status: 401 });
     await dm("hola", [say("x")]);

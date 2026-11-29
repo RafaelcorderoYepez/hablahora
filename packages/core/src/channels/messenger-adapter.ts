@@ -2,6 +2,7 @@ import { verifySignature } from "../whatsapp/webhook.js";
 import { splitByChars, type ChannelAccount, type ChannelAdapter, type ChannelInboundMessage } from "./adapter.js";
 import { ChannelApiError, classifyError } from "./instagram-adapter.js";
 import { META_GRAPH_FACEBOOK_BASE } from "./meta-bases.js";
+import { asId, asRecord, first, MAX_INBOUND_CHARS, safeAttachmentType, type Headers } from "./meta-parse.js";
 
 /**
  * Messenger (páginas de Facebook) sobre el adaptador común. Hechos de la documentación de Meta (revisarlos de nuevo
@@ -19,7 +20,9 @@ import { META_GRAPH_FACEBOOK_BASE } from "./meta-bases.js";
  * - Solo se puede responder hasta 24 h después del último mensaje del cliente. La etiqueta Human Agent (7 días) NO está
  *   implementada: pasadas las 24 h el equipo no puede responder (`reply_window_expired`) y el agente nunca escribe primero.
  * - Errores de token: HTTP 400/401 con OAuthException código 190 (subcódigos 458/459/460/463/467: app desautorizada,
- *   sesión o contraseña cambiada, vencido, inválido). Fuera de la ventana: código 10, subcódigo 2018278.
+ *   sesión o contraseña cambiada, vencido, inválido), 102 (sesión) y HTTP 401: SOLO esos cambian el estado de la conexión.
+ *   Un error de permisos (10 que no es de ventana, 200-299) o cualquier otro es un rechazo de ESE envío: no toca la conexión
+ *   (si no, un solo rechazo dejaría de enrutar toda la página). Fuera de la ventana: código 10, subcódigo 2018278.
  * - El token de página que sale de un token de usuario de larga duración no tiene vencimiento conocido: la conexión
  *   `messenger` guarda `token_expires_at` NULL y no hay renovación (solo se avisa si Meta lo rechaza).
  * - Los ecos (`is_echo` o `sender.id` = la página) no son mensajes del cliente. Entregas, lecturas, reacciones,
@@ -39,12 +42,7 @@ export const MESSENGER_LAST_ERRORS = {
 
 /** Tipos de adjunto que se reconocen; cualquier otro se guarda como "archivo" (el valor llega al historial del agente). */
 const ATTACHMENT_TYPES = new Set(["image", "video", "audio", "file", "location", "fallback", "template", "sticker", "share"]);
-const safeAttachmentType = (v: unknown): string => (typeof v === "string" && v.length <= 32 && ATTACHMENT_TYPES.has(v) ? v : "archivo");
-
-/** Un mensaje de texto de un cliente no pasa de esto (Meta manda ≤ 2000 caracteres; es un tope de seguridad). */
-const MAX_INBOUND_CHARS = 2000;
-
-type Headers = Record<string, string | string[] | undefined>;
+const attachmentType = (v: unknown): string => safeAttachmentType(v, ATTACHMENT_TYPES);
 
 export interface MessengerAdapterOptions {
   /** App Secret de la app de Meta (firma de los webhooks) */
@@ -62,14 +60,6 @@ export interface MessengerAdapterOptions {
    */
   onTokenProblem?: (accountId: string, status: "expired" | "error", detail: string, info: ChannelApiError["info"]) => Promise<void> | void;
 }
-
-const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
-const asRecord = (v: unknown): Record<string, any> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, any>) : null);
-const asId = (v: unknown): string | null => {
-  if (typeof v === "string" && v.length > 0 && v.length <= 200) return v;
-  if (typeof v === "number" && Number.isFinite(v)) return String(v);
-  return null;
-};
 
 export class MessengerAdapter implements ChannelAdapter {
   readonly provider = "messenger" as const;
@@ -141,7 +131,7 @@ export class MessengerAdapter implements ChannelAdapter {
     if (typed) return { ...base, kind: "text", text: typed, originalType: "text" };
     // sin texto: audio, imagen, video, archivo, ubicación, sticker...
     const attachments = (Array.isArray(message.attachments) ? message.attachments : []).map((a) => asRecord(a)).filter((a) => a);
-    return { ...base, kind: "unsupported", originalType: attachments.length ? safeAttachmentType(attachments[0]!.type) : "unknown" };
+    return { ...base, kind: "unsupported", originalType: attachments.length ? attachmentType(attachments[0]!.type) : "unknown" };
   }
 
   async send(account: ChannelAccount, recipientId: string, text: string): Promise<void> {
@@ -167,7 +157,7 @@ export class MessengerAdapter implements ChannelAdapter {
     }
     if (res.ok) return;
     const detail = await res.text().catch(() => "");
-    const error = classifyError(res.status, detail, { label: "Messenger API", windowSubcodes: [2018278, 2534022] });
+    const error = classifyError(res.status, detail, { label: "Messenger API", windowSubcodes: [2018278], permissionIsTokenProblem: false });
     if (error.info.tokenProblem && this.opts.onTokenProblem) {
       try {
         const expired = error.info.expired;

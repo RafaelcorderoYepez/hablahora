@@ -66,12 +66,6 @@ export class MessengerConnectService {
     return withTenant(this.o.db, tenantId, async (tx) => (await tx.query("SELECT name FROM locations WHERE id = $1", [locationId])).rows[0]?.name ?? null);
   }
 
-  /** La dirección del diálogo de Facebook para (negocio, sitio). El `state` lo firma la ruta. */
-  async begin(tenantId: string, locationId: string, a: { redirectUri: string; state: string }): Promise<string> {
-    if (!(await this.siteExists(tenantId, locationId))) throw new MessengerConnectError("location_not_found", "Sitio no encontrado");
-    return this.o.client.authorizeUrl(a);
-  }
-
   /**
    * Termina el consentimiento: código → token de usuario corto → largo → páginas con su token. El token de usuario no
    * sale de aquí. Una lista vacía significa que la persona no autorizó ninguna página (la ruta decide qué hacer).

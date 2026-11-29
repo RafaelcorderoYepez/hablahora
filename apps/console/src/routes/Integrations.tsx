@@ -149,6 +149,22 @@ export function isSafeAuthUrl(url: unknown): url is string {
   }
 }
 
+/**
+ * Messenger: la dirección debe ser el diálogo de Facebook (https y facebook.com o www.facebook.com). Solo para desarrollo y
+ * pruebas se acepta además un servidor local (http://localhost, 127.0.0.1 o *.localhost: el Facebook falso del e2e).
+ */
+export function isFacebookAuthUrl(url: unknown): url is string {
+  if (typeof url !== "string") return false;
+  try {
+    const u = new URL(url);
+    if (u.username || u.password) return false;
+    if (u.protocol === "https:") return u.hostname === "www.facebook.com" || u.hostname === "facebook.com";
+    return u.protocol === "http:" && (u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname.endsWith(".localhost"));
+  } catch {
+    return false;
+  }
+}
+
 /** Pide a la API la dirección de Google y va hacia allá. */
 function useConnect() {
   const { t } = useI18n();
@@ -650,7 +666,7 @@ function MessengerSection({ sites }: { sites: MessengerSiteStatus[] }) {
     mutationFn: (locationId: string) => write<MessengerConnectResult>("POST", `${MSGR_BASE}/connect`, { locationId }),
     onMutate: (locationId) => setBusy(locationId),
     onSuccess: ({ url }) => {
-      if (!isSafeAuthUrl(url)) return void toast.error(t.common.genericError);
+      if (!isFacebookAuthUrl(url)) return void toast.error(t.common.genericError);
       window.location.assign(url);
     },
     onError: (err) => toast.error(errorText(err, t.cfg.errors, t.common.genericError)),

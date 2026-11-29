@@ -48,7 +48,6 @@ export interface MessengerConnectDeps {
 export interface MessengerConnectRoutesOptions {
   messenger?: MessengerConnectDeps;
   consoleURL: string;
-  trustedOrigins: string[];
   /** la guardia de /api/merchant (sesión, origen de las escrituras, rol, estado del negocio) */
   guard: (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
   /** la sesión sin guardia (el callback decide qué responder cuando falla) */
@@ -60,19 +59,16 @@ const send = (reply: FastifyReply, status: number, error: string, reason: ErrorR
 const notConfigured = (reply: FastifyReply) =>
   send(reply, 409, "conflict", "messenger_not_configured", "La conexión con Messenger no está activada en este servidor");
 
-const STATUS: Record<MessengerConnectError["reason"], [number, string, ErrorReason]> = {
+/** Los motivos que pueden llegar a una ruta JSON (los de `complete`, `no_pages` y `exchange_failed`, solo salen en el callback). */
+const STATUS: Partial<Record<MessengerConnectError["reason"], [number, string, ErrorReason]>> = {
   location_not_found: [404, "not_found", "location_not_found"],
   not_connected: [409, "conflict", "messenger_not_connected"],
   account_in_use: [409, "conflict", "messenger_account_in_use"],
   subscribe_failed: [503, "unavailable", "messenger_subscribe_failed"],
-  // solo del callback; si llegaran a una ruta JSON, serían un fallo de Facebook
-  no_pages: [503, "unavailable", "messenger_subscribe_failed"],
-  exchange_failed: [503, "unavailable", "messenger_subscribe_failed"],
 };
 
 export function messengerConnectRoutes(app: FastifyInstance, o: MessengerConnectRoutesOptions): void {
   const msgr = o.messenger;
-  const trusted = new Set(o.trustedOrigins);
   const consoleBack = (params: Record<string, string>) => `${o.consoleURL}/integraciones?${new URLSearchParams(params)}`;
   const fail = (reply: FastifyReply, reason: MessengerCallbackReason) =>
     reply.header("cache-control", "no-store").redirect(consoleBack({ messenger: "error", reason }), 302);
@@ -120,6 +116,7 @@ export function messengerConnectRoutes(app: FastifyInstance, o: MessengerConnect
     if (pages.length === 0) return fail(reply, "no_pages");
     if (pages.length === 1) return connectPage(req, reply, b.tenantId, state.locationId, pages[0]);
     const selection = msgr.selections.create({ tenantId: b.tenantId, userId: identity.user.id, locationId: state.locationId }, pages);
+    if (!selection) return fail(reply, "exchange_failed"); // servidor lleno de selecciones: "inténtalo de nuevo en unos minutos"
     return reply.header("cache-control", "no-store").redirect(consoleBack({ messenger: "select", selection }), 302);
   });
 
@@ -127,24 +124,17 @@ export function messengerConnectRoutes(app: FastifyInstance, o: MessengerConnect
   app.register(async (inner) => {
     inner.addHook("onRequest", o.guard);
 
+    // la guardia ya exige origen de confianza, rol de administrador y negocio no suspendido en toda escritura (POST/DELETE);
+    // aquí solo se protegen las lecturas de la selección, que la guardia deja pasar a cualquier miembro
     const adminOnly = (req: FastifyRequest, reply: FastifyReply): boolean => {
       if (req.merchant.role === "merchant_admin") return true;
       reply.code(403).send({ error: "forbidden", message: "Solo un administrador del negocio puede cambiar esto" });
       return false;
     };
-    /** Las rutas que crean o consumen algo exigen además un origen de confianza (también cuando falta la cabecera). */
-    const trustedOrigin = (req: FastifyRequest, reply: FastifyReply): boolean => {
-      const origin = req.headers.origin;
-      if ((origin !== undefined && !trusted.has(String(origin))) || req.headers["sec-fetch-site"] === "cross-site") {
-        reply.code(403).send({ error: "forbidden_origin", message: "Origen no permitido" });
-        return false;
-      }
-      return true;
-    };
     const reply409 = (err: unknown, reply: FastifyReply) => {
       if (!(err instanceof MessengerConnectError)) throw err;
-      const [status, error, reason] = STATUS[err.reason];
-      return send(reply, status, error, reason, err.message);
+      const [status, error, reason] = STATUS[err.reason] ?? [503, "unavailable", "messenger_subscribe_failed"];
+      return send(reply, status, error, reason as ErrorReason, err.message);
     };
     const gone = (reply: FastifyReply) => send(reply, 404, "not_found", "messenger_selection_expired", "La selección no existe o venció");
 
@@ -155,8 +145,6 @@ export function messengerConnectRoutes(app: FastifyInstance, o: MessengerConnect
 
     inner.post(`${PREFIX}/connect`, async (req, reply) => {
       if (!msgr) return notConfigured(reply);
-      if (!adminOnly(req, reply) || !trustedOrigin(req, reply)) return;
-      if (req.merchant.status !== "active") return send(reply, 403, "forbidden", "business_suspended", "El negocio está suspendido");
       const body = parse(MessengerSiteBody, req.body, reply);
       if (!body) return;
       // el sitio debe ser de este negocio (bajo RLS: uno ajeno no existe)
@@ -184,8 +172,6 @@ export function messengerConnectRoutes(app: FastifyInstance, o: MessengerConnect
 
     inner.post(`${PREFIX}/select`, async (req, reply) => {
       if (!msgr) return notConfigured(reply);
-      if (!adminOnly(req, reply) || !trustedOrigin(req, reply)) return;
-      if (req.merchant.status !== "active") return send(reply, 403, "forbidden", "business_suspended", "El negocio está suspendido");
       const body = parse(MessengerSelectBody, req.body, reply);
       if (!body) return;
       const owner = { tenantId: req.merchant.tenantId, userId: req.merchantUserId };
@@ -193,9 +179,11 @@ export function messengerConnectRoutes(app: FastifyInstance, o: MessengerConnect
       if (!taken.ok) return taken.reason === "page_not_found" ? send(reply, 404, "not_found", "messenger_page_not_found", "Esa página no está entre las autorizadas") : gone(reply);
       try {
         const r = await msgr.service.select(owner.tenantId, taken.locationId, taken.page);
+        msgr.selections.finish(body.selectionId, owner); // se gasta solo tras conectar bien
         reply.header("cache-control", "no-store");
         return { pageName: r.pageName };
       } catch (err) {
+        msgr.selections.release(body.selectionId, owner); // account_in_use, suscripción o base: se puede elegir otra o reintentar
         return reply409(err, reply);
       }
     });
@@ -203,7 +191,6 @@ export function messengerConnectRoutes(app: FastifyInstance, o: MessengerConnect
     // cancelar la elección: descarta la selección (solo la del propio usuario; no revela nada si no existe)
     inner.delete(`${PREFIX}/selection/:id`, async (req, reply) => {
       if (!msgr) return notConfigured(reply);
-      if (!adminOnly(req, reply)) return;
       const params = SelectionParams.safeParse(req.params);
       if (params.success) msgr.selections.discard(params.data.id, { tenantId: req.merchant.tenantId, userId: req.merchantUserId });
       return reply.code(204).send();
@@ -211,7 +198,6 @@ export function messengerConnectRoutes(app: FastifyInstance, o: MessengerConnect
 
     inner.post(`${PREFIX}/disconnect`, async (req, reply) => {
       if (!msgr) return notConfigured(reply);
-      if (!adminOnly(req, reply)) return;
       const body = parse(MessengerSiteBody, req.body, reply);
       if (!body) return;
       try {

@@ -285,7 +285,18 @@ describe("Messenger: enviar", () => {
     for (const sub of [458, 459, 460, 463, 467]) expect(await mark(400, { code: 190, error_subcode: sub }), String(sub)).toEqual([["expired", MESSENGER_LAST_ERRORS.tokenExpired]]);
     expect(await mark(401)).toEqual([["expired", MESSENGER_LAST_ERRORS.tokenExpired]]);
     expect(await mark(400, { code: 190, error_subcode: 999 })).toEqual([["error", MESSENGER_LAST_ERRORS.tokenRejected]]);
-    expect(await mark(403, { code: 200, message: "permission" })).toEqual([["error", MESSENGER_LAST_ERRORS.tokenRejected]]);
+    expect(await mark(400, { code: 102 })).toEqual([["error", MESSENGER_LAST_ERRORS.tokenRejected]]);
+  });
+
+  it("errores de permisos (10 sin ventana, 200-299) NO marcan la conexión: rechazo de ese envío, no transitorio", async () => {
+    const marks: unknown[] = [];
+    for (const error of [{ code: 10, error_subcode: 1234 }, { code: 10 }, { code: 200, message: "permission" }, { code: 299 }, { code: 10, error_subcode: 2534022 }]) {
+      const r = recorder(() => new Response(JSON.stringify({ error }), { status: 403 }));
+      const err = await send(adapter({ fetchImpl: r.fetchImpl, onTokenProblem: () => void marks.push(1) }));
+      expect(err).toBeInstanceOf(ChannelApiError);
+      expect(err.info, JSON.stringify(error)).toMatchObject({ tokenProblem: false, transient: false, outsideWindow: false });
+    }
+    expect(marks).toEqual([]);
   });
 
   it("fuera de la ventana de 24 h (10 / 2018278): no toca la conexión y queda marcado como ventana vencida", async () => {

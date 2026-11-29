@@ -456,7 +456,17 @@ comentarios de la página, el límite por cliente es en memoria (un proceso), un
 que un token de página derivado de uno de usuario de larga duración no venza (si Meta lo rechaza, la conexión pasa a "vencida" y hay
 que reconectar), la ruta y el campo de `subscribed_apps`, y los nombres exactos de los permisos y pantallas del panel. La
 **selección pendiente vive en memoria** (un proceso, 10 minutos): un reinicio la pierde y la persona vuelve a conectar; con varias
-instancias habría que moverla a la base de datos.
+instancias habría que moverla a la base de datos. Está acotada por negocio (10; crear otra descarta la más antigua de ese negocio) y
+globalmente (200; lleno, el callback vuelve a la consola con "inténtalo de nuevo en unos minutos" en vez de expulsar la de otro
+negocio). Elegir una página la reserva y solo se gasta tras conectar bien: si la página ya es de otro negocio o la suscripción falla, la
+selección sigue hasta su vencimiento para elegir otra o reintentar; dos elecciones simultáneas crean una sola conexión.
+
+**Más límites conocidos (revisión).** Encender `META_*` habilita a la vez los webhooks de Instagram y de Messenger: no hay un
+interruptor por canal. El token de página no tiene vencimiento conocido (no se renueva; solo se detecta cuando Meta lo rechaza).
+**Clasificación de errores de envío:** solo HTTP 401 y el código 190 (y 102, de sesión) cambian el estado de la conexión (190 con
+subcódigos 458/459/460/463/467 o 401 sin código: "vencida"; el resto: "error"). Un error de permisos (código 10 que no es de ventana, o
+200-299) o cualquier otro rechazo solo falla ESE envío (sin reintento) y **no deshabilita la página**; la ventana de 24 h es el código 10
+con subcódigo 2018278. Los textos de Meta nunca se guardan: solo estado y códigos en el log.
 
 ## Estructura
 

@@ -7,10 +7,16 @@ import { decryptSecret, encryptSecret, type FacebookPage } from "@hablahora/core
  * con vencimiento de 10 minutos y de un solo uso. La lista va cifrada con la clave de integraciones y el id de la
  * selección como AAD, así que ni un volcado de memoria con el mapa a la vista deja los tokens en claro. Queda ligada a
  * negocio, usuario y sitio: solo quien inició el flujo puede verla o consumirla. Nunca devuelve tokens al ver la lista.
+ *
+ * Tope por negocio (`SELECTION_PER_TENANT`: crear otra descarta la más antigua de ESE negocio) y tope global
+ * (`SELECTION_MAX`): lleno, `create` devuelve null (que la ruta convierte en "inténtalo más tarde") en vez de expulsar la
+ * selección de otro negocio. Elegir una página la RESERVA (`take`) y solo se consume con `finish` tras conectar bien; si
+ * falla, `release` la deja disponible hasta su vencimiento. Mientras está reservada, un segundo `take` no la ve.
  */
 
 export const SELECTION_TTL_MS = 10 * 60_000;
 export const SELECTION_MAX = 200;
+export const SELECTION_PER_TENANT = 10;
 
 interface Entry {
   tenantId: string;
@@ -18,6 +24,8 @@ interface Entry {
   locationId: string;
   blob: Buffer;
   expiresAt: number;
+  /** reservada por un `take` en curso (aún no consumida) */
+  claimed: boolean;
 }
 
 export interface SelectionOwner {
@@ -37,12 +45,22 @@ export class PendingSelections {
     return this.entries.size;
   }
 
-  /** Guarda las páginas y devuelve el id de la selección (aleatorio, de un solo uso). */
-  create(owner: SelectionOwner & { locationId: string }, pages: FacebookPage[]): string {
+  /** Guarda las páginas y devuelve el id de la selección (aleatorio, de un solo uso); null si el servidor está lleno. */
+  create(owner: SelectionOwner & { locationId: string }, pages: FacebookPage[]): string | null {
     const now = this.clock();
     this.sweep(now);
-    // acotado: si está lleno se descarta la más antigua (el Map conserva el orden de inserción)
-    while (this.entries.size >= SELECTION_MAX) this.entries.delete(this.entries.keys().next().value as string);
+    // por negocio: se descarta la más antigua de ESE negocio (el Map conserva el orden de inserción), salvo la reservada
+    const mine = [...this.entries].filter(([, e]) => e.tenantId === owner.tenantId);
+    let count = mine.length;
+    for (const [oldId, e] of mine) {
+      if (count < SELECTION_PER_TENANT) break;
+      if (e.claimed) continue;
+      this.entries.delete(oldId);
+      count--;
+    }
+    if (count >= SELECTION_PER_TENANT) return null;
+    // global: nunca se expulsa a otro negocio
+    if (this.entries.size >= SELECTION_MAX) return null;
     const id = randomBytes(24).toString("base64url");
     this.entries.set(id, {
       tenantId: owner.tenantId,
@@ -50,6 +68,7 @@ export class PendingSelections {
       locationId: owner.locationId,
       blob: encryptSecret(JSON.stringify(pages), this.key, id),
       expiresAt: now + SELECTION_TTL_MS,
+      claimed: false,
     });
     return id;
   }
@@ -63,17 +82,29 @@ export class PendingSelections {
   }
 
   /**
-   * Consume la selección con la página elegida (solo del dueño). Si la página no está en la lista no se consume (se puede
-   * volver a elegir): `page_not_found`. Una selección ajena, vencida o ya usada es `not_found`, sin distinguir cuál.
+   * Reserva la selección con la página elegida (solo del dueño); se consume con `finish` o se devuelve con `release`. Si la
+   * página no está en la lista no se reserva (se puede volver a elegir): `page_not_found`. Una selección ajena, vencida,
+   * ya usada o reservada por otra petición es `not_found`, sin distinguir cuál.
    */
   take(id: string, owner: SelectionOwner, pageId: string): { ok: true; locationId: string; page: FacebookPage } | { ok: false; reason: "not_found" | "page_not_found" } {
     const e = this.owned(id, owner);
     const pages = e ? this.open(id, e) : null;
-    if (!e || !pages) return { ok: false, reason: "not_found" };
+    if (!e || !pages || e.claimed) return { ok: false, reason: "not_found" };
     const page = pages.find((p) => p.id === pageId);
     if (!page) return { ok: false, reason: "page_not_found" };
-    this.entries.delete(id);
+    e.claimed = true;
     return { ok: true, locationId: e.locationId, page };
+  }
+
+  /** La conexión salió bien: la selección se gasta. */
+  finish(id: string, owner: SelectionOwner): void {
+    if (this.owned(id, owner)) this.entries.delete(id);
+  }
+
+  /** La conexión falló: la selección vuelve a estar disponible (hasta su vencimiento) para elegir otra página o reintentar. */
+  release(id: string, owner: SelectionOwner): void {
+    const e = this.owned(id, owner);
+    if (e) e.claimed = false;
   }
 
   /** Descarta una selección (al cancelar), solo si es del dueño. */

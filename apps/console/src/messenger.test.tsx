@@ -117,12 +117,12 @@ describe("Messenger: menú y tarjeta", () => {
 describe("Messenger: estados", () => {
   it("vencido: avisa y ofrece Reconectar y Desconectar", async () => {
     status = { configured: true, sites: [live({ status: "expired" })] };
-    api({ [`POST ${MSGR}/connect`]: () => ({ url: "https://www.facebook.test/v23.0/dialog/oauth?state=z" }) });
+    api({ [`POST ${MSGR}/connect`]: () => ({ url: "https://www.facebook.com/v23.0/dialog/oauth?state=z" }) });
     renderAt("/integraciones");
     expect(await screen.findByText("Vencido", {}, SLOW)).toBeTruthy();
     expect(screen.getByText(/rechazó el acceso de la página\. Vuelve a conectarla/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Reconectar" }));
-    await waitFor(() => expect(assign).toHaveBeenCalledWith("https://www.facebook.test/v23.0/dialog/oauth?state=z"));
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("https://www.facebook.com/v23.0/dialog/oauth?state=z"));
     expect(sent("POST", `${MSGR}/connect`)[0].body).toEqual({ locationId: SITE_A });
     expect(screen.getByRole("button", { name: "Desconectar" })).toBeTruthy();
   }, 30_000);
@@ -145,21 +145,28 @@ describe("Messenger: estados", () => {
 describe("Messenger: conectar y desconectar", () => {
   it("'Conectar con Facebook' pide la dirección con el sitio y navega a ella", async () => {
     status = { configured: true, sites: [site(), site({ locationId: SITE_B, locationName: "Aurora Norte" })] };
-    api({ [`POST ${MSGR}/connect`]: () => ({ url: "https://www.facebook.test/v23.0/dialog/oauth?state=abc" }) });
+    api({ [`POST ${MSGR}/connect`]: () => ({ url: "https://www.facebook.com/v23.0/dialog/oauth?state=abc" }) });
     renderAt("/integraciones");
     const buttons = await screen.findAllByRole("button", { name: "Conectar con Facebook" }, SLOW);
     fireEvent.click(buttons[1]);
-    await waitFor(() => expect(assign).toHaveBeenCalledWith("https://www.facebook.test/v23.0/dialog/oauth?state=abc"));
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("https://www.facebook.com/v23.0/dialog/oauth?state=abc"));
     expect(sent("POST", `${MSGR}/connect`)[0].body).toEqual({ locationId: SITE_B });
   }, 30_000);
 
-  it.each(["javascript:alert(1)", "data:text/html,hola", "no es una url"])("rechaza una dirección que no es http(s): %s", async (bad) => {
+  it.each(["javascript:alert(1)", "data:text/html,hola", "no es una url", "http://evil.example/x", "https://evil.com/dialog", "http://www.facebook.com/dialog", "https://www.facebook.com.evil.com/x", "https://user@www.facebook.com/x"])("rechaza una dirección que no es el diálogo de Facebook: %s", async (bad) => {
     api({ [`POST ${MSGR}/connect`]: () => ({ url: bad }) });
     renderAt("/integraciones");
     fireEvent.click(await screen.findByRole("button", { name: "Conectar con Facebook" }, SLOW));
     await waitFor(() => expect(sent("POST", `${MSGR}/connect`)).toHaveLength(1), SLOW);
     await waitFor(() => expect(screen.getByRole("button", { name: "Conectar con Facebook" }).hasAttribute("disabled")).toBe(false), SLOW);
     expect(assign).not.toHaveBeenCalled();
+  }, 30_000);
+
+  it("acepta el Facebook falso local (desarrollo y e2e)", async () => {
+    api({ [`POST ${MSGR}/connect`]: () => ({ url: "http://127.0.0.1:4325/v23.0/dialog/oauth?state=q" }) });
+    renderAt("/integraciones");
+    fireEvent.click(await screen.findByRole("button", { name: "Conectar con Facebook" }, SLOW));
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("http://127.0.0.1:4325/v23.0/dialog/oauth?state=q"), SLOW);
   }, 30_000);
 
   it("desconectar pide confirmación y avisa que los mensajes dejan de responderse", async () => {

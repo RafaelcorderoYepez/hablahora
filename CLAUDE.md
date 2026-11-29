@@ -307,12 +307,17 @@ sigue fuera está en `docs/ROADMAP.md`.
 - **Facebook Login con elección de página** (`FacebookPagesClient`, `MessengerConnectService`): el **token de usuario nunca se guarda** (solo
   sirve para listar `me/accounts`); se guarda el token de la **página**, cifrado, sin vencimiento conocido (`token_expires_at` NULL) y **sin
   trabajo de renovación** (el de Instagram no toca estas filas). Con varias páginas, la **selección pendiente vive en memoria**
-  (`PendingSelections`: cifrada, 10 min, de un solo uso, ligada a sesión, negocio y sitio; la API nunca devuelve tokens). El `state` de OAuth
+  (`PendingSelections`: cifrada, 10 min, ligada a sesión, negocio y sitio; la API nunca devuelve tokens; tope por negocio de 10 y global de 200, lleno
+  rechaza en vez de expulsar a otro negocio; elegir la reserva y solo se gasta tras conectar bien, así que `account_in_use` o un fallo de suscripción la conservan). El `state` de OAuth
   de cada proveedor tiene **su propio dominio de firma** (uno de Instagram no vale en Messenger ni al revés). Reconectar a otra página
   da de baja la suscripción de la anterior; desconectar la quita (mejor esfuerzo).
 - **Bases de Meta por proveedor** (`core/src/channels/meta-bases.ts`): cada proveedor tiene su lista de bases oficiales (`META_OFFICIAL_GRAPH_BASES` para
-  Instagram, `META_OFFICIAL_FACEBOOK_BASES` —`graph.facebook.com` y `www.facebook.com`— para Messenger); `META_FB_API_BASE` y
+  Instagram; Messenger usa `graph.facebook.com` y el diálogo en `www.facebook.com`); `META_FB_API_BASE` y
   `META_FB_OAUTH_BASE` se sobrescriben solo fuera de un entorno desplegado (`deployedReason`), como las de Instagram. El e2e usa el mismo Meta falso para ambos.
+- **Límites conocidos de Messenger:** encender `META_*` activa los webhooks de Instagram y Messenger a la vez (sin interruptor por canal); el token
+  de página no tiene vencimiento conocido; la selección pendiente en memoria supone un solo proceso. **Clasificación de errores de envío:** solo
+  HTTP 401 y los códigos 190/102 cambian el estado de la conexión; un error de permisos (10 que no es de ventana, 200-299) u otro rechazo falla
+  ese envío sin tocar la conexión (si no, un rechazo dejaría de enrutar toda la página). La ventana de 24 h de Messenger es 10/2018278.
 - Fuera sin acuerdo previo: etiqueta Human Agent, nombre y foto del cliente, botones y respuestas rápidas propias, notificaciones de una vez,
   comentarios de la página, bandeja unificada Instagram + Messenger, WhatsApp por sitio (Embedded Signup), plantillas fuera de 24 h,
   mensajes privados a comentarios, publicar contenido.
