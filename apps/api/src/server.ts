@@ -10,6 +10,9 @@ import {
   type KnowledgeService,
   type OrderService,
   type WebChatProcessor,
+  type WhatsAppConnectionService,
+  type WhatsAppReminderService,
+  type WhatsAppSender,
 } from "@hablahora/core";
 import type pg from "pg";
 import type { Auth } from "./auth.js";
@@ -19,10 +22,12 @@ import { instagramRoutes } from "./routes/instagram.js";
 import { messengerRoutes } from "./routes/messenger.js";
 import type { InstagramConnectDeps } from "./routes/instagram-connect.js";
 import type { MessengerConnectDeps } from "./routes/messenger-connect.js";
+import type { WhatsAppConnectDeps } from "./routes/whatsapp-connect.js";
 import { merchantRoutes } from "./routes/merchant.js";
 import { platformRoutes } from "./routes/platform.js";
 import { webChatRoutes } from "./routes/web-chat.js";
 import { whatsappRoutes } from "./routes/whatsapp.js";
+import { whatsappConnectionWebhookRoutes } from "./routes/whatsapp-connection-webhook.js";
 import { securityHeaders, staticSites, type SecurityOptions, type StaticSite } from "./static.js";
 
 export interface ServerOptions {
@@ -31,6 +36,19 @@ export interface ServerOptions {
     processor: InboundProcessor;
     appSecret: string; // App Secret de la app de Meta (firma de webhooks)
     verifyToken: string; // el que configuras en el panel de Meta al suscribir el webhook
+    /** estados de entrega de los avisos por plantilla (solo sitios sin conexión propia); sin él, los estados se ignoran */
+    reminders?: Pick<WhatsAppReminderService, "applyStatusesForAccount">;
+  };
+  /**
+   * WhatsApp por sitio (cuenta propia de cada negocio): si no se indica, el webhook /api/webhooks/whatsapp/:clave no existe.
+   * Independiente del canal global de arriba: pueden convivir.
+   */
+  whatsappOwn?: {
+    connections: WhatsAppConnectionService;
+    pipeline: ChannelInbound;
+    sender: WhatsAppSender;
+    /** estados de entrega de los avisos por plantilla de esta conexión; sin él, los estados se ignoran */
+    reminders?: Pick<WhatsAppReminderService, "applyStatuses">;
   };
   /** Instagram (mensajes directos): si no se indica, el webhook /api/webhooks/instagram no existe. */
   instagram?: {
@@ -72,6 +90,8 @@ export interface ServerOptions {
     instagramConnect?: InstagramConnectDeps;
     /** Messenger: conexión por sitio desde la consola (apagado si no se indica) */
     messengerConnect?: MessengerConnectDeps;
+    /** WhatsApp por sitio: conexión y plantillas desde la consola (apagado si no se indica) */
+    whatsappConnect?: WhatsAppConnectDeps;
     /** modelo de CLAUDE_MODEL (lo que usa el agente si la plataforma no fija otro) */
     serverModel?: string;
     /** respuestas del equipo por WhatsApp y otros canales (sin él, la consola solo responde en el chat web) */
@@ -109,6 +129,10 @@ export function buildServer(opts: ServerOptions): { app: FastifyInstance; backgr
   if (opts.whatsapp) {
     const wa = opts.whatsapp;
     app.register(async (scope) => whatsappRoutes(scope, { ...wa, background }));
+  }
+  if (opts.whatsappOwn) {
+    const own = opts.whatsappOwn;
+    app.register(async (scope) => whatsappConnectionWebhookRoutes(scope, { ...own, background, log: { warn: (m) => app.log.warn(m) } }));
   }
   if (opts.instagram) {
     const ig = opts.instagram;

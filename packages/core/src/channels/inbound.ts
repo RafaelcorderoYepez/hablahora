@@ -6,7 +6,20 @@ import { KeyedQueue } from "../util/keyed-queue.js";
 import type { ChannelAccount, ChannelAdapter, ChannelInboundMessage } from "./adapter.js";
 import type { ChannelConnectionService } from "./connections.js";
 import { channelText, type ChannelTextKey } from "./messages.js";
+import { hasOwnConnection } from "./whatsapp-connection.js";
+import { recordChatOptIn, recordOptOut, recordReOptIn, whatsappConsentCommand } from "./whatsapp-consent.js";
 import { DEFAULT_CONNECTION_CAP, DEFAULT_NOTICE_INTERVAL_MS, DEFAULT_SENDER_RATE_LIMIT, NoticeThrottle, SenderRateLimiter } from "./rate-limit.js";
+
+/**
+ * Conexión ya identificada por el webhook (WhatsApp por sitio: la clave de la URL). Con ella el pipeline no resuelve
+ * el sitio por la cuenta: usa este negocio y sitio, pero solo para mensajes de ESA cuenta.
+ */
+export interface PinnedConnection {
+  tenantId: string;
+  locationId: string;
+  /** la cuenta de la conexión (phone_number_id): un mensaje de otra cuenta, aunque venga firmado, no se procesa */
+  accountId: string;
+}
 
 export interface ChannelInboundOptions {
   db: Db;
@@ -29,7 +42,9 @@ type Outcome =
   | { kind: "duplicate" }
   | { kind: "dropped" }
   | { kind: "blocked"; text: ChannelTextKey; locale: string; notify: boolean }
-  | { kind: "ok"; conv: ConversationRow; locale: string; warn?: { month: string; used: number; limit: number } };
+  | { kind: "ok"; conv: ConversationRow; locale: string; warn?: { month: string; used: number; limit: number } }
+  // "BAJA" / "STOP" / "ALTA" / "START" por WhatsApp: se resuelve aquí, con un texto fijo y sin pasar por el modelo
+  | { kind: "command"; conv: ConversationRow; reply: string };
 
 /**
  * Pipeline de entrada común a todos los canales de mensajería:
@@ -60,25 +75,45 @@ export class ChannelInbound {
     this.notices = new NoticeThrottle(opts.noticeIntervalMs ?? DEFAULT_NOTICE_INTERVAL_MS);
   }
 
-  async process(adapter: ChannelAdapter, msg: ChannelInboundMessage): Promise<void> {
+  async process(adapter: ChannelAdapter, msg: ChannelInboundMessage, pinned?: PinnedConnection): Promise<void> {
     const { db, runner } = this.opts;
     const provider = adapter.provider;
     const tag = `[${provider}]`;
 
-    // 1. ¿De qué sitio es esta cuenta? (función SECURITY DEFINER: aún no hay tenant)
-    const { rows } = await db.query("SELECT * FROM resolve_channel_location($1, $2)", [provider, msg.accountId]);
-    const loc = rows[0];
-    if (!loc) {
-      this.log.warn(`${tag} cuenta sin sitio activo asociado: ${msg.accountId}`);
-      return;
+    // 1. ¿De qué sitio es esta cuenta? Con una conexión fijada por el webhook (clave de la URL) ya se sabe, y el mensaje
+    //    solo vale si es de su cuenta; si no, función SECURITY DEFINER (aún no hay tenant).
+    let tenantId: string;
+    let locationId: string;
+    if (pinned) {
+      if (msg.accountId !== pinned.accountId) {
+        this.log.warn(`${tag} mensaje de otra cuenta en el webhook de una conexión: se ignora`);
+        return;
+      }
+      tenantId = pinned.tenantId;
+      locationId = pinned.locationId;
+    } else {
+      const { rows } = await db.query("SELECT * FROM resolve_channel_location($1, $2)", [provider, msg.accountId]);
+      const loc = rows[0];
+      if (!loc) {
+        this.log.warn(`${tag} cuenta sin sitio activo asociado: ${msg.accountId}`);
+        return;
+      }
+      tenantId = loc.tenant_id;
+      locationId = loc.location_id;
     }
-    const tenantId: string = loc.tenant_id;
-    const locationId: string = loc.location_id;
     const account = (): Promise<ChannelAccount> => this.account(adapter, tenantId, locationId, msg.accountId);
 
     // 2. Deduplicar (Meta reintenta), compuertas y conversación, en una transacción
     const now = this.clock();
     const outcome: Outcome = await withTenant(db, tenantId, async (tx): Promise<Outcome> => {
+      // una conexión propia de WhatsApp solo recibe por su webhook con SU secreto: el webhook global (firmado con el
+      // secreto de la plataforma) no puede inyectar mensajes en ella
+      if (!pinned && provider === "whatsapp") {
+        if (await hasOwnConnection(tx, locationId)) {
+          this.log.warn(`${tag} el sitio tiene conexión propia: el webhook global no la atiende`);
+          return { kind: "dropped" };
+        }
+      }
       const fresh = await tx.query(
         `INSERT INTO inbound_events (provider, event_id, tenant_id) VALUES ($1, $2, $3)
          ON CONFLICT DO NOTHING RETURNING event_id`,
@@ -86,16 +121,23 @@ export class ChannelInbound {
       );
       if (fresh.rowCount === 0) return { kind: "duplicate" };
 
+      const site = await tx.query("SELECT default_locale, timezone FROM locations WHERE id = $1", [locationId]);
+      const locale: string = site.rows[0]?.default_locale ?? "es";
+      const timezone: string = site.rows[0]?.timezone ?? "UTC";
+
+      // "BAJA" / "STOP" / "ALTA" / "START" (solo WhatsApp): el cambio de estado se registra SIEMPRE, antes de las compuertas
+      // (tope, límite por cliente, negocio suspendido, límite del plan). Retirar o dar el consentimiento no puede depender de
+      // ellas; solo la respuesta de confirmación queda sujeta a los avisos fijos (con su límite, para no inundar).
+      const command = provider === "whatsapp" && msg.kind === "text" ? whatsappConsentCommand(msg.text) : null;
+      if (command === "optout") await recordOptOut(tx, tenantId, msg.senderId, now);
+      else if (command === "optin") await recordReOptIn(tx, tenantId, msg.senderId, now);
+
       // tope por conexión (inundación desde muchas cuentas): se descarta sin modelo, sin aviso y sin gastar envíos de Meta
       const cap = this.connectionCap.hit(`${provider}:${tenantId}:${msg.accountId}`, now.getTime());
       if (cap !== "ok") {
         if (cap === "exceeded_first") this.log.warn(`${tag} tope de mensajes por conexión alcanzado: se descartan los siguientes (negocio ${tenantId}, cuenta ${msg.accountId})`);
         return { kind: "dropped" };
       }
-
-      const site = await tx.query("SELECT default_locale, timezone FROM locations WHERE id = $1", [locationId]);
-      const locale: string = site.rows[0]?.default_locale ?? "es";
-      const timezone: string = site.rows[0]?.timezone ?? "UTC";
 
       // límite de mensajes por cliente (antes que nada más caro)
       const verdict = this.limiter.hit(`${provider}:${locationId}:${msg.senderId}`, now.getTime());
@@ -122,6 +164,17 @@ export class ChannelInbound {
         profileName: msg.senderName,
         now,
       });
+      // Consentimiento para los avisos por plantilla (solo WhatsApp: el cliente trae su teléfono). Quien escribe acepta recibirlos,
+      // salvo que ese número ya se haya dado de baja; la baja y el alta ya se registraron arriba, aquí solo su respuesta fija.
+      if (provider === "whatsapp") {
+        if (command) {
+          const reply = channelText(command, conv.locale ?? locale);
+          await appendMessage(tx, conv, { role: "user", content: msg.text! }, "customer", msg.providerMessageId);
+          await appendMessage(tx, conv, { role: "assistant", content: reply }, "agent");
+          return { kind: "command", conv, reply };
+        }
+        await recordChatOptIn(tx, msg.senderId, now);
+      }
       const warn =
         !existing && limit != null && used + 1 >= Math.ceil(limit * USAGE_WARNING_RATIO)
           ? { month: monthKey(now, timezone), used: used + 1, limit }
@@ -134,6 +187,11 @@ export class ChannelInbound {
       // los avisos fijos de límite y de no disponible, una vez por cliente cada 24 h (el aviso de "rate" ya sale una vez por exceso)
       const once = outcome.text === "rate" || this.notices.shouldSend(`${provider}:${locationId}:${msg.senderId}:${outcome.text}`, now.getTime());
       if (outcome.notify && once) await this.sendParts(adapter, await account(), msg.senderId, channelText(outcome.text, outcome.locale));
+      return;
+    }
+    if (outcome.kind === "command") {
+      const { conv, reply } = outcome;
+      await this.queue.run(conv.id, async () => this.sendParts(adapter, await account(), msg.senderId, reply));
       return;
     }
     const { conv, locale } = outcome;

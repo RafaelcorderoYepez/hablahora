@@ -24,7 +24,8 @@ export async function seed(admin: pg.Pool) {
              knowledge_sources, knowledge_chunks,
              order_settings, order_counters, menu_categories, menu_items, menu_option_groups, menu_options,
              orders, order_items, order_events,
-             calendar_connections, calendar_links, external_busy, booking_calendar_events, channel_connections CASCADE`);
+             calendar_connections, calendar_links, external_busy, booking_calendar_events, channel_connections,
+             whatsapp_template_settings, booking_reminders CASCADE`);
 
   const q = (sql: string, params: unknown[]) => admin.query(sql, params);
   const I = IDS;

@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { GraphWhatsAppSender, normalizeHistory, parseWebhook, splitForWhatsApp, verifySignature } from "../src/index.js";
+import { ChannelApiError, GraphWhatsAppSender, normalizeHistory, parseWebhook, splitForWhatsApp, verifySignature } from "../src/index.js";
 import { KeyedQueue } from "../src/util/keyed-queue.js";
 import { waPayload } from "../../../test/support/wa-payload.js";
 
@@ -148,5 +148,73 @@ describe("envío por la Graph API de WhatsApp", () => {
       })) as unknown as typeof fetch;
     const sender = new GraphWhatsAppSender({ graphVersion: "v23.0", accessToken: async () => "tok", fetchImpl, timeoutMs: 30 });
     await expect(sender.sendText("111", "+56911111111", "hola")).rejects.toBeTruthy();
+  });
+
+  const capture = (status = 200, body: unknown = {}) => {
+    const seen: { url: string; auth: string; body: any }[] = [];
+    const fetchImpl = (async (url: string, init: RequestInit) => {
+      seen.push({ url, auth: (init.headers as Record<string, string>).Authorization, body: JSON.parse(init.body as string) });
+      return new Response(JSON.stringify(body), { status });
+    }) as unknown as typeof fetch;
+    return { seen, fetchImpl };
+  };
+
+  it("con el token que le pasan envía con ese (el de la conexión); sin él, usa el del resolvedor", async () => {
+    const { seen, fetchImpl } = capture();
+    const sender = new GraphWhatsAppSender({ graphVersion: "v23.0", accessToken: async (id) => `resuelto-${id}`, fetchImpl });
+    await sender.sendText("111", "+56911111111", "hola", "token-de-la-conexion");
+    await sender.sendText("111", "+56911111111", "hola");
+    await sender.markRead("111", "wamid.1", "token-de-la-conexion");
+    expect(seen.map((s) => s.auth)).toEqual(["Bearer token-de-la-conexion", "Bearer resuelto-111", "Bearer token-de-la-conexion"]);
+    expect(seen[0].url).toBe("https://graph.facebook.com/v23.0/111/messages");
+    expect(seen[0].body).toMatchObject({ to: "56911111111", type: "text" });
+  });
+
+  it("la base se puede cambiar (solo tests) y no se siguen redirecciones", async () => {
+    const { seen, fetchImpl } = capture();
+    await new GraphWhatsAppSender({ graphVersion: "v23.0", graphBase: "http://127.0.0.1:4322/", accessToken: async () => "t", fetchImpl }).sendText("111", "+1", "x");
+    expect(seen[0].url).toBe("http://127.0.0.1:4322/v23.0/111/messages");
+  });
+
+  it("un rechazo de Meta lanza un error clasificado sin el texto de Meta; un token rechazado avisa a quien conecta", async () => {
+    const problems: unknown[] = [];
+    const { fetchImpl } = capture(401, { error: { code: 190, message: "TEXTO-DE-META access_token=SECRETO" } });
+    const sender = new GraphWhatsAppSender({
+      graphVersion: "v23.0",
+      accessToken: async () => "t",
+      fetchImpl,
+      onTokenProblem: async (id, status, info) => void problems.push([id, status, info.code]),
+    });
+    const err = await sender.sendText("111", "+1", "x").catch((e) => e);
+    expect(err).toBeInstanceOf(ChannelApiError);
+    expect(err.message).toBe("WhatsApp API 401 (190)");
+    expect(err.message).not.toContain("SECRETO");
+    expect(problems).toEqual([["111", "expired", 190]]);
+  });
+
+  it("fuera de la ventana (131047), permisos y límites no tocan la conexión; si el aviso falla, el error original sale igual", async () => {
+    const problems: unknown[] = [];
+    for (const [status, body] of [
+      [400, { error: { code: 131047 } }],
+      [400, { error: { code: 10 } }],
+      [403, { error: { code: 200 } }],
+      [429, { error: { code: 4 } }],
+      [500, { error: { code: 2 } }],
+    ] as const) {
+      const sender = new GraphWhatsAppSender({ graphVersion: "v23.0", accessToken: async () => "t", fetchImpl: capture(status, body).fetchImpl, onTokenProblem: (id) => void problems.push(id) });
+      const err = await sender.sendText("111", "+1", "x").catch((e) => e);
+      expect(err).toBeInstanceOf(ChannelApiError);
+      expect(err.info.outsideWindow).toBe(body.error.code === 131047);
+    }
+    expect(problems).toEqual([]);
+    const boom = new GraphWhatsAppSender({
+      graphVersion: "v23.0",
+      accessToken: async () => "t",
+      fetchImpl: capture(401, { error: { code: 190 } }).fetchImpl,
+      onTokenProblem: () => {
+        throw new Error("falla al marcar");
+      },
+    });
+    await expect(boom.sendText("111", "+1", "x")).rejects.toMatchObject({ name: "ChannelApiError" });
   });
 });

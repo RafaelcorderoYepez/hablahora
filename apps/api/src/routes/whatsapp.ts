@@ -1,12 +1,14 @@
 import type { FastifyInstance } from "fastify";
 import { sameSecret } from "../same-secret.js";
-import { parseWebhook, verifySignature, type BackgroundTasks, type InboundProcessor } from "@hablahora/core";
+import { parseStatuses, parseWebhook, verifySignature, type BackgroundTasks, type InboundProcessor, type WhatsAppReminderService } from "@hablahora/core";
 
 export interface WhatsAppRoutesOptions {
   processor: InboundProcessor;
   appSecret: string; // App Secret de la app de Meta (firma de webhooks)
   verifyToken: string; // el que configuras en el panel de Meta al suscribir el webhook
   background: BackgroundTasks;
+  /** estados de entrega de los avisos por plantilla; sin él, los estados se ignoran */
+  reminders?: Pick<WhatsAppReminderService, "applyStatusesForAccount">;
 }
 
 export function whatsappRoutes(app: FastifyInstance, opts: WhatsAppRoutesOptions): void {
@@ -46,8 +48,17 @@ export function whatsappRoutes(app: FastifyInstance, opts: WhatsAppRoutesOptions
     }
     for (const msg of messages) {
       opts.background.track(
-        opts.processor.process(msg).catch((err) => app.log.error({ err, msg: msg.waMessageId }, "inbound falló")),
+        opts.processor.process(msg).catch((err) => app.log.error({ err: err instanceof Error ? err.name : "error", msg: msg.waMessageId }, "inbound falló")),
       );
+    }
+    // estados de entrega (sent, delivered, read, failed) de los avisos por plantilla: no son mensajes del cliente
+    if (opts.reminders) {
+      const statuses = parseStatuses(req.body);
+      if (statuses.length) {
+        opts.background.track(
+          opts.reminders.applyStatusesForAccount(statuses).catch((err) => app.log.error({ err: err instanceof Error ? err.name : "error" }, "whatsapp: estados de entrega fallaron")),
+        );
+      }
     }
     return reply.code(200).send();
   });

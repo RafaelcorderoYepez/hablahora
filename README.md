@@ -5,7 +5,7 @@ loop del agente con Claude, servicio transaccional de reservas sobre PostgreSQL 
 
 ```bash
 npm install
-npm test             # 1808 tests: unitarios + integración contra un Postgres real embebido
+npm test             # 2021 tests: unitarios + integración contra un Postgres real embebido
 
 # desarrollo (WSL + Docker)
 cp .env.example .env
@@ -148,6 +148,168 @@ Meta ──POST /webhook──► firma HMAC ──► 200 inmediato
         GraphWhatsAppSender → respuesta al cliente
 ```
 
+### Conexión por sitio (cuenta propia)
+
+Además del camino global (`/webhook` y `WA_*`: una sola app de Meta para todos), cada negocio puede conectar **su propio
+número** con **su propia app de Meta**, sin que HablaHora sea Tech Provider (Embedded Signup queda para después). Existe si hay
+`INTEGRATIONS_KEY` (cifra todo lo de cada conexión); sin ella `connect` responde `encryption_unavailable` y el camino global no
+cambia. No hay variables nuevas, salvo `META_WA_API_BASE` (solo pruebas: otra base de la Graph API fuera de un entorno
+desplegado; desplegado solo vale `https://graph.facebook.com`, como las demás bases de Meta). La versión es `META_GRAPH_VERSION`.
+
+**Por qué el webhook es por conexión.** Cada app de Meta firma sus webhooks con **su** App Secret y tiene **su** token de
+verificación, así que una URL única no sirve. Cada conexión tiene una clave aleatoria de 256 bits y su webhook propio:
+`GET|POST /api/webhooks/whatsapp/<clave>`.
+
+```
+POST /api/webhooks/whatsapp/<clave> ──► channel_connection_by_webhook_key(clave)  (SECURITY DEFINER: solo ids; solo 'own' y 'ok')
+                                        └► withTenant: lee la conexión y descifra su App Secret (AAD = '<id>:secret')
+                                        └► firma X-Hub-Signature-256 sobre el cuerpo crudo con ESE secreto (tiempo constante) → 401 si falla
+                                        └► 200 inmediato; en segundo plano, el pipeline común FIJADO a esa conexión
+                                           (el mensaje solo vale si su phone_number_id es el de la conexión: un cuerpo bien firmado
+                                           para otro número se ignora)
+```
+
+- **Qué guarda la conexión** (`channel_connections`, migración 0028): `mode = 'own'`, `webhook_key` (único), `secret_enc` (App Secret),
+  `verify_token_enc` (token de verificación del GET, también secreto), `token_enc` (token del usuario del sistema) y `meta`
+  (`waba_id`, número visible, nombre verificado). Los tres secretos van con AES-256-GCM y **AAD propio por columna** (`<id>:token`, `<id>:secret`, `<id>:verify`; Instagram, Messenger y el WhatsApp de la plataforma conservan AAD = id): un blob
+  copiado a otra fila no se descifra. Un CHECK exige todo eso en una conexión propia y nada de eso en las demás. Un sitio, una conexión
+  de WhatsApp; un número, un sitio en el mundo (`account_in_use`, sin decir de quién es).
+- **Conectar** (`WhatsAppConnectionService.connect`): el negocio da el id del número, el id de su cuenta de WhatsApp Business, el token y el
+  App Secret. **Se valida contra Meta antes de guardar** (`GET /{número}?fields=display_phone_number,verified_name,quality_rating` con el
+  token, y `GET /{cuenta}/phone_numbers` para comprobar que el número es de esa cuenta). Motivos fijos: `invalid_token` (401, 190, 102),
+  `number_not_found` (100, 10, 200-299), `waba_mismatch`, `unavailable` (red, 429, 5xx), `invalid_input`, `account_in_use`,
+  `encryption_unavailable`. El texto de Meta nunca se guarda ni se devuelve. Devuelve el camino del webhook y el token de verificación
+  (que se pegan en la app de Meta); `readSetup` los vuelve a leer (solo administradores) y `rotateWebhook` cambia la clave y el token.
+  Reconectar un sitio con credenciales nuevas conserva su URL y su token de verificación.
+- **Token rechazado después**: si Meta lo rechaza al enviar (HTTP 401, código 190 o 102), la conexión de ese número queda `expired` o
+  `error` con un texto fijo (`WHATSAPP_LAST_ERRORS`) y deja de recibir (la clave solo resuelve conexiones `ok`); reconectar con un token
+  nuevo la deja `ok` con la misma URL. Permisos, límites y "fuera de la ventana" (131047) no tocan la conexión. No afecta a otros sitios.
+- **Convivencia con el camino global**: una conexión propia solo recibe por su webhook y su secreto; el `/webhook` global **no puede**
+  inyectar mensajes en un sitio que tiene conexión propia (el pipeline los descarta). Un alta del camino de siempre
+  (`ChannelConnectionService.upsert`) sobre ese sitio lo devuelve a `platform` y borra la clave y los secretos.
+- **Se hereda de la base común**: estado del negocio, límite del plan, límite por cliente, tope por conexión, aviso fijo una vez por
+  cliente, deduplicación por `inbound_events` (proveedor `whatsapp`), un mensaje a la vez por conversación y respuestas del equipo
+  dentro de 24 h (`ChannelDelivery`, con el token y el número de la conexión del sitio).
+- **Registros**: la clave del webhook se enmascara en el registro de acceso (`/api/webhooks/whatsapp/:key`) y la cadena de consulta
+  (`hub.verify_token`) no se registra; ningún secreto va en respuestas, logs ni `last_error`.
+
+**Desde la consola (Integraciones → WhatsApp).** La tarjeta aparece si el servidor tiene `INTEGRATIONS_KEY` (y por eso el menú
+Integraciones también). Una fila por sitio; el equipo (`merchant_staff`) ve el estado, las plantillas y los avisos, pero ningún
+formulario ni secreto. El administrador:
+1. **Conecta**: pega el id del número, el id de la cuenta de WhatsApp Business, el token del usuario del sistema y el App Secret
+   (`PUT /api/merchant/integrations/whatsapp/connection/:locationId`). La API valida las formas (ids de solo dígitos, token y secreto de 16
+   a 1000/200 caracteres imprimibles, sin espacios) y luego contra Meta; la respuesta **no trae ningún secreto**. Motivos fijos: 422
+   `whatsapp_invalid_token`, `whatsapp_number_not_found`, `whatsapp_waba_mismatch`; 502 `whatsapp_unavailable`; 409
+   `whatsapp_account_in_use` (sin decir de quién) y `whatsapp_encryption_unavailable`; 404 si el sitio no es del negocio.
+2. **Ve los datos del webhook** (`GET .../connection/:locationId/setup`, solo administradores, `Cache-Control: no-store`): es la **única**
+   ruta que devuelve la URL con la clave y el token de verificación. La URL se arma con el origen de `CONSOLE_URL` (la API sirve también
+   `/api`): en desarrollo es `localhost`, así que para probar con Meta hace falta un túnel público, poner su dirección en `CONSOLE_URL` (o
+   cambiar el dominio a mano al pegarla). En la app de Meta: WhatsApp → Configuración → Webhook: pegar la URL y el token, verificar y
+   suscribir el campo `messages`. La consola pide estos datos solo al abrirlos y no los guarda en su caché.
+3. **Regenera la clave** (`POST .../rotate-webhook`, con confirmación): la URL y el token anteriores dejan de funcionar al instante; hay que
+   pegar los nuevos en Meta.
+4. **Desconecta** (`DELETE .../connection/:locationId`, con confirmación): borra la conexión (token, secreto y clave), la URL deja de
+   funcionar y los avisos del sitio quedan desactivados.
+5. **Plantillas y recordatorios** (sitio conectado): por evento, interruptor, nombre, idioma (`es`, `es_CL`, `es_AR`, `es_MX`, `en`,
+   `en_US`) y, en el recordatorio, las horas antes (`PUT .../templates/:locationId`, un evento por llamada; activar exige conexión propia).
+   "Verificar plantillas ahora" (`POST .../templates/:locationId/check`) consulta a Meta, con límite de una vez cada 30 s por sitio (429
+   `whatsapp_check_rate_limited`). Cada fila muestra el texto sugerido para crear la plantilla en Meta (categoría *Utilidad*) con el orden
+   fijo de parámetros `{{1}}` cliente, `{{2}}` servicio, `{{3}}` fecha, `{{4}}` hora, `{{5}}` sitio, y las notas de costos (los factura Meta),
+   consentimiento, BAJA y horario de 08:00 a 21:00 locales.
+6. **Avisos recientes** (`GET .../reminders?locationId&limit`, 1 a 100): evento, estado, cita en hora local del sitio, fecha y un motivo fijo
+   (clave corta que la consola traduce; nunca texto de Meta). Sin teléfonos ni nombres de clientes.
+
+Límites conocidos: el App Secret no se puede comprobar contra Meta al conectar (uno equivocado se nota en el primer webhook: 401);
+el token del usuario del sistema es permanente y HablaHora no lo renueva; una clave de webhook filtrada solo permite probar firmas
+(sin el secreto no se procesa nada) y se cambia con "Regenerar clave"; los límites (incluido el de verificar plantillas) están en memoria y
+suponen un solo proceso; un sitio con el número de la plataforma (camino global) se ve en la tarjeta pero no se administra desde ella. Los
+estados de entrega que Meta manda al webhook actualizan los avisos por plantilla (ver abajo). La guía de Meta paso a paso y la lista para
+producción están en "Lista para producción de WhatsApp" (más abajo).
+
+### Recordatorios y avisos por plantilla (WhatsApp)
+
+Fuera de las 24 h desde el último mensaje del cliente, WhatsApp solo deja escribir con **plantillas aprobadas por Meta**. Un negocio con WhatsApp propio puede avisar de sus reservas con tres plantillas de categoría *utility* (todo lo de Meta de esta sección se debe verificar contra la documentación vigente antes de operar). HablaHora **no crea plantillas**: las crea y aprueba el negocio en Meta Business Manager; aquí se guarda cuál usar y se comprueba su estado.
+
+**Eventos** (`whatsapp_template_settings`, uno por sitio y evento; nombre de plantilla `[a-z0-9_]`, idioma `es`, `es_CL`, `en_US`...):
+
+| Evento | Cuándo sale |
+|---|---|
+| `booking_reminder` | Faltan N horas para una reserva firme (N de 1 a 168, por defecto 24) y faltan al menos 30 minutos. Quien reservó **dentro** de esa ventana no recibe recordatorio (ya recibió la confirmación). |
+| `booking_confirmed` | La reserva se confirmó (o se movió: la nueva reserva) hace menos de 2 horas. |
+| `booking_cancelled` | Una reserva que el cliente conocía (llegó a ser firme) se canceló hace menos de 2 horas y aún no ocurre. Un cambio de horario no avisa de la cancelación de la reserva anterior: avisa la nueva. |
+
+**Orden fijo de los parámetros del cuerpo** (los cinco, en las tres plantillas; la plantilla puede usar solo los primeros):
+
+1. nombre del cliente (el primero), 2. servicio, 3. fecha (hora local del sitio: `martes 12 de enero` / `Tuesday, January 12`), 4. hora local (`HH:mm`), 5. nombre público del sitio.
+
+Textos sugeridos (se crean en Meta con esos parámetros de ejemplo):
+
+Son los mismos que muestra la consola en cada evento (con botón de copiar):
+
+- Recordatorio (es): `Hola {{1}}, te recordamos tu cita de {{2}} el {{3}} a las {{4}} en {{5}}. Si necesitas cambiarla, responde a este mensaje. Para no recibir más avisos, responde BAJA.`
+- Recordatorio (en): `Hi {{1}}, a reminder of your {{2}} appointment on {{3}} at {{4}} at {{5}}. If you need to change it, reply to this message. To stop receiving notices, reply BAJA.`
+- Confirmación (es): `Hola {{1}}, tu reserva de {{2}} quedó confirmada para el {{3}} a las {{4}} en {{5}}. Para no recibir más avisos, responde BAJA.`
+- Confirmación (en): `Hi {{1}}, your {{2}} booking is confirmed for {{3}} at {{4}} at {{5}}. To stop receiving notices, reply BAJA.`
+- Cancelación (es): `Hola {{1}}, tu reserva de {{2}} del {{3}} a las {{4}} en {{5}} fue cancelada. Para no recibir más avisos, responde BAJA.`
+- Cancelación (en): `Hi {{1}}, your {{2}} booking on {{3}} at {{4}} at {{5}} was cancelled. To stop receiving notices, reply BAJA.`
+
+La baja se reconoce con **BAJA** o **STOP** (y el alta con **ALTA** o **START**), en cualquier idioma: la plantilla en inglés también puede decir STOP.
+
+Cada plantilla se crea en Meta con categoría *Utilidad*, el mismo idioma que se indica aquí y un texto de ejemplo para cada parámetro. Los parámetros se **sanean**: sin saltos de línea, tabulaciones ni caracteres de control, espacios colapsados (Meta rechaza más de 4 seguidos) y acotados a 100 caracteres sin partir un emoji.
+
+**Cómo funciona** (`packages/core/src/channels/whatsapp-reminders.ts`): un **reconciliador**, sin ganchos en el código de reservas. Cada pasada (`apps/api/src/whatsapp-jobs.ts`, cada 60 s, solo con WhatsApp propio habilitado) pide con `whatsapp_reminders_due` los sitios con plantillas activadas y conexión propia `ok` (solo ids), y por cada sitio: devuelve a la cola lo abandonado en `sending` (más de 10 min), vuelve a consultar el estado de las plantillas no aprobadas (cada 10 min; las aprobadas, cada 6 h), crea las filas que faltan en `booking_reminders` (únicas por reserva y evento: nada se duplica) y envía las que tocan, de a una, hasta 25 por pasada y sitio. **Antes de cada envío revalida**: reserva en el estado correcto (no cancelada, no pasada, no movida a otra hora), ajuste activo, conexión `ok`, consentimiento y teléfono válido (se normaliza con el país del negocio), plantilla `approved` y horario.
+
+**Consentimiento y BAJA.** Los mensajes iniciados por el negocio exigen que el cliente los haya aceptado. Se registra en `customers` (`whatsapp_optin_at`, `whatsapp_optin_source`, `whatsapp_optout_at`):
+
+- quien **escribe por WhatsApp** acepta (`whatsapp_chat`), salvo que ya se haya dado de baja;
+- en el chat web, Instagram y Messenger el agente **pregunta una sola vez**, después de guardar un teléfono, solo si el sitio tiene los avisos activos, y solo un "sí" explícito se registra (`agent_asked`; parámetro `whatsapp_reminders` de `save_customer_contact`, que el servidor vuelve a comprobar). Sitios sin avisos: herramientas y prompt idénticos a los de siempre;
+- un mensaje que es exactamente **BAJA** o **STOP** (sin importar mayúsculas, tildes ni signos) registra la baja, se confirma con un texto fijo en español o inglés y **no pasa por el modelo**; **ALTA** o **START** vuelve a dar el consentimiento. La baja vale para el número (todas las fichas del negocio con ese teléfono);
+- cada envío comprueba que haya consentimiento y que no exista una baja igual o más nueva.
+
+**Horario.** Solo entre las 08:00 y las 21:00 **hora local del sitio**; fuera de él, el aviso espera hasta las 08:00 (con cambios de hora sin desfases).
+
+**Ventana de 24 h.** Los avisos siempre se envían como plantilla, también dentro de la ventana (no se mezcla con las respuestas libres del agente ni del equipo, que siguen su propia regla de 24 h).
+
+**Estados de entrega.** Meta los manda al webhook (`value.statuses[]`: `sent`, `delivered`, `read`, `failed` con `errors[].code`); el webhook de cada conexión (y el global, solo para sitios sin conexión propia) actualiza la fila por `wamid`: solo avanzan (`sent` a `delivered` a `read`), un `failed` solo vale antes de entregarse, un `wamid` desconocido se ignora y un estado **no es un mensaje del cliente** (no crea conversación ni cuenta para ninguna compuerta).
+
+**Errores de envío** (solo códigos y textos fijos; nunca el texto de Meta, teléfonos ni nombres en logs): 131026 (el número no usa WhatsApp), 131047 y 131049: falla sin reintentar; 132000/132001/132005/132007/132012: falla y deja la plantilla en `error`; 132015/132016: falla y marca la plantilla pausada o rechazada; 429, 5xx, red o tiempo agotado: reintento con retroceso exponencial (1, 2, 4 y 8 min) y falla tras 5 intentos; token rechazado (401, 190, 102): la conexión pasa a vencida y los avisos **quedan en espera** (no se pierden; se reanudan al reconectar mientras sigan vigentes).
+
+**Costos.** Los mensajes por plantilla los factura **Meta al negocio**, con su propio medio de pago (por mensaje, categoría y país; Meta revisa sus tarifas). HablaHora no cobra ni promete ningún precio.
+
+**Límites conocidos.** **Como mucho una vez:** si Meta pudo haber aceptado el envío y no hay certeza (tiempo agotado tras enviar la petición, respuesta 200 sin id, fallo al anotar el resultado o un proceso que murió con la fila en `sending` más de 10 min), el aviso queda en `unconfirmed` y NO se reenvía: un recordatorio puede perderse, pero no se duplica (solo se reintenta un fallo seguro de antes de enviar). **Consentir escribiendo** por WhatsApp vale también para futuras plantillas sin un aviso en ese momento (conviene una frase en la política de privacidad o en el primer mensaje del negocio). El consentimiento preguntado por el agente (`agent_asked`) descansa en un teléfono no verificado; se mitiga con BAJA, no revierte jamás una baja del número (solo su propio ALTA/START por WhatsApp) y **vence a los 60 días**. Un negocio suspendido responde el aviso fijo "no disponible" una vez cada 24 h (y la baja se registra igual), no envía plantillas, y el trabajo de avisos corre cada minuto aunque nadie lo use (una consulta barata). El prompt y las herramientas varían por turno según la configuración del sitio (mismo patrón que la base de conocimiento; la red de seguridad es `drop_block`). `wabaHasPhone` recorre hasta 500 números: en cuentas más grandes un número que no aparece es "no verificable" y se acepta si el token lo lee, en lugar de un falso "no coincide". Conectar se limita a 5 intentos por minuto y negocio. Una sola instancia del trabajo (con varias, pasar a pg-boss; el reclamo de filas evita duplicados); el consentimiento preguntado por el agente se guarda sobre un teléfono **sin verificar** (como todo el contacto del chat web, Instagram y Messenger); no se crean plantillas desde HablaHora; sin campañas ni plantillas de marketing; un solo idioma por evento y sitio; los avisos de confirmación y cancelación también salen aunque el cliente esté conversando dentro de las 24 h.
+
+### Lista para producción de WhatsApp
+
+Lo que hace falta **fuera de HablaHora** antes de atender clientes reales por WhatsApp propio (todo lo de Meta se debe verificar contra su
+documentación vigente: los pasos y nombres de pantalla cambian):
+
+1. **Verificación de empresa en Meta Business.** La cuenta de Meta Business del negocio verificada; sin ella los límites de mensajes son muy bajos.
+2. **Una app de Meta del negocio** (tipo Empresa) con el producto WhatsApp, y una **cuenta de WhatsApp Business** con el número del sitio.
+   Datos que se pegan en la consola: id del número y id de la cuenta (WhatsApp → Configuración de la API) y el **App Secret** (Configuración de la app → Básico).
+3. **Nombre para mostrar aprobado** por Meta (es el "nombre verificado" que HablaHora muestra junto al número).
+4. **Token permanente de un usuario del sistema**: en Meta Business crear un usuario del sistema, darle acceso a la app y a la cuenta de WhatsApp
+   Business con los permisos `whatsapp_business_messaging` y `whatsapp_business_management` y generar un token sin vencimiento. Un token de prueba
+   de 24 horas sirve solo para probar.
+5. **Medio de pago en la cuenta de WhatsApp Business.** Los mensajes por plantilla los factura Meta al negocio (por mensaje, categoría y país);
+   HablaHora no cobra ni intermedia.
+6. **Plantillas creadas y aprobadas** (categoría *Utilidad*, idioma igual al de la consola, parámetros de ejemplo): una por evento que se use,
+   con los textos sugeridos de "Recordatorios y avisos por plantilla" y los **cinco parámetros en su orden**. HablaHora no las crea; si Meta las
+   rechaza o pausa, el estado se ve en la tarjeta (con "Verificar plantillas ahora") y los avisos esperan o se omiten.
+7. **Webhook público con https.** El servidor desplegado con `CONSOLE_URL` público (la URL del webhook se arma con su origen) y
+   `INTEGRATIONS_KEY` (obligatoria: cifra token, App Secret y token de verificación). En la app de Meta: WhatsApp → Configuración → Webhook,
+   pegar la URL y el token de verificación que muestra la consola, verificar y **suscribir el campo `messages`** (trae también los estados
+   de entrega). En desarrollo hace falta un túnel público y poner su dirección en `CONSOLE_URL`.
+8. **Política de consentimiento.** Quien escribe por WhatsApp acepta los avisos; en otros canales el agente pregunta una vez. El negocio debe
+   tener su propia política de captación de consentimiento (cómo se pidió el permiso) y poder mostrarla a Meta si la pide; BAJA/STOP siempre
+   funciona. No se escribe fuera del horario 08:00 a 21:00 locales.
+9. **Política de privacidad** del negocio que mencione el uso de WhatsApp y los avisos de reserva (el aviso de privacidad del chat es de la plataforma).
+10. **Límites de Meta.** El número parte con un tope de conversaciones iniciadas por el negocio cada 24 h que sube con la calidad y el volumen;
+    una calidad baja (bloqueos, reportes) puede limitar o pausar plantillas. Revisar los niveles vigentes de Meta; HablaHora solo tiene su tope
+    por conexión contra inundaciones y no administra el nivel de Meta.
+11. **Antes de abrir:** probar con el número de prueba de Meta (solo escribe a números autorizados): un mensaje entrante, la respuesta del agente,
+    una plantilla de prueba y un estado de entrega; confirmar el nombre de la versión (`META_GRAPH_VERSION`) y que el servidor corre **una sola
+    instancia** (el trabajo de recordatorios y los topes viven en memoria).
+
 ## Canales de mensajería (base común)
 
 WhatsApp, Instagram y Messenger comparten una base en `packages/core/src/channels/`. Cada canal es un
@@ -182,7 +344,7 @@ guardar nada):
 (`integrations/crypto.ts`) y AAD = id de la conexión, vencimiento, estado y último error. Necesita `INTEGRATIONS_KEY`; sin
 ella el modo por sitio no existe y WhatsApp sigue con `WA_ACCESS_TOKEN`, igual que siempre. El emisor de WhatsApp resuelve
 el token del sitio primero y el global después (`whatsappAccessToken`). La pantalla y el OAuth de Instagram (Integraciones) usan este
-servicio; WhatsApp sigue sin pantalla.
+servicio; WhatsApp por sitio (cuenta propia) tiene su servicio aparte (`WhatsAppConnectionService`) y su tarjeta en Integraciones (ver arriba).
 
 **`resolve_channel_location`** (SECURITY DEFINER, solo ids) convive con `resolve_wa_location`: para WhatsApp, si la cuenta
 no tiene ninguna conexión, cae al número de siempre (`locations.wa_phone_number_id`, token global); si tiene una conexión
@@ -1175,12 +1337,23 @@ Pruebas de punta a punta (Playwright): `npm run build && npm run e2e` levanta su
 `chat.localhost`. Con el Chrome instalado: `PW_CHANNEL=chrome npm run e2e`. Contra staging solo las
 de humo: `E2E_CONSOLE_URL=… E2E_CHAT_URL=… E2E_EMAIL=… E2E_PASSWORD=… npm run e2e`. El servidor del e2e también levanta un
 Google Calendar falso (`E2E_GOOGLE_PORT`, 4321) para el recorrido de Integraciones y un Meta falso
-(`e2e/fake-meta.mjs`, `E2E_META_PORT`, 4322) que hace de Instagram y de Facebook (Messenger) para sus dos recorridos.
+(`e2e/fake-meta.mjs`, `E2E_META_PORT`, 4322) que hace de Instagram, de Facebook (Messenger) y de **WhatsApp Cloud API** para sus tres
+recorridos. El recorrido "WhatsApp por sitio" (`e2e/flows.spec.ts`, 13 pasos) conecta el número del restaurante desde la consola, entrega
+mensajes firmados con el App Secret **de esa conexión** (y comprueba que una firma mala, ausente, de otro secreto, una clave equivocada y un
+cuerpo de otro número no envían nada), verifica el GET con el token de verificación, recorre BAJA y ALTA, activa la plantilla de
+recordatorio, comprueba que sale **una plantilla** (nombre, idioma y los cinco parámetros saneados, sin teléfono ni correo) solo al cliente
+con consentimiento, actualiza su estado con un webhook de entrega (sin retroceder), regenera la clave (la URL anterior deja de servir) y
+desconecta. El servidor del e2e arma los servicios de WhatsApp directamente (sin `loadConfig`) y corre el trabajo de recordatorios cada
+2 s (`E2E_WHATSAPP_TICK_MS`; en producción `WHATSAPP_TICK_MS`, solo fuera de un entorno desplegado). **Reloj de los recordatorios:** el
+Meta falso lleva un desfase del reloj (`POST /__test/clock`) que usan **solo** los recordatorios y su trabajo; el test fija "ahora" dos
+horas antes de la reserva, así el horario de descanso (08:00 a 21:00 locales) no depende de la hora a la que corra el e2e. Ese reloj no
+existe en `apps/api/src/main.ts` (solo el servidor del e2e lo conecta).
 
 ## Pendiente
 
-- Tokens por negocio con Embedded Signup (hoy `WA_ACCESS_TOKEN` es uno solo).
-- Notificaciones fuera de la ventana de 24 h (recordatorios) con plantillas aprobadas.
+- WhatsApp: Embedded Signup (exige ser Tech Provider de Meta; hoy cada negocio pega los datos de su propia cuenta), campañas y
+  plantillas de marketing, crear plantillas desde HablaHora, medios, botones y listas, varios números por sitio y reintentar
+  los avisos `unconfirmed` (hoy son "como máximo una vez": no se reenvían).
 - Recursos con cupo compartido, última hora de ingreso.
 
 ## Fuera de alcance

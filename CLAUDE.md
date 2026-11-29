@@ -319,8 +319,52 @@ sigue fuera está en `docs/ROADMAP.md`.
   HTTP 401 y los códigos 190/102 cambian el estado de la conexión; un error de permisos (10 que no es de ventana, 200-299) u otro rechazo falla
   ese envío sin tocar la conexión (si no, un rechazo dejaría de enrutar toda la página). La ventana de 24 h de Messenger es 10/2018278.
 - Fuera sin acuerdo previo: etiqueta Human Agent, nombre y foto del cliente, botones y respuestas rápidas propias, notificaciones de una vez,
-  comentarios de la página, bandeja unificada Instagram + Messenger, WhatsApp por sitio (Embedded Signup), plantillas fuera de 24 h,
-  mensajes privados a comentarios, publicar contenido.
+  comentarios de la página, bandeja unificada Instagram + Messenger, Embedded Signup de WhatsApp, plantillas de marketing, crear plantillas
+  desde HablaHora, medios y botones en WhatsApp, mensajes privados a comentarios, publicar contenido. (WhatsApp por sitio con cuenta propia y los
+  recordatorios por plantilla de utilidad ya están: ver la sección siguiente.)
+
+## WhatsApp por sitio (convenciones)
+
+Detalle en el README ("Conexión por sitio (cuenta propia)", "Recordatorios y avisos por plantilla (WhatsApp)" y "Lista para producción de
+WhatsApp"). Se adelantó por decisión del dueño; lo que sigue fuera está en `docs/ROADMAP.md`. Es un adaptador sobre la misma base de canales, no un
+pipeline nuevo.
+- **Conexión propia por sitio** (`channel_connections.mode = 'own'`): cada negocio usa **su propia app de Meta**, así que cada conexión guarda **su**
+  App Secret, su token de verificación y su token del usuario del sistema, **cifrados** (AES-256-GCM con `INTEGRATIONS_KEY`, AAD = id de la
+  conexión), y tiene una **clave de webhook** de 256 bits en la URL (`/api/webhooks/whatsapp/:clave`). Nunca en logs, respuestas ni `last_error`;
+  solo `GET .../setup` (administradores, sin caché) devuelve la URL y el token de verificación. Se valida contra Meta antes de guardar.
+- **La firma se verifica con el secreto de ESA conexión, sobre el cuerpo crudo y ANTES de procesar nada.** La clave de la URL solo elige la
+  conexión (función `SECURITY DEFINER` que devuelve ids); clave desconocida, conexión que no está `ok` o firma mala dan la misma respuesta (401 en
+  POST, 403 en GET). El pipeline queda **fijado a la conexión**: un cuerpo bien firmado para otro número se ignora (200, nada se atiende).
+- **El camino global** (`/webhook`, `WA_*`, una sola app para todos) convive para quien la use, pero **no puede inyectar** mensajes ni estados en un
+  sitio con conexión propia; una conexión propia solo recibe por su webhook. Regenerar la clave invalida la URL y el token anteriores al instante.
+- **Recordatorios = un reconciliador sobre el estado de las reservas, sin ganchos** en el código de reservas (así cubre chat, consola, mover y
+  cancelar). Filas únicas por reserva y evento (`booking_reminders`), reclamo de a una (idempotente con dos pasadas o dos procesos), y **todo se
+  revalida al momento de enviar** (reserva, ajuste activo, conexión `ok`, consentimiento, teléfono, plantilla aprobada, horario). Solo se envía
+  de **08:00 a 21:00 hora local del sitio**; fuera, el aviso espera. El envío por red va fuera de la transacción.
+- **Plantillas de utilidad que crea y aprueba el negocio en Meta; HablaHora nunca las crea**, solo guarda cuál usar y consulta su estado. Cinco
+  parámetros en orden fijo (cliente, servicio, fecha, hora, sitio), **saneados** (sin saltos de línea ni controles, acotados), sin teléfono ni
+  correo. El modelo no interviene: nunca da ni cambia un parámetro.
+- **Consentimiento** (`customers.whatsapp_optin_*`): quien escribe por WhatsApp acepta; en otros canales el agente pregunta **una vez** y solo un
+  "sí" explícito se registra (`whatsapp_reminders` de `save_customer_contact`, que el servidor vuelve a comprobar). **Un `agent_asked` nunca revierte una
+  baja del número** (solo su ALTA/START por WhatsApp), exige un E.164 válido y vence a los 60 días; escribir por WhatsApp tampoco revierte una baja de
+  ninguna ficha del número. **BAJA/STOP y ALTA/START se resuelven antes del modelo y antes de las compuertas** (tope, límite por cliente, negocio
+  suspendido, plan): el estado siempre se registra; solo la respuesta fija queda sujeta al límite de avisos. Valen para el número y se comprueban en cada envío.
+- **El parámetro `whatsapp_reminders` y su regla del prompt existen solo si el sitio ofrece avisos** (conexión propia `ok` y una plantilla
+  encendida); sin eso, herramientas y prompt quedan idénticos a los de siempre. Se decide una vez por turno, como las demás herramientas opcionales.
+- **Estados de entrega** (`sent`, `delivered`, `read`, `failed`) por el webhook de la conexión: **solo avanzan** (monótonos), un `failed` solo vale
+  antes de entregarse, un `wamid` ajeno se ignora y un estado no es un mensaje del cliente. En logs, solo ids, estados y códigos de Meta: **ni
+  teléfonos ni nombres ni texto de Meta**.
+- **`WHATSAPP_TICK_MS` y `META_WA_API_BASE` se sobrescriben solo fuera de un entorno desplegado** (`deployedReason`). El e2e arma los servicios
+  directamente contra el Meta falso (`e2e/fake-meta.mjs`, que hace de WhatsApp Cloud API) y le da su propio reloj **solo a los recordatorios**.
+- Una sola instancia: el trabajo (`apps/api/src/whatsapp-jobs.ts`), los topes y la verificación de plantillas viven en memoria (con varias, pg-boss).
+- Fuera sin acuerdo previo: Embedded Signup (exige ser Tech Provider), campañas y plantillas de marketing, crear plantillas desde HablaHora,
+  medios, botones y listas, varios números por sitio.
+- **Envíos de resultado incierto = `unconfirmed`, nunca se reenvían** (como mucho una vez: un aviso puede perderse, no duplicarse). Los secretos de una
+  conexión propia llevan AAD por columna (`<id>:token|secret|verify`). En logs, solo `err.name` y códigos (los errores de Postgres traen filas).
+- **Límites conocidos:** escribir por WhatsApp da consentimiento para futuras plantillas sin aviso en ese momento (recomendar una frase en la política
+  de privacidad); `agent_asked` descansa en un teléfono sin verificar (mitigado por BAJA, sin revertir bajas, 60 días); prompt y herramientas varían por
+  turno según el sitio (red de seguridad `drop_block`); un negocio suspendido responde el aviso fijo una vez cada 24 h; el trabajo corre cada minuto
+  aunque no se use (una consulta barata); conectar tiene tope de 5 intentos por minuto y negocio.
 
 ## Referencia de comportamiento
 

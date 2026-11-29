@@ -90,3 +90,44 @@ export function splitForWhatsApp(text: string, max = 4096): string[] {
   if (rest) parts.push(rest);
   return parts;
 }
+
+export type DeliveryStatusKind = "sent" | "delivered" | "read" | "failed";
+
+/** Un estado de entrega de un mensaje que enviamos (no es un mensaje del cliente). */
+export interface DeliveryStatus {
+  /** el número del negocio que envió el mensaje */
+  phoneNumberId: string;
+  /** id del mensaje enviado (wamid) */
+  wamid: string;
+  status: DeliveryStatusKind;
+  /** código de error de Meta si falló (solo el número: el texto de Meta no se conserva) */
+  errorCode?: number;
+}
+
+/**
+ * Extrae los estados de entrega de un webhook de la Cloud API: `entry[].changes[].value.statuses[]`
+ * con `{ id (wamid), status: sent | delivered | read | failed, errors?: [{ code, title }] }`
+ * (verificar contra la documentación vigente de Meta). Ignora otros estados (p. ej. "deleted") y todo lo que no
+ * tenga la forma esperada; nunca lanza. Un estado NO es un mensaje del cliente: no crea conversaciones ni cuenta
+ * para ninguna compuerta (`parseWebhook` los sigue ignorando).
+ */
+export function parseStatuses(body: any): DeliveryStatus[] {
+  if (body?.object !== "whatsapp_business_account") return [];
+  const out: DeliveryStatus[] = [];
+  const list = (v: unknown): any[] => (Array.isArray(v) ? v : []);
+  for (const entry of list(body.entry)) {
+    for (const change of list(entry?.changes)) {
+      if (change?.field !== "messages") continue;
+      const value = change.value && typeof change.value === "object" ? change.value : {};
+      const phoneNumberId: unknown = value.metadata?.phone_number_id;
+      if (typeof phoneNumberId !== "string" || !phoneNumberId) continue;
+      for (const s of list(value.statuses)) {
+        if (!s || typeof s !== "object" || typeof s.id !== "string" || !s.id) continue;
+        if (s.status !== "sent" && s.status !== "delivered" && s.status !== "read" && s.status !== "failed") continue;
+        const code = list(s.errors).map((e) => e?.code).find((c) => typeof c === "number" && Number.isFinite(c));
+        out.push({ phoneNumberId, wamid: s.id.slice(0, 200), status: s.status, ...(typeof code === "number" ? { errorCode: code } : {}) });
+      }
+    }
+  }
+  return out;
+}

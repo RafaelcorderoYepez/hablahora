@@ -1173,3 +1173,340 @@ test.describe.serial("Messenger", () => {
     await expect(page.getByText("Instagram desconectado.")).toBeVisible();
   });
 });
+
+// WhatsApp por sitio de punta a punta contra el mismo Meta falso, que además hace de WhatsApp Cloud API: el dueño conecta
+// el número de su cuenta de Meta (con SU App Secret), el falso entrega mensajes firmados con ese secreto al webhook propio
+// de la conexión y se mira lo que el agente envía (con el token de la conexión) y los avisos por plantilla del recordatorio.
+// Los recordatorios usan el reloj del Meta falso (/__test/clock): el test fija "ahora" dos horas antes de la reserva, que es
+// de noche en el sitio pero de día para el recordatorio, así que el horario de descanso (08:00 a 21:00, hora del sitio) no
+// depende de la hora a la que corra el e2e. El reloj solo existe en este servidor de pruebas.
+const WA = {
+  phoneNumberId: "109999999990001",
+  wabaId: "209999999990001",
+  displayNumber: "+56 2 2999 0001",
+  token: "EAAe2e-wa-system-user-token-0123456789",
+  appSecret: "e2e-wa-app-secret-0123456789abcdef",
+};
+const WA_TEMPLATE = "recordatorio_e2e";
+const API = `http://127.0.0.1:${process.env.E2E_PORT ?? 4319}`;
+type WaSent = { phoneNumberId: string; to: string; type: string; text?: string; template?: { name: string; language: { code: string }; components?: { type: string; parameters: { type: string; text: string }[] }[] }; authorization: string | null; wamid: string };
+const waState = async (): Promise<{ waSent: WaSent[] }> => (await fetch(`${META_FAKE}/__test/state`)).json();
+const waTo = async (to: string) => (await waState()).waSent.filter((m) => m.to === to);
+const waTemplateSends = async () => (await waState()).waSent.filter((m) => m.type === "template");
+let waMid = 0;
+const waText = (from: string, text: string, to = WA.phoneNumberId) => ({
+  object: "whatsapp_business_account",
+  entry: [
+    {
+      id: WA.wabaId,
+      changes: [
+        {
+          field: "messages",
+          value: {
+            messaging_product: "whatsapp",
+            metadata: { display_phone_number: "56229990001", phone_number_id: to },
+            contacts: [{ wa_id: from, profile: { name: "Camila Prueba" } }],
+            messages: [{ from, id: `wamid.cliente.${Date.now()}.${++waMid}`, timestamp: String(Math.floor(Date.now() / 1000)), type: "text", text: { body: text } }],
+          },
+        },
+      ],
+    },
+  ],
+});
+const waStatus = (wamid: string, status: string) => ({
+  object: "whatsapp_business_account",
+  entry: [{ id: WA.wabaId, changes: [{ field: "messages", value: { messaging_product: "whatsapp", metadata: { display_phone_number: "56229990001", phone_number_id: WA.phoneNumberId }, statuses: [{ id: wamid, status, recipient_id: "x" }] } }] }],
+});
+/** Entrega un webhook de WhatsApp a un camino de la API, firmado (por defecto) con el App Secret de la conexión. */
+async function waDeliver(path: string, payload: unknown, o: { signature?: "bad" | "none"; secret?: string } = {}): Promise<number> {
+  const r = await fetch(`${META_FAKE}/__test/wa-webhook`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path, payload, ...o }) });
+  return (await r.json()).status;
+}
+const waClock = async (now: Date | null) => fetch(`${META_FAKE}/__test/clock`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ now: now?.toISOString() ?? null }) });
+
+test.describe.serial("WhatsApp por sitio", () => {
+  test.setTimeout(120_000);
+  const run = String(Date.now());
+  const digits = run.slice(-7);
+  const customerA = `5691${digits}`; // quien escribe y reserva: acepta los avisos al escribir
+  const customerB = `5692${digits}`; // se da de baja antes de reservar
+  const forged = `5693${digits}`;
+  const control = `5694${digits}`;
+  const dateA = nextWednesday();
+  const dateB = addDays(dateA, 7);
+  let hookPath = "";
+  let verifyToken = "";
+
+  const admin = () => new pg.Pool({ connectionString: `postgres://postgres:postgres@localhost:${process.env.E2E_PG_PORT ?? 54339}/hablahora_e2e` });
+  const card = (page: Page) => page.locator("section").filter({ has: page.getByRole("heading", { name: "WhatsApp", exact: true }) });
+  const reply = async (to: string, n: number) => {
+    await expect.poll(async () => (await waTo(to)).length, { timeout: 20_000 }).toBe(n);
+    return (await waTo(to))[n - 1];
+  };
+  /** El inicio (instante) de la reserva confirmada de un cliente, leído de la base del e2e. */
+  async function bookingStart(phone: string): Promise<Date> {
+    const db = admin();
+    try {
+      const r = await db.query(`SELECT b.starts_at FROM bookings b JOIN customers c ON c.id = b.customer_id WHERE c.phone_e164 = $1 AND b.status = 'confirmed' ORDER BY b.created_at DESC LIMIT 1`, [`+${phone}`]);
+      expect(r.rowCount).toBe(1);
+      return r.rows[0].starts_at as Date;
+    } finally {
+      await db.end();
+    }
+  }
+  /** Abre los datos del webhook y devuelve el camino de la URL y el token de verificación. */
+  async function readSetup(page: Page) {
+    await page.goto(`${CONSOLE}/integraciones`);
+    await card(page).getByRole("button", { name: "Ver datos del webhook" }).click();
+    const url = (await card(page).locator('code[aria-label="URL de devolución de llamada"]').textContent())!.trim();
+    const token = (await card(page).locator('code[aria-label="Token de verificación"]').textContent())!.trim();
+    return { path: new URL(url).pathname, token };
+  }
+
+  test.beforeAll(async () => {
+    await fetch(`${META_FAKE}/__test/reset`, { method: "POST" });
+  });
+  test.afterAll(async () => {
+    await fetch(`${META_FAKE}/__test/reset`, { method: "POST" });
+    await waClock(null);
+  });
+
+  test("el dueño conecta el número de su cuenta de Meta con su token y su App Secret", async ({ page }) => {
+    await signIn(page, USERS.marco);
+    await page.getByRole("navigation").getByRole("link", { name: "Integraciones" }).click();
+    await expect(card(page).getByText("Sin conectar", { exact: true })).toBeVisible();
+    await card(page).getByLabel("Número de teléfono (id)").fill(WA.phoneNumberId);
+    await card(page).getByLabel("Cuenta de WhatsApp Business (id)").fill(WA.wabaId);
+    await card(page).getByLabel("Token de acceso").fill(WA.token);
+    await card(page).getByLabel("App Secret").fill(WA.appSecret);
+    await card(page).getByRole("button", { name: "Conectar WhatsApp" }).click();
+    await expect(page.getByText(/WhatsApp conectado\./)).toBeVisible();
+    await expect(card(page).getByText("Número: +56 2 2999 0001")).toBeVisible();
+    await expect(card(page).getByText("Conectado", { exact: true })).toBeVisible();
+    // ni el token ni el App Secret se quedan en la pantalla
+    await expect(page.getByText(WA.token)).toHaveCount(0);
+    await shot(page, "whatsapp-conectado");
+  });
+
+  test("'Ver datos del webhook' muestra la URL con su clave y el token de verificación", async ({ page }) => {
+    await signIn(page, USERS.marco);
+    ({ path: hookPath, token: verifyToken } = await readSetup(page));
+    expect(hookPath).toMatch(/^\/api\/webhooks\/whatsapp\/[A-Za-z0-9_-]{20,}$/);
+    expect(verifyToken.length).toBeGreaterThanOrEqual(16);
+    expect(verifyToken).not.toBe(WA.appSecret);
+    await shot(page, "whatsapp-webhook");
+  });
+
+  test("la verificación del webhook: con su token responde el desafío; con otro token o clave, 403", async () => {
+    const q = (path: string, token: string) => fetch(`${API}${path}?hub.mode=subscribe&hub.verify_token=${encodeURIComponent(token)}&hub.challenge=reto-123`);
+    const ok = await q(hookPath, verifyToken);
+    expect(ok.status).toBe(200);
+    expect(await ok.text()).toBe("reto-123");
+    expect((await q(hookPath, `${verifyToken}x`)).status).toBe(403);
+    expect((await q(hookPath.slice(0, -1) + (hookPath.endsWith("a") ? "b" : "a"), verifyToken)).status).toBe(403);
+    // el token de verificación global (otro canal) tampoco abre este webhook
+    expect((await q(hookPath, "e2e-verify-token")).status).toBe(403);
+  });
+
+  test("un mensaje del cliente: el agente responde con el token y el número de la conexión, sin datos personales", async () => {
+    expect(await waDeliver(hookPath, waText(customerA, "Hola, ¿cómo están?"))).toBe(200);
+    const out = await reply(customerA, 1);
+    expect(out.phoneNumberId).toBe(WA.phoneNumberId);
+    expect(out.authorization).toBe(`Bearer ${WA.token}`);
+    expect(out.type).toBe("text");
+    expect(out.text!.length).toBeGreaterThan(0);
+    expect(out.text).not.toContain(customerA);
+    expect(out.text).not.toContain("@");
+    expect(out.text).not.toMatch(/\+?\d{8,}/);
+  });
+
+  test("firma mala o ausente, clave equivocada y cuerpo de otro número: se rechazan o se ignoran y no envían nada", async () => {
+    const wrongKey = hookPath.slice(0, -1) + (hookPath.endsWith("a") ? "b" : "a");
+    expect(await waDeliver(hookPath, waText(forged, "Hola"), { signature: "bad" })).toBe(401);
+    expect(await waDeliver(hookPath, waText(forged, "Hola"), { signature: "none" })).toBe(401);
+    // firmado con otro App Secret (por ejemplo, el de la app global de la plataforma)
+    expect(await waDeliver(hookPath, waText(forged, "Hola"), { secret: "e2e-meta-app-secret" })).toBe(401);
+    // la firma es la correcta, pero la clave de la URL no existe
+    expect(await waDeliver(wrongKey, waText(forged, "Hola"))).toBe(401);
+    // el camino global (WA_*) no está activado en el e2e y no puede inyectar en una conexión propia
+    expect([401, 404]).toContain(await waDeliver("/webhook", waText(forged, "Hola")));
+    // firmado bien, por la clave buena, pero el cuerpo es de OTRO número: Meta recibe 200 y no se atiende
+    expect(await waDeliver(hookPath, waText(forged, "Hola", "555000111222"))).toBe(200);
+    // control: cuando su respuesta sale, todo lo anterior ya se habría procesado
+    expect(await waDeliver(hookPath, waText(control, "Hola"))).toBe(200);
+    await reply(control, 1);
+    expect(await waTo(forged)).toHaveLength(0);
+  });
+
+  test("BAJA: confirmación fija; el cliente da de baja su número y aun así puede reservar", async () => {
+    expect(await waDeliver(hookPath, waText(customerB, "baja"))).toBe(200);
+    const out = await reply(customerB, 1);
+    expect(out.text).toContain("no te enviaremos más avisos por WhatsApp");
+    expect(out.authorization).toBe(`Bearer ${WA.token}`);
+    expect(await waDeliver(hookPath, waText(customerB, `Quiero una mesa para 4 personas el ${dateB}`))).toBe(200);
+    await expect.poll(async () => (await waTo(customerB)).map((m) => m.text).join("|"), { timeout: 30_000 }).toContain("Listo, tu mesa para 4 quedó confirmada.");
+  });
+
+  test("el cliente que escribe por WhatsApp reserva una mesa y queda con consentimiento", async () => {
+    expect(await waDeliver(hookPath, waText(customerA, `Quiero una mesa para 4 personas el ${dateA}`))).toBe(200);
+    await expect.poll(async () => (await waTo(customerA)).map((m) => m.text).join("|"), { timeout: 30_000 }).toContain("Listo, tu mesa para 4 quedó confirmada.");
+    const db = admin();
+    try {
+      const r = await db.query(`SELECT whatsapp_optin_source, whatsapp_optout_at FROM customers WHERE phone_e164 = $1`, [`+${customerA}`]);
+      expect(r.rows[0].whatsapp_optin_source).toBe("whatsapp_chat");
+      expect(r.rows[0].whatsapp_optout_at).toBeNull();
+    } finally {
+      await db.end();
+    }
+  });
+
+  test("el dueño activa el recordatorio con una plantilla y la marca aprobada con 'Verificar plantillas ahora'", async ({ page }) => {
+    await signIn(page, USERS.marco);
+    await page.goto(`${CONSOLE}/integraciones`);
+    // el recordatorio es el primer evento de la lista (los otros dos tienen sus propios campos con las mismas etiquetas)
+    await expect(card(page).getByText("Sin verificar").first()).toBeVisible();
+    const sw = card(page).getByLabel("Activado").first();
+    if ((await sw.getAttribute("aria-checked")) !== "true") await sw.click();
+    await card(page).getByLabel("Nombre de la plantilla").first().fill(WA_TEMPLATE);
+    await card(page).getByLabel("Horas antes").fill("3");
+    await card(page).getByRole("button", { name: "Guardar", exact: true }).first().click();
+    await expect(page.getByText("Guardado.")).toBeVisible();
+
+    // Meta aprueba la plantilla (el falso la tiene aprobada) y el dueño la verifica
+    await fetch(`${META_FAKE}/__test/wa-template`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: WA_TEMPLATE, language: "es", status: "APPROVED" }) });
+    await card(page).getByRole("button", { name: "Verificar plantillas ahora" }).click();
+    await expect(page.getByText("Plantillas verificadas.")).toBeVisible();
+    await expect(card(page).getByText("Aprobada", { exact: true })).toHaveCount(1);
+    await shot(page, "whatsapp-plantillas");
+  });
+
+  test("dentro del plazo, el cliente con consentimiento recibe la PLANTILLA con sus cinco parámetros y sin teléfono ni correo", async () => {
+    const start = await bookingStart(customerA);
+    const before = (await waTemplateSends()).length;
+    // "ahora" para el recordatorio: dos horas antes de la reserva (dentro de las 3 horas de anticipación, de día en el sitio)
+    await waClock(new Date(start.getTime() - 2 * 3600_000));
+    await expect.poll(async () => (await waTemplateSends()).length, { timeout: 30_000 }).toBe(before + 1);
+    const sends = await waTo(customerA);
+    const tpl = sends.find((m) => m.type === "template")!;
+    expect(tpl.phoneNumberId).toBe(WA.phoneNumberId);
+    expect(tpl.authorization).toBe(`Bearer ${WA.token}`);
+    expect(tpl.template!.name).toBe(WA_TEMPLATE);
+    expect(tpl.template!.language.code).toBe("es");
+    const params = tpl.template!.components![0].parameters.map((p) => p.text);
+    expect(tpl.template!.components![0].type).toBe("body");
+    expect(params).toHaveLength(5);
+    expect(params[0]).toBe("cliente"); // sin nombre guardado (WhatsApp solo trae el teléfono): el texto de respaldo, nunca el teléfono
+    expect(params[1]).toBe("Mesa cena");
+    expect(params[2]).toMatch(/^\p{L}+ \d{1,2} de \p{L}+$/u); // "miércoles 4 de noviembre"
+    expect(params[3]).toMatch(/^\d{2}:\d{2}$/);
+    expect(params[4]).toBe("Trattoria E2E");
+    for (const p of params) {
+      expect(p).not.toContain("@");
+      expect(p).not.toContain("+");
+      expect(p).not.toContain(customerA);
+      expect(p).not.toMatch(/[\n\t]/);
+    }
+    // solo ese: los demás clientes del restaurante no tienen consentimiento
+    expect((await waTemplateSends()).filter((m) => m.to !== customerA)).toHaveLength(0);
+    // y no se repite en las pasadas siguientes
+    await new Promise((r) => setTimeout(r, 5000));
+    expect((await waTemplateSends()).length).toBe(before + 1);
+  });
+
+  test("'Avisos recientes' lo muestra y un estado de entrega del webhook lo actualiza (sin retroceder)", async ({ page }) => {
+    const tpl = (await waTemplateSends()).find((m) => m.to === customerA)!;
+    await signIn(page, USERS.marco);
+    await page.goto(`${CONSOLE}/integraciones`);
+    const recent = card(page).getByRole("region", { name: "Avisos recientes" });
+    await expect(recent.getByText("Enviado", { exact: true })).toHaveCount(1);
+    await shot(page, "whatsapp-avisos");
+
+    expect(await waDeliver(hookPath, waStatus(tpl.wamid, "delivered"))).toBe(200);
+    await expect.poll(async () => {
+      await page.reload();
+      await recent.getByRole("list").waitFor(); // la lista ya cargó (si no, el conteo sería de una lista aún vacía)
+      return recent.getByText("Entregado", { exact: true }).count();
+    }).toBeGreaterThan(0);
+    // un "sent" tardío no lo hace retroceder
+    expect(await waDeliver(hookPath, waStatus(tpl.wamid, "sent"))).toBe(200);
+    // un estado firmado con otro secreto se rechaza
+    expect(await waDeliver(hookPath, waStatus(tpl.wamid, "read"), { signature: "bad" })).toBe(401);
+    await page.reload();
+    await expect(recent.getByText("Entregado", { exact: true })).toHaveCount(1);
+  });
+
+  test("el cliente que se dio de baja: su aviso se omite, no se le envía ninguna plantilla y 'ALTA' lo vuelve a habilitar", async ({ page }) => {
+    const start = await bookingStart(customerB);
+    await waClock(new Date(start.getTime() - 2 * 3600_000));
+    const db = admin();
+    try {
+      await expect
+        .poll(
+          async () => {
+            const r = await db.query(
+              `SELECT r.state, r.skip_reason FROM booking_reminders r JOIN bookings b ON b.id = r.booking_id JOIN customers c ON c.id = b.customer_id WHERE c.phone_e164 = $1 AND r.event = 'booking_reminder'`,
+              [`+${customerB}`],
+            );
+            return r.rows[0] ? `${r.rows[0].state}:${r.rows[0].skip_reason}` : null;
+          },
+          { timeout: 30_000 },
+        )
+        .toBe("skipped:no_consent");
+      expect((await waTemplateSends()).filter((m) => m.to === customerB)).toHaveLength(0);
+
+      // ALTA: confirmación fija y consentimiento de nuevo
+      const before = (await waTo(customerB)).length;
+      expect(await waDeliver(hookPath, waText(customerB, "ALTA"))).toBe(200);
+      await expect.poll(async () => (await waTo(customerB)).length, { timeout: 20_000 }).toBe(before + 1);
+      expect((await waTo(customerB))[before].text).toContain("volverás a recibir avisos por WhatsApp");
+      const c = await db.query(`SELECT whatsapp_optin_at, whatsapp_optout_at FROM customers WHERE phone_e164 = $1`, [`+${customerB}`]);
+      expect(c.rows[0].whatsapp_optin_at).not.toBeNull();
+      expect(c.rows[0].whatsapp_optout_at).toBeNull();
+    } finally {
+      await db.end();
+    }
+    await signIn(page, USERS.marco);
+    await page.goto(`${CONSOLE}/integraciones`);
+    await expect(card(page).getByRole("region", { name: "Avisos recientes" }).getByText("Omitido", { exact: true }).first()).toBeVisible();
+    expect((await waTemplateSends()).filter((m) => m.to === customerB)).toHaveLength(0);
+  });
+
+  test("al regenerar la clave, la URL anterior deja de funcionar y la nueva sí", async ({ page }) => {
+    await waClock(null);
+    await signIn(page, USERS.marco);
+    await page.goto(`${CONSOLE}/integraciones`);
+    await card(page).getByRole("button", { name: "Regenerar clave del webhook" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Regenerar clave del webhook" }).click();
+    await expect(page.getByText("Clave regenerada.")).toBeVisible();
+    const fresh = await readSetup(page);
+    expect(fresh.path).not.toBe(hookPath);
+    expect(fresh.token).not.toBe(verifyToken);
+
+    const before = (await waState()).waSent.length;
+    expect(await waDeliver(hookPath, waText(forged, "Hola"))).toBe(401);
+    expect((await waState()).waSent).toHaveLength(before);
+    expect(await waDeliver(fresh.path, waText(control, "Hola otra vez"))).toBe(200);
+    await reply(control, 2);
+    hookPath = fresh.path;
+  });
+
+  test("al desconectar, la fila queda sin conectar, los avisos se apagan y la URL ya no atiende", async ({ page }) => {
+    await signIn(page, USERS.marco);
+    await page.goto(`${CONSOLE}/integraciones`);
+    await card(page).getByRole("button", { name: "Desconectar" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Desconectar" }).click();
+    await expect(page.getByText("WhatsApp desconectado.")).toBeVisible();
+    await expect(card(page).getByText("Sin conectar", { exact: true })).toBeVisible();
+    await expect(card(page).getByText("+56 2 2999 0001")).toHaveCount(0);
+    const db = admin();
+    try {
+      const r = await db.query(`SELECT count(*)::int AS n FROM whatsapp_template_settings WHERE enabled`);
+      expect(r.rows[0].n).toBe(0);
+    } finally {
+      await db.end();
+    }
+    const before = (await waState()).waSent.length;
+    expect(await waDeliver(hookPath, waText(`5695${digits}`, "Hola"))).toBe(401);
+    expect((await waState()).waSent).toHaveLength(before);
+  });
+});

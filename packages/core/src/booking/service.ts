@@ -20,6 +20,7 @@ import {
 } from "../db/repository.js";
 import { isBookingConflict, isExternalBusyConflict, savepoint, withTenant, type Db, type Tx } from "../db/tenant.js";
 import { findAvailableSlots, serviceDurationMin } from "../slots.js";
+import { recordAskedOptIn, siteOffersWhatsAppReminders } from "../channels/whatsapp-consent.js";
 import {
   addDays as addDaysIso,
   findAvailableRooms,
@@ -177,7 +178,7 @@ export type HoldResult = (
 export type ContactField = "name" | "phone" | "email";
 
 export type SaveContactResult =
-  | { ok: true; customerId: string; contact: { name: string | null; phone: string | null; email: string | null } }
+  | { ok: true; customerId: string; contact: { name: string | null; phone: string | null; email: string | null }; whatsappReminders?: boolean }
   | { ok: false; reason: "not_available" | "contact_required" | "invalid_phone" | "invalid_email" };
 
 export type ConfirmResult =
@@ -323,6 +324,8 @@ export interface ContactInput {
   name?: string;
   phone?: string;
   email?: string;
+  /** el cliente dijo "sí" a recibir recordatorios por WhatsApp (solo cuenta si el sitio los ofrece y hay teléfono) */
+  whatsappReminders?: boolean;
 }
 
 export interface HoldInput {
@@ -767,10 +770,16 @@ export class BookingService {
         ));
         await tx.query("UPDATE conversations SET customer_id = $2 WHERE id = $1", [ctx.conversationId, row.id]);
       }
+      // Recordatorios por WhatsApp: solo con un "sí" explícito, con teléfono y si el sitio los ofrece (el servidor lo comprueba)
+      let whatsappReminders = false;
+      if (input.whatsappReminders === true && row.phone_e164 && (await siteOffersWhatsAppReminders(tx, ctx.locationId))) {
+        whatsappReminders = await recordAskedOptIn(tx, row.id, this.clock());
+      }
       return {
         ok: true,
         customerId: row.id,
         contact: { name: row.name, phone: row.phone_e164, email: row.email },
+        ...(whatsappReminders ? { whatsappReminders } : {}),
       };
     });
   }

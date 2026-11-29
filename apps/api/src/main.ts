@@ -29,6 +29,8 @@ import { handoffNotifier } from "./handoff-notify.js";
 import { startKnowledgeJob } from "./knowledge-jobs.js";
 import { createInstagram, createInstagramConnect } from "./instagram-setup.js";
 import { createMessenger, createMessengerConnect } from "./messenger-setup.js";
+import { createWhatsAppOwn } from "./whatsapp-setup.js";
+import { dbWhatsAppDue, startWhatsAppJob } from "./whatsapp-jobs.js";
 import { dbChannelDue, startChannelJob } from "./channel-jobs.js";
 import { initMonitoring } from "./monitoring.js";
 import { orderNotifier } from "./order-notify.js";
@@ -210,6 +212,12 @@ const browserSentry = config.sentry ? new URL(config.sentry.dsn) : null;
 
 const wa = whatsapp();
 
+// WhatsApp por sitio (cuenta propia de cada negocio, webhook por conexión): solo con INTEGRATIONS_KEY. Convive con el canal
+// global de arriba (WA_*): una conexión propia solo recibe por su propio webhook.
+const whatsappOwn = config.whatsappOwn
+  ? createWhatsAppOwn({ db, runner, connections, config: config.whatsappOwn, log, onUsageWarning: usageNotifier({ db, authDb, email, consoleURL, log }) })
+  : undefined;
+
 // Instagram (mensajes directos): solo con META_APP_SECRET, META_VERIFY_TOKEN e INTEGRATIONS_KEY. Las conexiones por sitio
 // (cuenta y token) aún no tienen pantalla (M3): se crean con ChannelConnectionService.upsert (ver el README).
 const instagram = config.instagram
@@ -256,10 +264,11 @@ const messengerConnect =
     : undefined;
 
 // respuestas del equipo desde la consola por los canales activos (WhatsApp, Instagram y Messenger)
-const activeAdapters = [...(wa ? [wa.processor.adapter] : []), ...(instagram ? [instagram.adapter] : []), ...(messenger ? [messenger.adapter] : [])];
+const activeAdapters = [...(wa ? [wa.processor.adapter] : whatsappOwn ? [whatsappOwn.adapter] : []), ...(instagram ? [instagram.adapter] : []), ...(messenger ? [messenger.adapter] : [])];
 const channels = activeAdapters.length ? new ChannelDelivery(activeAdapters, config.integrationsKey) : undefined;
 const { app, background } = buildServer({
-  whatsapp: wa ? { processor: wa.processor, appSecret: wa.appSecret, verifyToken: wa.verifyToken } : undefined,
+  whatsapp: wa ? { processor: wa.processor, appSecret: wa.appSecret, verifyToken: wa.verifyToken, reminders: whatsappOwn?.reminders } : undefined,
+  whatsappOwn: whatsappOwn ? { connections: whatsappOwn.service, pipeline: whatsappOwn.pipeline, sender: whatsappOwn.sender, reminders: whatsappOwn.reminders } : undefined,
   instagram,
   messenger,
   webChat: new WebChatProcessor({
@@ -286,6 +295,7 @@ const { app, background } = buildServer({
     google: google?.routes,
     instagramConnect: instagramConnect?.routes,
     messengerConnect: messengerConnect?.routes,
+    whatsappConnect: whatsappOwn ? { connections: whatsappOwn.service, reminders: whatsappOwn.reminders } : undefined,
     channels,
   },
   logger: { level: "info", hooks: monitoring.loggerHooks, serializers: { req: requestSerializer } },
@@ -315,6 +325,11 @@ const calendarJob = google
   ? startCalendarJob({ intervalMs: config.google.enabled ? config.google.tickMs : undefined, sync: google.sync, ...dbCalendarDue(db), log: { error: (err, message) => app.log.error({ err }, message) }, background })
   : null;
 
+// WhatsApp por sitio: cada minuto reconcilia los recordatorios y avisos por plantilla (solo si el WhatsApp propio está habilitado).
+const whatsappJob = whatsappOwn
+  ? startWhatsAppJob({ intervalMs: config.whatsappOwn?.tickMs, reminders: whatsappOwn.reminders, ...dbWhatsAppDue(db), log: { error: (errorName, message) => app.log.error({ err: errorName }, message) }, background })
+  : null;
+
 // Instagram: cada pocas horas renueva los tokens que vencen pronto (solo si se puede conectar desde la consola).
 const channelJob = instagramConnect
   ? startChannelJob({ instagram: instagramConnect.service, ...dbChannelDue(db), log: { error: (err, message) => app.log.error({ err }, message) }, background })
@@ -322,6 +337,7 @@ const channelJob = instagramConnect
 
 const shutdown = async () => {
   channelJob?.stop();
+  whatsappJob?.stop();
   clearInterval(expiry);
   calendarJob?.stop();
   orderJob.stop();
@@ -338,5 +354,5 @@ process.on("SIGINT", shutdown);
 await app.listen({ port: config.port, host: "0.0.0.0" });
 app.log.info(
   `Entorno ${config.env}; correo ${config.email.provider}; monitoreo ${monitoring.enabled ? "activo" : "apagado"}; ` +
-    `apps ${sites.length ? sites.map((s) => s.host).join(" y ") : "servidas por Vite (desarrollo)"}; WhatsApp ${wa ? "activo" : "apagado"}; Messenger ${messenger ? (messengerConnect ? "activo, con conexión desde la consola" : "activo") : "apagado"}; Instagram ${instagram ? (instagramConnect ? "activo, con conexión desde la consola" : "activo") : "apagado"}; Google Calendar ${google ? "activo" : "apagado"}`,
+    `apps ${sites.length ? sites.map((s) => s.host).join(" y ") : "servidas por Vite (desarrollo)"}; WhatsApp ${wa ? "activo" : "apagado"}${whatsappOwn ? " (y por sitio)" : ""}; Messenger ${messenger ? (messengerConnect ? "activo, con conexión desde la consola" : "activo") : "apagado"}; Instagram ${instagram ? (instagramConnect ? "activo, con conexión desde la consola" : "activo") : "apagado"}; Google Calendar ${google ? "activo" : "apagado"}`,
 );

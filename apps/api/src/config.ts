@@ -1,4 +1,4 @@
-import { META_FACEBOOK_WWW_BASE, META_GRAPH_FACEBOOK_BASE, META_OFFICIAL_GRAPH_BASES } from "@hablahora/core";
+import { META_FACEBOOK_WWW_BASE, META_GRAPH_FACEBOOK_BASE, META_OFFICIAL_GRAPH_BASES, META_OFFICIAL_WHATSAPP_BASES } from "@hablahora/core";
 import { z } from "zod";
 
 // Configuración de la API desde variables de entorno. Se valida todo al arrancar y,
@@ -78,6 +78,8 @@ const Env = z.object({
   GOOGLE_REVOKE_URL: url("GOOGLE_REVOKE_URL").optional(),
   // cada cuántos ms corre el trabajo de Google Calendar (por defecto 60000); cambiarlo solo fuera de un entorno desplegado (e2e)
   CALENDAR_TICK_MS: z.coerce.number().int().min(500).max(600_000).optional(),
+  // cada cuántos ms corre el trabajo de recordatorios de WhatsApp (por defecto 60000); cambiarlo solo fuera de un entorno desplegado (e2e)
+  WHATSAPP_TICK_MS: z.coerce.number().int().min(500).max(600_000).optional(),
 
   // Instagram (mensajes directos). Secreto y token de verificación del webhook, más INTEGRATIONS_KEY (los tokens por
   // sitio van cifrados): todos o ninguno. META_APP_ID lo usará el inicio de sesión de Instagram (M3): se acepta ya.
@@ -99,6 +101,10 @@ const Env = z.object({
   META_FB_API_BASE: url("META_FB_API_BASE").optional(),
   // Messenger: base del diálogo de Facebook Login (por defecto www.facebook.com). Mismas reglas: solo la oficial desplegado
   META_FB_OAUTH_BASE: url("META_FB_OAUTH_BASE").optional(),
+
+  // WhatsApp por sitio (cuenta propia de cada negocio): base de la Graph API de Facebook para validar el número y enviar
+  // (por defecto graph.facebook.com). Fuera de un entorno desplegado se puede apuntar a un Meta falso; desplegado solo vale la oficial
+  META_WA_API_BASE: url("META_WA_API_BASE").optional(),
 
   WA_APP_SECRET: z.string().optional(),
   WA_VERIFY_TOKEN: z.string().optional(),
@@ -129,6 +135,12 @@ export interface Config {
   /** INTEGRATIONS_KEY validada, o null: sin ella no hay tokens por sitio en los canales de mensajería (WhatsApp usa el token global) */
   integrationsKey: string | null;
   whatsapp: { appSecret: string; verifyToken: string; accessToken: string; graphVersion: string } | null;
+  /**
+   * WhatsApp por sitio con la cuenta propia de cada negocio (webhook por conexión): existe si hay INTEGRATIONS_KEY (cifra el token,
+   * el App Secret y el token de verificación de cada conexión); sin ella la función no existe y WhatsApp sigue con las variables WA_*.
+   * La versión de la Graph API es META_GRAPH_VERSION.
+   */
+  whatsappOwn: { key: string; graphVersion: string; graphBase: string; tickMs?: number } | null;
   /** Messenger: se enciende junto con Instagram (mismo juego todo-o-nada de variables de Meta); null si no hay variables */
   messenger: {
     appSecret: string;
@@ -275,9 +287,9 @@ export function loadConfig(source: Record<string, string | undefined> = process.
   ] as const;
   const googleMissing = googleVars.filter(([, v]) => !v).map(([n]) => n);
   const googleEnabled = googleMissing.length === 0;
-  // INTEGRATIONS_KEY también cifra los tokens de Instagram: sola, con variables de Instagram, no es un Google a medias
-  const keyOnlyForMeta = !e.GOOGLE_CLIENT_ID && !e.GOOGLE_CLIENT_SECRET && !!(e.META_APP_ID || e.META_APP_SECRET || e.META_VERIFY_TOKEN);
-  if (!googleEnabled && googleMissing.length < googleVars.length && !keyOnlyForMeta) {
+  // INTEGRATIONS_KEY también cifra los tokens de Instagram, Messenger y WhatsApp por sitio: sola ya no es un Google a medias
+  // (activa WhatsApp por sitio). Solo es un problema si Google está a medias: una de sus dos variables sin las demás.
+  if (!googleEnabled && (e.GOOGLE_CLIENT_ID || e.GOOGLE_CLIENT_SECRET)) {
     problems.push(`Google Calendar necesita las tres variables juntas: falta ${googleMissing.join(", ")}`);
   }
   if (e.INTEGRATIONS_KEY && !isValidIntegrationsKey(e.INTEGRATIONS_KEY)) {
@@ -296,6 +308,10 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     problems.push(
       `${googleOverrides.map(([n]) => n).join(", ")} no se permite en un entorno desplegado (${deployed}): solo sirve para tests con un Google falso. Quítala`,
     );
+  }
+
+  if (e.WHATSAPP_TICK_MS !== undefined && deployed) {
+    problems.push(`WHATSAPP_TICK_MS no se permite en un entorno desplegado (${deployed}): es solo para pruebas. Quítala`);
   }
 
   if (e.CALENDAR_TICK_MS !== undefined && deployed) {
@@ -329,6 +345,14 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     // mandaría el token de la página y los mensajes de los clientes a otro servidor
     problems.push(
       `META_FB_API_BASE no se permite en un entorno desplegado (${deployed}) salvo ${META_GRAPH_FACEBOOK_BASE}: solo sirve para tests con un Meta falso. Quítala`,
+    );
+  }
+
+  const waBase = (e.META_WA_API_BASE ?? META_GRAPH_FACEBOOK_BASE).replace(/\/+$/, "");
+  if (e.META_WA_API_BASE && deployed && !(META_OFFICIAL_WHATSAPP_BASES as readonly string[]).includes(waBase)) {
+    // mandaría el token del número y los mensajes de los clientes a otro servidor
+    problems.push(
+      `META_WA_API_BASE no se permite en un entorno desplegado (${deployed}) salvo ${META_OFFICIAL_WHATSAPP_BASES.join(" o ")}: solo sirve para tests con un Meta falso. Quítala`,
     );
   }
 
@@ -428,6 +452,10 @@ export function loadConfig(source: Record<string, string | undefined> = process.
         }
       : { enabled: false },
     integrationsKey: e.INTEGRATIONS_KEY && isValidIntegrationsKey(e.INTEGRATIONS_KEY) ? e.INTEGRATIONS_KEY.trim() : null,
+    whatsappOwn:
+      e.INTEGRATIONS_KEY && isValidIntegrationsKey(e.INTEGRATIONS_KEY)
+        ? { key: e.INTEGRATIONS_KEY.trim(), graphVersion: e.META_GRAPH_VERSION, graphBase: waBase, ...(e.WHATSAPP_TICK_MS !== undefined ? { tickMs: e.WHATSAPP_TICK_MS } : {}) }
+        : null,
     messenger:
       metaIntent && metaMissing.length === 0
         ? {
