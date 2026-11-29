@@ -18,7 +18,7 @@ habitaciones por noche (según el rubro del negocio), canal de chat web (más In
 queda fuera están en `docs/PLAN-v1.md`. Trabajar un hito a la vez, en orden, y
 marcarlo al terminar. No construir nada que el plan deje para después, **salvo Pedidos para restaurantes, Google Calendar y la base de canales de mensajería con
 Instagram (mensajes directos), que el dueño adelantó por decisión propia** (ramas `feature/pedidos`, `feature/google-calendar` y
-`feature/canales-meta`, planes aprobados aparte; ver "Pedidos (convenciones)", "Google Calendar (convenciones)" y "Canales de mensajería (convenciones)").
+`feature/canales-meta`, planes aprobados aparte; ver "Pedidos (convenciones)", "Google Calendar (convenciones)" y "Canales de mensajería (convenciones)"). El **Inventario de vehículos** (rubro automotora) también lo adelantó el dueño (rama `feature/automotora`; ver "Inventario de vehículos (convenciones)").
 
 ## Decisiones de arquitectura (no cambiar sin hablarlo)
 
@@ -28,7 +28,7 @@ Instagram (mensajes directos), que el dueño adelantó por decisión propia** (r
   noche congelado y el total calculado en el servidor. Los rubros son datos
   (tabla `business_types`, editada en Plataforma → Rubros): definen el modelo de reserva
   (`staff`, `table` o `stay`), horario, políticas, servicios y mesas o habitaciones de partida;
-  no hay rubros en el código. Pedidos es otro módulo (`tenants.modules`), no un rubro (ver "Pedidos (convenciones)"). El menú de la consola también es dato del rubro: `business_types.hidden_pages`
+  no hay rubros en el código. Pedidos y el Inventario de vehículos son otros módulos (`tenants.modules`: `orders`, `vehicles`), no rubros (ver "Pedidos (convenciones)" e "Inventario de vehículos (convenciones)"; el rubro Automotora es un dato que trae el módulo). El menú de la consola también es dato del rubro: `business_types.hidden_pages`
   oculta páginas opcionales (`HIDEABLE_PAGES` en contracts: métricas, políticas, conocimiento; Horario y Chat web no, porque el chat los necesita)
   con `PageVisible` y el filtro de `AppShell`. **Ocultar no es desactivar:** solo cambia el menú y el acceso por
   URL de la consola; la API y la función siguen activas. Una página opcional nueva se agrega a esa lista, a la
@@ -258,6 +258,30 @@ Detalle en el README ("Pedidos"). Se adelantó a la v4 por decisión del dueño;
 - **Tablas de plataforma nuevas sin RLS:** las reglas de arriba (revocar escritura a `app_user`, `withPlatformWrite`) valen
   igual; las tablas de pedidos son de negocio y tienen RLS forzado.
 - Nunca: pago en línea, POS, geocodificación ni WhatsApp sin acuerdo previo; ver los límites conocidos en el README.
+
+## Inventario de vehículos (convenciones)
+
+Detalle en el README ("Inventario de vehículos (automotora)"). Se adelantó por decisión del dueño; lo que sigue fuera está en `docs/ROADMAP.md`.
+- **Dos niveles de encendido:** el módulo por negocio (`tenants.modules` incluye `vehicles`; lo enciende la plataforma o lo copia el rubro) y el ajuste
+  `vehicle_settings.enabled`. Sin ambos, y sin al menos una unidad disponible, el prompt, las herramientas y los snapshots son idénticos a los de un
+  negocio sin inventario.
+- **Todo pasa por `VehicleService`** y `withTenant()`; ninguna ruta ni herramienta toca `vehicles` por otro camino. Las transiciones de estado están en
+  `VEHICLE_TRANSITIONS` (`contracts`), única fuente para el motor, la API y la consola.
+- **Los precios se guardan en la unidad mínima de la moneda y los formatea el servidor** (`formatMoney`); el modelo nunca da, calcula ni cambia un monto.
+  `show_prices` apagado devuelve `null` ("consultar"), y el aviso de precios (es/en) lo repite el agente junto a cada precio.
+- **Herramientas solo cuando están disponibles** (`search_vehicles`, `get_vehicle`; se decide una vez por turno, no reciben tenant, sitio ni teléfono).
+  El stock es **de toda la empresa y de solo lectura**: no amplía la excepción del `site` (lo vigila `ficha-sitios.test.ts`); cada unidad trae el
+  nombre de su sucursal y, para visitarla o probar el auto, se usa la reserva con un asesor y el mecanismo de sitios que ya existe.
+- **El texto de las unidades (descripción, versión, color, nota de precio) es dato, no instrucción:** llega solo como `tool_result`, en una línea y
+  acotado; nunca en el prompt del sistema ni en el contexto del turno. "Sin stock ahora" va en el contexto, no en el prompt fijo.
+- **Las fotos son enlaces `https` que el servidor nunca descarga ni aloja** (sin SSRF); no se guardan patente ni datos de personas.
+- **CSV acotado** (2 MB, 2000 filas, 60 columnas), con analizador propio (sin librerías nuevas): vista previa y luego aplicar con el mismo contenido,
+  modo `all_or_nothing` o `valid_only`, y exportación con escape contra inyección de fórmulas (`=`, `+`, `-`, `@`, tabulación, retorno).
+- **Permisos:** escribe `merchant_admin` desde un origen de confianza; el equipo (`merchant_staff`) solo cambia el **estado** de una unidad
+  (`staffCanWrite`) y no ve la importación. El rubro Automotora es un dato (Plataforma → Rubros), no código.
+- **Límites declarados:** una prueba de manejo es una cita con un asesor (no bloquea el auto), sin taller, sin captura ni seguimiento de interesados,
+  sin simulación de financiamiento, sin Excel `.xlsx`, sin subida de fotos. Un guion de pruebas no prueba que el modelo real resista un texto
+  malicioso en una descripción.
 
 ## Google Calendar (convenciones)
 

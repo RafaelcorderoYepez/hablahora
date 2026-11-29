@@ -1221,6 +1221,20 @@ Las rutas de importación llevan un tope de cuerpo de 3 MB (413 `csv_too_large`)
 - **Reglas del prompt** (bloque fijo, solo cuando las herramientas se ofrecen): decir solo lo que devuelven las herramientas; disponibilidad según el inventario de ahora y confirmada por un asesor; no prometer financiamiento, cuotas, aprobaciones, descuentos, parte de pago ni garantías; incluir el aviso de precios; vendidas, reservadas y ocultas no se devuelven; para avanzar, ofrecer una visita o prueba de manejo como reserva con un asesor (si el negocio no tiene ese servicio, `request_human`).
 - Si el inventario se queda sin unidades a mitad de una conversación, las herramientas y el bloque desaparecen en el turno siguiente (misma red de seguridad `drop_block` que las demás herramientas opcionales).
 
+### Prueba de punta a punta y límites conocidos (inventario)
+
+- **E2E** (`e2e/flows.spec.ts`, "inventario de vehículos"; modelo simulado en `e2e/vehicle-rule.mjs`, frase "autos e2e"): el servidor del
+  e2e enciende el módulo en el Salón Aurora. La dueña importa un CSV con una fila inválida (la vista previa la marca y se aplican solo las
+  válidas), enciende el inventario con precios y aviso, un cliente pregunta por una SUV usada bajo 15 millones y el chat muestra la unidad con
+  su precio formateado y el aviso, el equipo (Camila) cambia un estado pero no ve Importar y exportar (la API responde 403), la dueña marca la
+  unidad vendida y la misma pregunta ya no la encuentra, y un negocio sin el módulo (el restaurante) no tiene el menú ni puede escribir (409).
+- **Límites conocidos:** los mensajes de error por fila del CSV salen del motor **solo en español** (la consola los muestra tal cual; los
+  errores de archivo sí se traducen por `reason`); la lista de la consola filtra por texto, estado y sucursal, sin filtros dedicados de marca
+  o condición; no hay exclusividad del auto en una prueba de manejo, taller, interesados ni simulación de financiamiento; solo CSV (no
+  `.xlsx`); las fotos son enlaces que nadie valida ni descarga (si el enlace se cae, se ve roto). Los tests con el modelo simulado **no
+  prueban que el modelo real resista un texto malicioso** en una descripción: solo prueban por dónde entra ese texto (como resultado de
+  herramienta, acotado y declarado como dato) y que el precio y el estado salen siempre del motor; eso exige una evaluación con la API.
+
 ## Google Calendar (espejo y bloqueos)
 
 Cada negocio puede conectar **una cuenta de Google** y vincular cada recurso (profesional, mesa o habitación) a **un

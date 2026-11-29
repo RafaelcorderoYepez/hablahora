@@ -1510,3 +1510,125 @@ test.describe.serial("WhatsApp por sitio", () => {
     expect((await waState()).waSent).toHaveLength(before);
   });
 });
+
+// Inventario de vehículos de punta a punta: la dueña del Salón Aurora (con el módulo encendido por el servidor del e2e) importa un CSV
+// con una fila inválida, deja ver precios con su aviso, un cliente pregunta por el chat (el LLM simulado llama a search_vehicles y
+// repite lo que devolvió), la dueña marca la unidad como vendida y esa pregunta ya no la encuentra. Van en orden: comparten el inventario.
+test.describe.serial("inventario de vehículos", () => {
+  const MARK = "autos e2e";
+  const DISCLAIMER = "Precios referenciales e2e, gastos de transferencia aparte.";
+  const CSV = [
+    "codigo;marca;modelo;version;ano;condicion;carroceria;combustible;transmision;kilometraje;color;precio;nota_precio;descripcion;sucursal",
+    "E2E-1;Toyota;RAV4;LE;2019;usado;suv;bencina;automática;62000;Blanco;14.990.000;precio contado;Único dueño;Providencia",
+    "E2E-2;Kia;Sportage;EX;2025;nuevo;suv;híbrido;automática;;Gris;25.000.000;;Garantía de fábrica;Providencia",
+    "E2E-3;Toyota;Yaris;XLi;2018;usado;hatchback;bencina;manual;80000;Rojo;8.000.000;;Económico;Aurora Norte",
+    "E2E-4;Mazda;CX-5;R;dosmil;usado;suv;bencina;automática;50000;Negro;13.000.000;;Fila con año inválido;Providencia",
+  ].join("\r\n");
+
+  async function ask(browser: Browser): Promise<Page> {
+    const customer = await (await browser.newContext({ locale: "es-MX" })).newPage();
+    await customer.goto(`${CHAT}/salon-aurora`);
+    await expect(customer.getByRole("heading", { name: "Salón Aurora" })).toBeVisible();
+    await customer.getByRole("textbox").fill(`Busco una SUV usada hasta 15 millones (${MARK})`);
+    await customer.getByRole("button", { name: /enviar/i }).click();
+    return customer;
+  }
+
+  test("la dueña importa un CSV: la vista previa marca la fila con error y se aplican solo las válidas", async ({ page }) => {
+    await signIn(page, USERS.valeria);
+    await page.getByRole("navigation").getByRole("link", { name: /^Inventario/ }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Inventario" })).toBeVisible();
+    await page.getByRole("tab", { name: "Importar y exportar" }).click();
+    await page.getByLabel("Archivo CSV").setInputFiles({ name: "inventario.csv", mimeType: "text/csv", buffer: Buffer.from(CSV, "utf-8") });
+    await page.getByRole("radio", { name: /Solo las válidas/ }).check();
+    await page.getByRole("button", { name: "Previsualizar" }).click();
+    const preview = page.getByRole("region", { name: "Vista previa" });
+    await expect(preview).toBeVisible();
+    await expect(preview.getByRole("term").filter({ hasText: "Con error" })).toBeVisible();
+    const errors = preview.getByRole("table", { name: "Errores de la importación" });
+    await expect(errors).toBeVisible();
+    await expect(errors.getByRole("row")).toHaveCount(2); // encabezado + la fila inválida
+    await expect(errors.getByRole("cell", { name: "5", exact: true })).toBeVisible(); // fila 5 del archivo (encabezado = 1)
+
+    await page.getByRole("button", { name: "Aplicar importación" }).click();
+    await expect(page.getByText("Importación lista: 3 creadas y 0 actualizadas.")).toBeVisible();
+    await expect(page.getByText("1 filas con error no se importaron.")).toBeVisible();
+
+    await page.getByRole("tab", { name: "Unidades" }).click();
+    const table = page.getByRole("table", { name: "Unidades del inventario" });
+    for (const code of ["E2E-1", "E2E-2", "E2E-3"]) await expect(table.getByRole("rowheader", { name: code })).toBeVisible();
+    await expect(table.getByRole("rowheader", { name: "E2E-4" })).toHaveCount(0);
+    await expect(table.getByRole("row", { name: /E2E-1/ })).toContainText("$14.990.000");
+  });
+
+  test("ajustes: encender el inventario en el chat, mostrar precios y el aviso de precios", async ({ page }) => {
+    await signIn(page, USERS.valeria);
+    await page.goto(`${CONSOLE}/inventario`);
+    await page.getByRole("tab", { name: "Ajustes" }).click();
+    const enabled = page.getByRole("switch", { name: "Ofrecer el inventario en el chat" });
+    await enabled.click();
+    await expect(enabled).toBeChecked();
+    await expect(page.getByRole("switch", { name: "Mostrar precios" })).toBeChecked();
+    await page.getByLabel("Aviso de precios (español)").fill(DISCLAIMER);
+    await page.getByRole("button", { name: "Guardar ajustes" }).click();
+    await expect(page.getByText("Guardado.")).toBeVisible();
+    await page.reload();
+    await page.getByRole("tab", { name: "Ajustes" }).click();
+    await expect(page.getByLabel("Aviso de precios (español)")).toHaveValue(DISCLAIMER);
+  });
+
+  test("el cliente pregunta por una SUV usada: el chat muestra la unidad con su precio formateado y el aviso", async ({ browser }) => {
+    const customer = await ask(browser);
+    const answer = customer.getByText(/Encontré 1 unidad/);
+    await expect(answer).toBeVisible({ timeout: 15_000 });
+    await expect(answer).toContainText("E2E-1: Toyota RAV4 2019, $14.990.000");
+    await expect(answer).toContainText(DISCLAIMER);
+    // las que no cumplen (nueva, hatchback, fila inválida) no aparecen
+    await expect(answer).not.toContainText("Sportage");
+    await expect(answer).not.toContainText("Yaris");
+    await expect(answer).not.toContainText("CX-5");
+    await customer.context().close();
+  });
+
+  test("el equipo ve el inventario y cambia el estado de una unidad, pero no ve Importar y exportar", async ({ page }) => {
+    await signIn(page, USERS.camila);
+    await page.getByRole("navigation").getByRole("link", { name: /^Inventario/ }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Inventario" })).toBeVisible();
+    await expect(page.getByText("Solo un administrador edita el inventario.")).toBeVisible();
+    await expect(page.getByRole("tab", { name: "Importar y exportar" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Nueva unidad" })).toHaveCount(0);
+    await page.getByLabel("Estado de E2E-3").selectOption({ label: "Apartado" });
+    await expect(page.getByText("Estado actualizado.")).toBeVisible();
+    await expect(page.getByRole("row", { name: /E2E-3/ })).toContainText("Apartado");
+    // el equipo no llega a la importación ni por la dirección
+    const status = await page.evaluate(
+      async (csv) =>
+        (await fetch("/api/merchant/vehicles/import/preview", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ csv }) })).status,
+      CSV,
+    );
+    expect(status).toBe(403);
+  });
+
+  test("la dueña marca la unidad como vendida y el agente deja de ofrecerla", async ({ page, browser }) => {
+    await signIn(page, USERS.valeria);
+    await page.goto(`${CONSOLE}/inventario`);
+    await page.getByLabel("Estado de E2E-1").selectOption({ label: "Vendido" });
+    await expect(page.getByText("Estado actualizado.")).toBeVisible();
+    await expect(page.getByRole("row", { name: /E2E-1/ })).toContainText("Vendido");
+
+    const customer = await ask(browser);
+    await expect(customer.getByText("No tengo unidades disponibles que cumplan eso ahora.")).toBeVisible({ timeout: 15_000 });
+    await expect(customer.getByText(/RAV4/)).toHaveCount(0);
+    await customer.context().close();
+  });
+
+  test("sin el módulo no hay menú Inventario: ni el restaurante ni su ruta", async ({ page }) => {
+    await signIn(page, USERS.marco);
+    await expect(page.getByRole("navigation").getByRole("link", { name: /^Inventario/ })).toHaveCount(0);
+    // la API lo confirma: las escrituras y la vista previa del CSV responden 409 sin el módulo (leer es inofensivo: no hay nada)
+    const status = await page.evaluate(
+      async () => (await fetch("/api/merchant/vehicles/import/preview", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ csv: "codigo\r\n" }) })).status,
+    );
+    expect(status).toBe(409);
+  });
+});

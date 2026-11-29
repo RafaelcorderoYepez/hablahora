@@ -45,6 +45,12 @@ primeros clientes y empezar por ese.
   calendario por recurso (README, "Google Calendar (espejo y bloqueos)"). Sigue fuera de alcance: Outlook, feed iCal, Calendly, OAuth por
   profesional, avisos push (hoy es sondeo), invitar a los clientes, edición en dos sentidos (cambiar la reserva desde Google), edición de
   eventos recurrentes y varias cuentas de Google por negocio.
+- ~~Inventario de vehículos (automotora)~~ — hecho (rama `feature/automotora`; README, "Inventario de vehículos (automotora)"): módulo
+  `vehicles`, rubro Automotora como dato, catálogo con búsqueda para el agente, importación y exportación CSV y página Inventario. Sigue fuera
+  de alcance: **prueba de manejo con exclusividad del auto** (el vehículo como segundo recurso de la reserva: pide cambiar el motor), taller y
+  órdenes de trabajo, **interesados y seguimiento** (ficha por vendedor, recordatorios), simulación de financiamiento, retoma, integración con
+  DMS o portales de avisos, subida de fotos (hoy solo enlaces https), Excel `.xlsx` (pediría una librería), filtros dedicados de marca y
+  condición en la consola y **mensajes de error del CSV traducibles por código** (hoy salen en español desde el motor).
 - Imagen de fondo propia en el chat, cuando un cliente la pida (el fondo teñido y las texturas van
   en H7a parte 4).
 - Equivalente en pesos del costo del modelo en la plataforma, cuando los planes tengan precio.

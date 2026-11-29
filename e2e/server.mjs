@@ -9,7 +9,7 @@ import { createServer } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
-import { AgentRunner, BookingService, ChannelConnectionService, ChannelDelivery, KnowledgeService, MemoryEmailSender, OrderService, WebChatProcessor, WhatsAppGraphClient, WhatsAppReminderService } from "@hablahora/core";
+import { AgentRunner, BookingService, ChannelConnectionService, ChannelDelivery, KnowledgeService, MemoryEmailSender, OrderService, VehicleService, WebChatProcessor, WhatsAppGraphClient, WhatsAppReminderService } from "@hablahora/core";
 import { migrate, seedAuroraNorte, seedSalonAurora, AURORA } from "@hablahora/db";
 import { createAuth } from "../apps/api/dist/auth.js";
 import { createBusiness } from "../apps/api/dist/business-create.js";
@@ -27,6 +27,7 @@ import { fichaRule } from "./ficha-rule.mjs";
 import { knowledgeRule } from "./knowledge-rule.mjs";
 import { orderRule } from "./order-rule.mjs";
 import { siteRule } from "./site-rule.mjs";
+import { vehicleRule } from "./vehicle-rule.mjs";
 
 export const E2E_PORT = Number(process.env.E2E_PORT ?? 4319);
 export const E2E_FIXTURE_PORT = Number(process.env.E2E_FIXTURE_PORT ?? 4320); // página local que lee el e2e de la base de conocimiento
@@ -74,6 +75,9 @@ const { auth, pool: authDb } = createAuth({
 });
 await seedSalonAurora(admin);
 await seedAuroraNorte(admin);
+// Inventario de vehículos: el módulo se enciende en el Salón Aurora (tiene al equipo, camila, y a la dueña, valeria); los demás
+// negocios del e2e no lo tienen (el restaurante prueba que sin módulo no hay menú). Los ajustes y las unidades los hace el test.
+await admin.query(`UPDATE tenants SET modules = '{booking,vehicles}' WHERE id = $1`, [AURORA.tenant]);
 await seedAuroraUsers({ auth, authDb, adminDb: admin, tenantId: AURORA.tenant, slug: AURORA.slug });
 
 // Restaurante: se da de alta como en producción (createBusiness con el rubro "restaurante": mesas,
@@ -157,6 +161,12 @@ const llm = async (params, opts) => {
   if (orderStep) {
     if ("text" in orderStep) return text(orderStep.text);
     return reply([{ type: "tool_use", id: `toolu_e2e_${++seq}`, name: orderStep.tool.name, input: orderStep.tool.input }], "tool_use");
+  }
+  // inventario de vehículos: si la herramienta está disponible y el cliente usa la marca, busca y repite lo que devolvió
+  const vehicleStep = vehicleRule(params, askedText);
+  if (vehicleStep) {
+    if ("text" in vehicleStep) return text(vehicleStep.text);
+    return reply([{ type: "tool_use", id: `toolu_e2e_${++seq}`, name: vehicleStep.tool.name, input: vehicleStep.tool.input }], "tool_use");
   }
   // reservar en otro sitio de la empresa (Aurora Norte) desde el chat de Providencia, con el parámetro `site`
   const siteStep = siteRule(params, askedText);
@@ -250,7 +260,7 @@ const google = createGoogle({
 });
 // pedidos: sin avisos por correo en los e2e (los de la consola de reservas tampoco los usan)
 const orders = new OrderService({ db });
-const runner = new AgentRunner({ db, bookings: new BookingService(db), knowledge, orders, chatPublicURL: `http://${chatHost}`, model: "claude-sonnet-5-5", llm });
+const runner = new AgentRunner({ db, bookings: new BookingService(db), knowledge, orders, vehicles: new VehicleService({ db }), chatPublicURL: `http://${chatHost}`, model: "claude-sonnet-5-5", llm });
 // Instagram: siempre activo en el e2e, contra un Meta falso local (e2e/fake-meta.mjs) que además entrega webhooks firmados
 // a la API. Como con Google, el e2e arma las piezas directamente (no pasa por loadConfig): las URL del falso solo existen
 // aquí, nunca en un entorno desplegado. La renovación periódica de tokens no corre en el e2e (la cubren los tests de integración).
