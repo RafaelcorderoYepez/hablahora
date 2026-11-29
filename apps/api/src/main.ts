@@ -5,6 +5,8 @@ import { fileURLToPath } from "node:url";
 import {
   AgentRunner,
   BookingService,
+  ChannelConnectionService,
+  ChannelDelivery,
   EmailCodeService,
   GraphWhatsAppSender,
   InboundProcessor,
@@ -13,6 +15,7 @@ import {
   OrderService,
   organizationLocale,
   PostmarkEmailSender,
+  whatsappAccessToken,
   WebChatProcessor,
   type EmailSender,
   type LlmClient,
@@ -24,11 +27,14 @@ import { dbCalendarDue, startCalendarJob } from "./calendar-jobs.js";
 import { createGoogle } from "./google-setup.js";
 import { handoffNotifier } from "./handoff-notify.js";
 import { startKnowledgeJob } from "./knowledge-jobs.js";
+import { createInstagram, createInstagramConnect } from "./instagram-setup.js";
+import { dbChannelDue, startChannelJob } from "./channel-jobs.js";
 import { initMonitoring } from "./monitoring.js";
 import { orderNotifier } from "./order-notify.js";
 import { startOrderExpiryJob } from "./order-jobs.js";
 import { usageNotifier } from "./usage-notify.js";
 import { buildServer } from "./server.js";
+import { requestSerializer } from "./log-serializers.js";
 
 let config: Config;
 try {
@@ -171,13 +177,24 @@ const runner = new AgentRunner({
   },
 });
 
+// Credenciales por sitio de los canales: solo con INTEGRATIONS_KEY (sin ella, WhatsApp usa el token global).
+const connections = new ChannelConnectionService(db, config.integrationsKey);
+
 // WhatsApp queda apagado en la v1: solo se activa si están sus tres variables.
 function whatsapp() {
   const wa = config.whatsapp;
   if (!wa) return undefined;
-  // MVP: un token para todos los números. Con Embedded Signup, buscar el token del negocio.
-  const sender = new GraphWhatsAppSender({ graphVersion: wa.graphVersion, accessToken: async () => wa.accessToken });
-  return { processor: new InboundProcessor({ db, runner, sender, log }), appSecret: wa.appSecret, verifyToken: wa.verifyToken };
+  // El token del sitio (cifrado, con INTEGRATIONS_KEY) si la cuenta tiene conexión; si no, el global de siempre.
+  const sender = new GraphWhatsAppSender({ graphVersion: wa.graphVersion, accessToken: whatsappAccessToken(connections, wa.accessToken) });
+  const processor = new InboundProcessor({
+    db,
+    runner,
+    sender,
+    log,
+    connections,
+    onUsageWarning: usageNotifier({ db, authDb, email, consoleURL, log }),
+  });
+  return { processor, appSecret: wa.appSecret, verifyToken: wa.verifyToken };
 }
 
 // la consola y el chat compilados (npm run build), servidos por la API en su dominio
@@ -191,8 +208,38 @@ const sites = config.serveStatic
 const browserSentry = config.sentry ? new URL(config.sentry.dsn) : null;
 
 const wa = whatsapp();
+
+// Instagram (mensajes directos): solo con META_APP_SECRET, META_VERIFY_TOKEN e INTEGRATIONS_KEY. Las conexiones por sitio
+// (cuenta y token) aún no tienen pantalla (M3): se crean con ChannelConnectionService.upsert (ver el README).
+const instagram = config.instagram
+  ? createInstagram({
+      db,
+      runner,
+      connections,
+      config: config.instagram,
+      log,
+      onUsageWarning: usageNotifier({ db, authDb, email, consoleURL, log }),
+    })
+  : undefined;
+
+// Conectar Instagram desde la consola (inicio de sesión de Instagram): además necesita META_APP_ID. Sin él, el webhook y
+// las conexiones hechas a mano siguen funcionando, pero la consola ve "no configurada".
+const instagramConnect =
+  config.instagram?.connectEnabled && config.instagram.appId
+    ? createInstagramConnect({
+        db,
+        connections,
+        config: { ...config.instagram, appId: config.instagram.appId },
+        log: { warn: (m) => console.warn(m) },
+      })
+    : undefined;
+
+// respuestas del equipo desde la consola por los canales activos (WhatsApp e Instagram)
+const activeAdapters = [...(wa ? [wa.processor.adapter] : []), ...(instagram ? [instagram.adapter] : [])];
+const channels = activeAdapters.length ? new ChannelDelivery(activeAdapters, config.integrationsKey) : undefined;
 const { app, background } = buildServer({
-  whatsapp: wa,
+  whatsapp: wa ? { processor: wa.processor, appSecret: wa.appSecret, verifyToken: wa.verifyToken } : undefined,
+  instagram,
   webChat: new WebChatProcessor({
     db,
     runner,
@@ -215,8 +262,10 @@ const { app, background } = buildServer({
     knowledge,
     orders,
     google: google?.routes,
+    instagramConnect: instagramConnect?.routes,
+    channels,
   },
-  logger: { level: "info", hooks: monitoring.loggerHooks },
+  logger: { level: "info", hooks: monitoring.loggerHooks, serializers: { req: requestSerializer } },
   trustProxy: config.trustProxy,
   web: {
     sites,
@@ -243,7 +292,13 @@ const calendarJob = google
   ? startCalendarJob({ intervalMs: config.google.enabled ? config.google.tickMs : undefined, sync: google.sync, ...dbCalendarDue(db), log: { error: (err, message) => app.log.error({ err }, message) }, background })
   : null;
 
+// Instagram: cada pocas horas renueva los tokens que vencen pronto (solo si se puede conectar desde la consola).
+const channelJob = instagramConnect
+  ? startChannelJob({ instagram: instagramConnect.service, ...dbChannelDue(db), log: { error: (err, message) => app.log.error({ err }, message) }, background })
+  : null;
+
 const shutdown = async () => {
+  channelJob?.stop();
   clearInterval(expiry);
   calendarJob?.stop();
   orderJob.stop();
@@ -260,5 +315,5 @@ process.on("SIGINT", shutdown);
 await app.listen({ port: config.port, host: "0.0.0.0" });
 app.log.info(
   `Entorno ${config.env}; correo ${config.email.provider}; monitoreo ${monitoring.enabled ? "activo" : "apagado"}; ` +
-    `apps ${sites.length ? sites.map((s) => s.host).join(" y ") : "servidas por Vite (desarrollo)"}; WhatsApp ${wa ? "activo" : "apagado"}; Google Calendar ${google ? "activo" : "apagado"}`,
+    `apps ${sites.length ? sites.map((s) => s.host).join(" y ") : "servidas por Vite (desarrollo)"}; WhatsApp ${wa ? "activo" : "apagado"}; Instagram ${instagram ? (instagramConnect ? "activo, con conexión desde la consola" : "activo") : "apagado"}; Google Calendar ${google ? "activo" : "apagado"}`,
 );

@@ -32,16 +32,18 @@ export interface InboundMessage {
 export function parseWebhook(body: any): InboundMessage[] {
   if (body?.object !== "whatsapp_business_account") return [];
   const out: InboundMessage[] = [];
-  for (const entry of body.entry ?? []) {
-    for (const change of entry.changes ?? []) {
-      if (change.field !== "messages") continue;
-      const value = change.value ?? {};
+  const list = (v: unknown): any[] => (Array.isArray(v) ? v : []);
+  for (const entry of list(body.entry)) {
+    for (const change of list(entry?.changes)) {
+      if (change?.field !== "messages") continue;
+      const value = change.value && typeof change.value === "object" ? change.value : {};
       const phoneNumberId: string | undefined = value.metadata?.phone_number_id;
       if (!phoneNumberId) continue;
       const names = new Map<string, string>(
-        (value.contacts ?? []).map((c: any) => [c.wa_id, c.profile?.name]),
+        list(value.contacts).filter((c) => c && typeof c === "object").map((c: any) => [c.wa_id, c.profile?.name]),
       );
-      for (const m of value.messages ?? []) {
+      for (const m of list(value.messages)) {
+        if (!m || typeof m !== "object" || typeof m.id !== "string" || typeof m.from !== "string") continue;
         const text = extractText(m);
         out.push({
           phoneNumberId,

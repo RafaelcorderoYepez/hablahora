@@ -39,6 +39,7 @@ import {
   BookingError,
   BackgroundTasks,
   BookingService,
+  type ChannelDelivery,
   bookingNoticeEmail,
   getMetrics,
   getReadiness,
@@ -63,6 +64,7 @@ import { z } from "zod";
 import type { Auth } from "../auth.js";
 import { resolveIdentity, type Identity } from "../identity.js";
 import { googleErrorReply, googleRoutes, type GoogleRoutesDeps } from "./google.js";
+import { instagramConnectRoutes, type InstagramConnectDeps } from "./instagram-connect.js";
 import { knowledgeErrorReply, knowledgeRoutes } from "./knowledge.js";
 import { ordersRoutes } from "./orders.js";
 import { parse } from "./validate.js";
@@ -88,8 +90,12 @@ export interface MerchantRoutesOptions {
   background?: BackgroundTasks;
   /** Google Calendar; sin él la integración existe solo como "no configurada" */
   google?: GoogleRoutesDeps;
+  /** conexión de Instagram por sitio (inicio de sesión de Instagram); sin ella solo existe como "no configurada" */
+  instagramConnect?: InstagramConnectDeps;
   /** consola: a dónde vuelve el callback de Google */
   consoleURL?: string;
+  /** entrega de las respuestas del equipo por los canales de mensajería; sin él solo se responde en el chat web */
+  channels?: ChannelDelivery;
 }
 
 type Business = NonNullable<Identity["business"]>;
@@ -572,7 +578,14 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
     const input = parse(StaffReply, req.body, reply);
     if (!input) return;
     const conversationId = params.data.id;
-    await run(req, (tx) => inbox.staffReply(tx, { conversationId, userId: req.merchantUserId, text: input.text, now: clock() }));
+    await inbox.staffReply(
+      opts.db,
+      req.merchant.tenantId,
+      { conversationId, userId: req.merchantUserId, text: input.text, now: clock() },
+      opts.channels,
+      { locationId: chosenLocation(req) },
+      { log: req.log },
+    );
     return run(req, (tx) => read.getConversationDetail(tx, conversationId));
   });
 
@@ -608,6 +621,17 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
     }),
   );
 
+  // ---------- Instagram (conexión por sitio) ----------
+  app.register(async (scope) =>
+    instagramConnectRoutes(scope, {
+      instagram: opts.instagramConnect,
+      consoleURL: (opts.consoleURL ?? opts.trustedOrigins[0] ?? "").replace(/\/+$/, ""),
+      trustedOrigins: opts.trustedOrigins,
+      guard,
+      identify: (req) => resolveIdentity(opts, req.headers),
+    }),
+  );
+
   // ---------- menú y pedidos ----------
   app.register(async (scope) =>
     ordersRoutes(scope, {
@@ -622,7 +646,7 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
     if (knowledgeErrorReply(err, req, reply)) return;
     if (googleErrorReply(err, reply)) return;
     if (err instanceof MerchantError) {
-      const status = { not_found: 404, conflict: 409, unprocessable: 422 }[err.code];
+      const status = { not_found: 404, conflict: 409, unprocessable: 422, bad_gateway: 502 }[err.code];
       return reply
         .code(status)
         .send({ error: err.code, reason: err.reason, message: err.message, ...(err.details ? { details: err.details } : {}) });

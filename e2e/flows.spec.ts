@@ -1,3 +1,4 @@
+import pg from "pg";
 import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
 import { addDays, CHAT, CONSOLE, nextWednesday, shot, signIn, signInPlatform, USERS } from "./support.js";
 
@@ -773,5 +774,176 @@ test.describe.serial("Google Calendar", () => {
     await panel.getByLabel("Servicio").selectOption({ label: "Mesa cena · 120 min" });
     await panel.getByLabel("Personas").fill("4");
     await expect(panel.getByRole("button", { name: "20:00", exact: true })).toBeVisible();
+  });
+});
+
+// Instagram (mensajes directos) de punta a punta contra un Meta falso local (e2e/fake-meta.mjs): el dueño del restaurante
+// conecta la cuenta, el falso entrega mensajes de clientes por el webhook firmado y se mira lo que el agente y el equipo
+// envían de vuelta (el falso registra cada envío con su cabecera Authorization). El LLM es el simulado por reglas.
+const META_FAKE = `http://127.0.0.1:${process.env.E2E_META_PORT ?? 4322}`;
+const IG_ACCOUNT = "17841400000000042";
+const IG_USER = "trattoria.e2e";
+type IgSent = { account: string; recipient: string; text: string; authorization: string | null };
+const metaState = async (): Promise<{ sent: IgSent[]; subscribed: string[]; lastLongToken: string | null }> => (await fetch(`${META_FAKE}/__test/state`)).json();
+const sentTo = async (igsid: string) => (await metaState()).sent.filter((m) => m.recipient === igsid);
+let igMid = 0;
+/** Un mensaje de un cliente (por su IGSID) entregado a la API por el webhook, firmado (por defecto) con el App Secret. */
+async function igDeliver(igsid: string, message: { text?: string; attachments?: { type: string; payload: { url: string } }[] }, signature?: "bad" | "none"): Promise<number> {
+  const payload = {
+    object: "instagram",
+    entry: [
+      {
+        id: IG_ACCOUNT,
+        time: Date.now(),
+        messaging: [{ sender: { id: igsid }, recipient: { id: IG_ACCOUNT }, timestamp: Date.now(), message: { mid: `mid.e2e.${Date.now()}.${++igMid}`, ...message } }],
+      },
+    ],
+  };
+  const r = await fetch(`${META_FAKE}/__test/webhook`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ payload, signature }) });
+  return (await r.json()).status;
+}
+
+test.describe.serial("Instagram", () => {
+  test.setTimeout(90_000);
+  const run = Date.now();
+  const customer = `igsid-e2e-${run}-a`;
+  const mediaCustomer = `igsid-e2e-${run}-b`;
+  const forged = `igsid-e2e-${run}-c`;
+  const control = `igsid-e2e-${run}-d`;
+  const afterDisconnect = `igsid-e2e-${run}-e`;
+
+  test.beforeAll(async () => {
+    await fetch(`${META_FAKE}/__test/reset`, { method: "POST" });
+  });
+  test.afterAll(async () => {
+    await fetch(`${META_FAKE}/__test/reset`, { method: "POST" });
+  });
+
+  /** La conversación de Instagram en la bandeja (filtrada por canal). */
+  async function openInstagramConversation(page: Page) {
+    await page.goto(`${CONSOLE}/conversaciones`);
+    await page.getByLabel("Canal").selectOption("instagram");
+    const link = page.getByRole("link").filter({ hasText: "Instagram" }).first();
+    await expect(link).toBeVisible();
+    await link.click();
+    await expect(page.getByRole("heading", { name: "Conversación", exact: true })).toBeVisible();
+  }
+
+  test("el dueño conecta la cuenta de Instagram de su sitio", async ({ page }) => {
+    await signIn(page, USERS.marco);
+    await page.getByRole("navigation").getByRole("link", { name: "Integraciones" }).click();
+    await page.getByRole("button", { name: "Conectar Instagram" }).click();
+
+    // la pantalla de consentimiento (falsa) y el regreso a la consola
+    await expect(page.getByRole("heading", { name: /Instagram \(falso\)/ })).toBeVisible();
+    await page.getByRole("link", { name: "Permitir" }).click();
+    await expect(page).toHaveURL(/\/integraciones/);
+    await expect(page.getByText(/Instagram conectado\./)).toBeVisible();
+    await expect(page.getByText(`@${IG_USER}`)).toBeVisible();
+    await expect(page.getByText("Conectado", { exact: true })).toBeVisible();
+    await shot(page, "instagram-conectado");
+    // Meta quedó suscrito a los mensajes de esa cuenta y hay un token de larga duración
+    const state = await metaState();
+    expect(state.subscribed).toContain(IG_ACCOUNT);
+    expect(state.lastLongToken).toMatch(/^long-/);
+  });
+
+  test("un mensaje de un cliente: el agente responde por Instagram con el token del sitio y sin datos personales", async () => {
+    expect(await igDeliver(customer, { text: "Hola, ¿cómo están?" })).toBe(200);
+    await expect.poll(async () => (await sentTo(customer)).length, { timeout: 20_000 }).toBe(1);
+    const [out] = await sentTo(customer);
+    const { lastLongToken } = await metaState();
+    expect(out.account).toBe(IG_ACCOUNT);
+    expect(out.authorization).toBe(`Bearer ${lastLongToken}`);
+    expect(out.text.length).toBeGreaterThan(0);
+    // nada del cliente ni del negocio se cuela en el texto: ni el IGSID, ni teléfono, ni correo
+    expect(out.text).not.toContain(customer);
+    expect(out.text).not.toContain("@");
+    expect(out.text).not.toMatch(/\+?\d{8,}/);
+  });
+
+  test("la conversación aparece en la bandeja con la insignia y el filtro de Instagram", async ({ page }) => {
+    await signIn(page, USERS.marco);
+    await page.goto(`${CONSOLE}/conversaciones`);
+    await page.getByLabel("Canal").selectOption("instagram");
+    const row = page.getByRole("link").filter({ hasText: "Instagram" });
+    await expect(row.first()).toBeVisible();
+    await expect(row).toHaveCount(1);
+    // con otro canal no está
+    await page.getByLabel("Canal").selectOption("web");
+    await expect(page.getByRole("link").filter({ hasText: "Instagram" })).toHaveCount(0);
+    await shot(page, "instagram-bandeja");
+  });
+
+  test("un mensaje que no es texto recibe la petición amable; una firma mala se rechaza y no envía nada", async () => {
+    expect(await igDeliver(mediaCustomer, { attachments: [{ type: "audio", payload: { url: "https://cdn.example/audio" } }] })).toBe(200);
+    await expect.poll(async () => (await sentTo(mediaCustomer)).length, { timeout: 20_000 }).toBe(1);
+    expect((await sentTo(mediaCustomer))[0].text).toMatch(/solo puedo leer mensajes de texto/);
+
+    // firma inválida y sin firma: 401. Después, un mensaje válido de control: cuando su respuesta sale, lo anterior ya se habría procesado
+    expect(await igDeliver(forged, { text: "Hola" }, "bad")).toBe(401);
+    expect(await igDeliver(forged, { text: "Hola" }, "none")).toBe(401);
+    expect(await igDeliver(control, { text: "Hola" })).toBe(200);
+    await expect.poll(async () => (await sentTo(control)).length, { timeout: 20_000 }).toBe(1);
+    expect(await sentTo(forged)).toHaveLength(0);
+  });
+
+  test("el agente pasa la conversación al equipo y el dueño responde desde la consola por Instagram", async ({ page }) => {
+    expect(await igDeliver(customer, { text: "Quiero hablar con una persona" })).toBe(200);
+    await expect.poll(async () => (await sentTo(customer)).length, { timeout: 20_000 }).toBe(2);
+
+    await signIn(page, USERS.marco);
+    await openInstagramConversation(page);
+    await expect(page.getByText("Esta conversación espera al equipo")).toBeVisible();
+    // en Instagram solo se responde dentro de las 24 horas
+    await expect(page.getByText(/solo se puede responder durante las 24 horas/)).toBeVisible();
+    await page.getByLabel("Tu respuesta").fill("Hola, soy Marco: te ayudo yo.");
+    await page.getByRole("button", { name: "Enviar" }).click();
+    await expect(page.getByText("Respuesta enviada.")).toBeVisible();
+
+    await expect.poll(async () => (await sentTo(customer)).length).toBe(3);
+    const out = (await sentTo(customer))[2];
+    const { lastLongToken } = await metaState();
+    expect(out.text).toBe("Hola, soy Marco: te ayudo yo.");
+    expect(out.authorization).toBe(`Bearer ${lastLongToken}`);
+  });
+
+  test("pasadas las 24 horas del último mensaje del cliente, la respuesta del equipo se rechaza", async ({ page }) => {
+    // se envejece el último mensaje del cliente en la base del e2e (la ventana la mide el servidor)
+    const db = new pg.Pool({ connectionString: `postgres://postgres:postgres@localhost:${process.env.E2E_PG_PORT ?? 54339}/hablahora_e2e` });
+    try {
+      const r = await db.query(`UPDATE conversations SET last_customer_message_at = now() - interval '25 hours' WHERE channel = 'instagram' AND handoff`);
+      expect(r.rowCount).toBe(1);
+    } finally {
+      await db.end();
+    }
+    const before = (await metaState()).sent.length;
+    await signIn(page, USERS.marco);
+    await openInstagramConversation(page);
+    await page.getByLabel("Tu respuesta").fill("¿Sigues ahí?");
+    await page.getByRole("button", { name: "Enviar" }).click();
+    await expect(page.getByText(/Pasó el plazo para responder en este canal/)).toBeVisible();
+    expect((await metaState()).sent).toHaveLength(before);
+    // se devuelve al agente para no dejar la conversación esperando al equipo
+    await page.getByRole("button", { name: "Devolver al agente" }).click();
+    await expect(page.getByText("El agente vuelve a atender esta conversación.")).toBeVisible();
+  });
+
+  test("al desconectar la cuenta, la fila queda sin conectar y sus mensajes ya no se atienden", async ({ page }) => {
+    await signIn(page, USERS.marco);
+    await page.goto(`${CONSOLE}/integraciones`);
+    await expect(page.getByText(`@${IG_USER}`)).toBeVisible();
+    await page.getByRole("button", { name: "Desconectar" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Desconectar" }).click();
+    await expect(page.getByText("Instagram desconectado.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Conectar Instagram" })).toBeVisible();
+    await expect(page.getByText(`@${IG_USER}`)).toHaveCount(0);
+    await expect.poll(async () => (await metaState()).subscribed).not.toContain(IG_ACCOUNT);
+
+    // un mensaje a esa cuenta: la API responde 200 (Meta no debe reintentar) pero no atiende ni envía nada
+    const before = (await metaState()).sent.length;
+    expect(await igDeliver(afterDisconnect, { text: "Hola" })).toBe(200);
+    expect(await sentTo(afterDisconnect)).toHaveLength(0);
+    expect((await metaState()).sent).toHaveLength(before);
   });
 });

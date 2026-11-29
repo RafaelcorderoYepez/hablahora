@@ -12,6 +12,9 @@ import { useI18n } from "../i18n.js";
 import { businessQuery, conversationQuery, handoffCountQuery, meQuery, organizationQuery, write } from "../queries.js";
 import { formatMoment } from "./Conversations.js";
 
+/** horas de la ventana de respuesta por canal (WhatsApp: 24 h; Instagram y Messenger: 24 h); el chat web no tiene */
+const REPLY_WINDOW_HOURS: Record<string, number> = { whatsapp: 24, instagram: 24, messenger: 24 };
+
 type Trace = ConversationDetail["trace"];
 type Entry =
   | { kind: "message"; at: string; order: number; author: string; authorUserId: string | null; text: string }
@@ -79,7 +82,8 @@ function ConversationView({ detail }: { detail: ConversationDetail }) {
   });
 
   const takenByTeam = conv.handoffReason?.startsWith("staff:");
-  const web = conv.channel === "web";
+  // en WhatsApp y los demás canales el mensaje sale por el canal y solo dentro de su ventana de respuesta
+  const windowHours = REPLY_WINDOW_HOURS[conv.channel] ?? null;
 
   return (
     <div className="flex flex-col gap-6">
@@ -160,7 +164,7 @@ function ConversationView({ detail }: { detail: ConversationDetail }) {
             ))}
           </ol>
 
-          {conv.handoff && web ? (
+          {conv.handoff ? (
             <form
               className="flex flex-col gap-3 border-t border-line pt-4"
               onSubmit={(e) => {
@@ -168,15 +172,13 @@ function ConversationView({ detail }: { detail: ConversationDetail }) {
                 if (text.trim()) action.mutate({ path: "reply", body: { text: text.trim() }, done: c.sent });
               }}
             >
-              <Field id="reply-text" label={c.replyLabel} hint={c.replyHint}>
+              <Field id="reply-text" label={c.replyLabel} hint={windowHours ? c.windowNote(windowHours) : c.replyHint}>
                 <Textarea id="reply-text" rows={3} maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} />
               </Field>
               <Button type="submit" variant="brand" className="self-start" disabled={action.isPending || !text.trim()}>
                 {c.send}
               </Button>
             </form>
-          ) : conv.handoff ? (
-            <p className="text-sm text-muted">{c.whatsappNote}</p>
           ) : null}
         </section>
 

@@ -14,10 +14,11 @@ se hace por configuración (colores, logo, nombre), nunca con una copia del cód
 agregan marcas de terceros al repositorio mientras no exista ese acuerdo.
 
 **Versión en construcción: v1.** Reserva de horas con profesionales, de mesas o de
-habitaciones por noche (según el rubro del negocio), solo canal de chat web, consola del owner y consola del merchant. El plan, los hitos y lo que
+habitaciones por noche (según el rubro del negocio), canal de chat web (más Instagram, ver abajo), consola del owner y consola del merchant. El plan, los hitos y lo que
 queda fuera están en `docs/PLAN-v1.md`. Trabajar un hito a la vez, en orden, y
-marcarlo al terminar. No construir nada que el plan deje para después, **salvo Pedidos para restaurantes y Google Calendar, que el dueño
-adelantó por decisión propia** (ramas `feature/pedidos` y `feature/google-calendar`, planes aprobados aparte; ver "Pedidos (convenciones)" y "Google Calendar (convenciones)").
+marcarlo al terminar. No construir nada que el plan deje para después, **salvo Pedidos para restaurantes, Google Calendar y la base de canales de mensajería con
+Instagram (mensajes directos), que el dueño adelantó por decisión propia** (ramas `feature/pedidos`, `feature/google-calendar` y
+`feature/canales-meta`, planes aprobados aparte; ver "Pedidos (convenciones)", "Google Calendar (convenciones)" y "Canales de mensajería (convenciones)").
 
 ## Decisiones de arquitectura (no cambiar sin hablarlo)
 
@@ -35,7 +36,7 @@ adelantó por decisión propia** (ramas `feature/pedidos` y `feature/google-cale
 - **Monolito modular en TypeScript + PostgreSQL.** Separar servicios solo cuando un módulo lo justifique.
 - **Multitenancy con RLS forzado.** Todo acceso pasa por `withTenant()`; la app usa
   un rol sin `BYPASSRLS`. `tenant_id` en todas las tablas.
-- **El LLM nunca recibe ni elige tenant ni teléfono; el sitio, solo entre los de su propia empresa.** El tenant, el sitio de
+- **El LLM nunca recibe ni elige tenant ni teléfono (ni el id del cliente en un canal, p. ej. el IGSID de Instagram); el sitio, solo entre los de su propia empresa.** El tenant, el sitio de
   la conversación y el teléfono los arma el webhook (`resolve_wa_location` + número que escribe) en `ConversationContext`.
   Única excepción acotada: para reservar en otro sitio de la misma empresa, cinco herramientas (`list_services`,
   `check_availability`, `hold_slot`, `check_stay_availability`, `hold_stay`) aceptan un `site` opcional: la clave pública
@@ -276,6 +277,31 @@ Detalle en el README ("Google Calendar (espejo y bloqueos)"). Se adelantó por d
 - **Trabajos acotados y sin solaparse** (`apps/api/src/calendar-jobs.ts`): lotes por pasada, de a un vínculo, una pasada a la vez; las
   funciones `SECURITY DEFINER` solo devuelven ids. Una sola instancia (con varias, pasar a pg-boss).
 - Otro proveedor de calendario (Outlook, etc.) debe seguir las mismas tablas o generalizar la columna `provider`; no duplicar el motor.
+
+## Canales de mensajería (convenciones)
+
+Detalle en el README ("Canales de mensajería (base común)" e "Instagram (mensajes directos)"). Se adelantó por decisión del dueño; lo que
+sigue fuera está en `docs/ROADMAP.md`.
+- **Todo canal pasa por `ChannelAdapter` + `ChannelInbound`** (`core/src/channels/`): el adaptador firma, lee y envía; el pipeline común
+  resuelve el sitio (`resolve_channel_location`), deduplica por `inbound_events`, aplica las compuertas (estado del negocio, límite del
+  plan, límite por cliente) y llama al agente. **Un canal nuevo es un adaptador nuevo + el CHECK de la migración + sus etiquetas
+  (consola, es/en), no un pipeline nuevo.** El prompt nombra el canal de la conversación (`socialChannelName` en `runner.ts`), nunca "WhatsApp" fijo.
+- **Credenciales por sitio en `channel_connections`**, con el token cifrado (AES-256-GCM, AAD = id de la conexión) con `INTEGRATIONS_KEY`;
+  nunca en logs ni en respuestas. El `state` de OAuth va firmado y ligado a sesión, negocio y sitio, de un solo uso y con vencimiento.
+- **La firma del webhook es obligatoria** (`X-Hub-Signature-256` sobre el cuerpo crudo); sin ella o inválida, 401 y nada se procesa.
+- **Las URL de Meta (`META_OAUTH_BASE`, `META_API_BASE`, `META_GRAPH_BASE`) se sobrescriben solo fuera de un entorno desplegado**
+  (`deployedReason`); el e2e usa un Meta falso local (`e2e/fake-meta.mjs`) y arma las piezas directamente, sin `loadConfig`.
+- **Instagram:** ventana de 24 h (el equipo no responde pasada; sin etiqueta Human Agent) y el agente nunca escribe primero; mensajes de
+  hasta 1000 bytes (`splitByBytes`); los mensajes que no son texto reciben un aviso fijo sin pasar por el modelo. El cliente no trae
+  teléfono: el contacto se guarda **sin verificar**, como en el chat web, y el cliente solo ve lo de **su** conversación. El IGSID es el
+  `external_id` y nunca llega al modelo.
+- **Un canal está activo si la conexión de su sitio está `ok`** (no usa `locations.chat_enabled`, que es solo del chat web). Reconectar un
+  sitio a otra cuenta no cancela la suscripción de la anterior (sus mensajes se ignoran). `account_in_use` no dice de quién es la cuenta.
+  El contacto sin verificar acepta cualquier correo y los avisos de reserva van ahí, como en el chat web.
+- **Nada de Meta se guarda ni se devuelve como texto**: `last_error` son textos fijos (`INSTAGRAM_LAST_ERRORS`); en logs, solo estado y códigos; la
+  URL registrada no lleva la cadena de consulta (códigos de OAuth, `hub.verify_token`). Antes de una respuesta del equipo ya enviada, si
+  falla guardar: `message_sent_not_saved` (no reenviar). Anti-inundación: tope por conexión y avisos fijos una vez por cliente cada 24 h.
+- Fuera sin acuerdo previo: Messenger, WhatsApp por sitio (Embedded Signup), plantillas fuera de 24 h, comentarios y mensajes privados, publicar contenido.
 
 ## Referencia de comportamiento
 

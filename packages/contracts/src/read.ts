@@ -170,7 +170,7 @@ export type CustomerSearchResult = z.infer<typeof CustomerSearchResult>;
 export const ConversationsQuery = z
   .object({
     handoff: z.enum(["true", "false"]).transform((v) => v === "true").optional(),
-    channel: z.enum(["web", "whatsapp"]).optional(),
+    channel: z.enum(["web", "whatsapp", "instagram", "messenger"]).optional(),
     /** un sitio; sin indicar, todos los de la empresa */
     locationId: z.uuid().optional(),
     cursor: z.string().max(200).optional(),

@@ -94,6 +94,10 @@ export const ErrorReason = z.enum([
   // bandeja de paso a humano
   "not_in_handoff",
   "channel_not_supported",
+  "reply_window_expired",
+  "channel_send_failed",
+  "message_sent_not_saved",
+  "reply_in_progress",
   // plataforma
   "plan_limit_staff",
   "plan_limit_locations",
@@ -149,6 +153,13 @@ export const ErrorReason = z.enum([
   "google_calendar_read_only",
   "google_unavailable",
   "google_sync_rate_limited",
+  // Instagram (conexión por sitio)
+  "instagram_not_configured",
+  "instagram_not_connected",
+  "instagram_needs_reconnect",
+  "instagram_refresh_too_early",
+  "instagram_refresh_failed",
+  "instagram_unavailable",
 ]);
 export type ErrorReason = z.infer<typeof ErrorReason>;
 

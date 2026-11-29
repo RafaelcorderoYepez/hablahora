@@ -3,7 +3,7 @@ import { BOOKING_MODELS, type BookingModel, type CountryCode, type CurrencyCode 
 import { randomBytes } from "node:crypto";
 import type { Tx } from "../db/tenant.js";
 
-export type Channel = "whatsapp" | "web";
+export type Channel = "whatsapp" | "web" | "instagram" | "messenger";
 export type Locale = "es" | "en";
 
 export interface ConversationRow {

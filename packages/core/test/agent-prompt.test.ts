@@ -38,7 +38,7 @@ const runner = (emailCodes = false, chatPublicURL?: string) =>
   });
 const prompt = (
   model: AgentSettings["bookingModel"],
-  channel: "web" | "whatsapp" = "web",
+  channel: "web" | "whatsapp" | "instagram" | "messenger" = "web",
   emailCodes = false,
   opts: { knowledge?: boolean; orders?: OrderInfo; settings?: Partial<AgentSettings>; chatPublicURL?: string } = {},
 ) =>
@@ -366,5 +366,55 @@ describe("prompt con pedidos", () => {
       expect(toolsForModel(m).map((x) => x.name)).not.toContain("quote_order");
     }
     expect(orderTools.find((t) => t.name === "confirm_order")!.description).toContain("SOLO después de que el cliente aceptó explícitamente");
+  });
+});
+
+describe("prompt de Instagram y Messenger (mensajes directos sin teléfono)", () => {
+  const orders: OrderInfo = {
+    currency: "CLP",
+    settings: { enabled: true, accepting: true, allowedTypes: ["pickup"], prepMinutes: 25, deliveryFee: 0, deliveryMinOrder: 0, deliveryAreas: null, maxOrderTotal: null },
+  };
+
+  it("snapshots: reservas (profesionales, alojamiento) y con pedidos", async () => {
+    await expect(prompt("staff", "instagram")).toMatchFileSnapshot("./__snapshots__/prompt-staff-ig.txt");
+    await expect(prompt("stay", "instagram")).toMatchFileSnapshot("./__snapshots__/prompt-stay-ig.txt");
+    await expect(prompt("table", "instagram", false, { orders })).toMatchFileSnapshot("./__snapshots__/prompt-table-ig-pedidos.txt");
+  });
+
+  it("nombra el canal, no WhatsApp ni el chat web, y trae el estilo y la regla de las 24 horas", () => {
+    const p = prompt("staff", "instagram");
+    expect(p).toContain("Eres el asistente de Instagram de Negocio Prueba");
+    expect(p).not.toMatch(/WhatsApp|chat web/);
+    expect(p).toContain("900 bytes");
+    expect(p).toContain("sin encabezados, tablas ni Markdown");
+    expect(p).toContain("24 horas");
+    expect(p).toContain("No menciones esta regla salvo que el cliente pregunte");
+    expect(prompt("staff", "messenger")).toContain("Eres el asistente de Messenger de Negocio Prueba");
+  });
+
+  it("pide nombre y teléfono O email (basta uno), sin códigos por correo", () => {
+    for (const m of ["staff", "table", "stay"] as const) {
+      const p = prompt(m, "instagram", true); // aunque el servicio de códigos exista, Instagram no los ofrece
+      expect(p).toContain("save_customer_contact");
+      expect(p).toContain("un teléfono o un email: con uno de los dos basta");
+      expect(p).not.toMatch(/request_email_code|verify_email_code/);
+    }
+    expect(prompt("staff", "instagram")).toContain("Si hold_slot devuelve customer_contact_required");
+    expect(prompt("stay", "instagram")).toContain("Si hold_stay devuelve customer_contact_required");
+    expect(prompt("table", "instagram", false, { orders })).toContain("nombre y teléfono o email, con uno basta");
+  });
+
+  it("no lleva ningún identificador: ni id de Instagram, ni negocio, ni sitio", () => {
+    const p = prompt("staff", "instagram");
+    expect(p).not.toMatch(/IGSID|[0-9a-f]{8}-[0-9a-f]{4}-/i);
+  });
+
+  it("el prompt de la web y el de WhatsApp no cambian (sus snapshots) ni se parecen al de Instagram", () => {
+    const web = prompt("staff", "web", true);
+    const wa = prompt("staff", "whatsapp");
+    const ig = prompt("staff", "instagram");
+    expect(new Set([web, wa, ig]).size).toBe(3);
+    expect(wa).toContain("*negrita* de WhatsApp");
+    expect(web).toContain("Eres el asistente del chat web");
   });
 });

@@ -1,0 +1,25 @@
+export * from "./adapter.js";
+export { WhatsAppAdapter } from "./whatsapp-adapter.js";
+export {
+  InstagramAdapter,
+  ChannelApiError,
+  classifyError,
+  INSTAGRAM_MAX_BYTES,
+  INSTAGRAM_DEFAULT_BASE,
+  META_OFFICIAL_GRAPH_BASES,
+  type InstagramAdapterOptions,
+} from "./instagram-adapter.js";
+export { ChannelInbound, type ChannelInboundOptions } from "./inbound.js";
+export { ChannelDelivery, ChannelSendError, type PreparedSend } from "./delivery.js";
+export {
+  ChannelConnectionService,
+  ChannelConnectionError,
+  readConnectionToken,
+  whatsappAccessToken,
+  type ChannelConnection,
+  type ChannelConnectionStatus,
+} from "./connections.js";
+export { SenderRateLimiter, NoticeThrottle, DEFAULT_SENDER_RATE_LIMIT, DEFAULT_CONNECTION_CAP, DEFAULT_NOTICE_INTERVAL_MS } from "./rate-limit.js";
+export { CHANNEL_TEXTS, channelText } from "./messages.js";
+export * from "./instagram-account.js";
+export * from "./instagram-connect.js";

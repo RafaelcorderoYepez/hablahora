@@ -1,3 +1,4 @@
+import { META_OFFICIAL_GRAPH_BASES } from "@hablahora/core";
 import { z } from "zod";
 
 // Configuración de la API desde variables de entorno. Se valida todo al arrancar y,
@@ -78,6 +79,22 @@ const Env = z.object({
   // cada cuántos ms corre el trabajo de Google Calendar (por defecto 60000); cambiarlo solo fuera de un entorno desplegado (e2e)
   CALENDAR_TICK_MS: z.coerce.number().int().min(500).max(600_000).optional(),
 
+  // Instagram (mensajes directos). Secreto y token de verificación del webhook, más INTEGRATIONS_KEY (los tokens por
+  // sitio van cifrados): todos o ninguno. META_APP_ID lo usará el inicio de sesión de Instagram (M3): se acepta ya.
+  META_APP_ID: z.string().optional(),
+  META_APP_SECRET: z.string().optional(),
+  META_VERIFY_TOKEN: z.string().optional(),
+  // va dentro de la URL de la Graph API: solo "vNN.N"
+  META_GRAPH_VERSION: z.string().regex(/^v\d+\.\d+$/, "META_GRAPH_VERSION debe verse como v23.0").default("v23.0"),
+  // base de la Graph API (por defecto graph.instagram.com). Fuera de un entorno desplegado se puede apuntar a un
+  // Instagram falso; desplegado solo valen las dos bases oficiales de Meta
+  META_GRAPH_BASE: url("META_GRAPH_BASE").optional(),
+  // inicio de sesión de Instagram (M3): bases sobrescribibles SOLO fuera de un entorno desplegado (un Instagram falso en
+  // tests y e2e). OAUTH_BASE sirve la pantalla de consentimiento y el canje del código; API_BASE, el Graph de Instagram
+  // (token de larga duración, renovación, /me y suscripción de webhooks)
+  META_OAUTH_BASE: url("META_OAUTH_BASE").optional(),
+  META_API_BASE: url("META_API_BASE").optional(),
+
   WA_APP_SECRET: z.string().optional(),
   WA_VERIFY_TOKEN: z.string().optional(),
   WA_ACCESS_TOKEN: z.string().optional(),
@@ -104,7 +121,25 @@ export interface Config {
   trustProxy: number;
   /** base de conocimiento: `allowPrivateUrls` solo en desarrollo y tests (nunca en producción) */
   knowledge: { allowPrivateUrls: boolean };
+  /** INTEGRATIONS_KEY validada, o null: sin ella no hay tokens por sitio en los canales de mensajería (WhatsApp usa el token global) */
+  integrationsKey: string | null;
   whatsapp: { appSecret: string; verifyToken: string; accessToken: string; graphVersion: string } | null;
+  /** Instagram: apagado (null) si no hay variables de Meta; la clave es INTEGRATIONS_KEY ya validada */
+  instagram: {
+    appId: string | null;
+    appSecret: string;
+    verifyToken: string;
+    graphVersion: string;
+    graphBase: string;
+    key: string;
+    /** el inicio de sesión de Instagram (conectar desde la consola) solo existe con META_APP_ID */
+    connectEnabled: boolean;
+    /** la que hay que registrar en el panel de Meta: pasa por el origen de la consola (y su proxy /api) */
+    redirectUri: string;
+    /** solo fuera de entornos desplegados */
+    oauthBase?: string;
+    apiBase?: string;
+  } | null;
   /** Google Calendar: apagado si falta alguna de las tres variables (y entonces no hay nada más) */
   google: GoogleConfig;
 }
@@ -129,6 +164,7 @@ export type GoogleConfig =
     };
 
 export const GOOGLE_CALLBACK_PATH = "/api/merchant/integrations/google/callback";
+export const INSTAGRAM_CALLBACK_PATH = "/api/merchant/integrations/instagram/callback";
 
 export class ConfigError extends Error {
   constructor(public problems: string[]) {
@@ -141,6 +177,9 @@ function isValidIntegrationsKey(v: string): boolean {
   const t = v.trim();
   return /^[A-Za-z0-9+/]+={0,2}$/.test(t) && Buffer.from(t, "base64").length === 32;
 }
+
+/** Las bases oficiales de la Graph API de Meta (las únicas que valen en un entorno desplegado): la lista del adaptador. */
+const META_OFFICIAL_BASES = META_OFFICIAL_GRAPH_BASES;
 
 const originOf = (u: string) => new URL(u).origin;
 /** localhost, 127.0.0.1 o ::1 (cualquier puerto) */
@@ -215,7 +254,9 @@ export function loadConfig(source: Record<string, string | undefined> = process.
   ] as const;
   const googleMissing = googleVars.filter(([, v]) => !v).map(([n]) => n);
   const googleEnabled = googleMissing.length === 0;
-  if (!googleEnabled && googleMissing.length < googleVars.length) {
+  // INTEGRATIONS_KEY también cifra los tokens de Instagram: sola, con variables de Instagram, no es un Google a medias
+  const keyOnlyForMeta = !e.GOOGLE_CLIENT_ID && !e.GOOGLE_CLIENT_SECRET && !!(e.META_APP_ID || e.META_APP_SECRET || e.META_VERIFY_TOKEN);
+  if (!googleEnabled && googleMissing.length < googleVars.length && !keyOnlyForMeta) {
     problems.push(`Google Calendar necesita las tres variables juntas: falta ${googleMissing.join(", ")}`);
   }
   if (e.INTEGRATIONS_KEY && !isValidIntegrationsKey(e.INTEGRATIONS_KEY)) {
@@ -238,6 +279,41 @@ export function loadConfig(source: Record<string, string | undefined> = process.
 
   if (e.CALENDAR_TICK_MS !== undefined && deployed) {
     problems.push(`CALENDAR_TICK_MS no se permite en un entorno desplegado (${deployed}): es solo para pruebas. Quítala`);
+  }
+
+  // Instagram: todo o nada (el secreto y el token del webhook, y la clave que cifra los tokens por sitio)
+  const metaIntent = [e.META_APP_ID, e.META_APP_SECRET, e.META_VERIFY_TOKEN].some(Boolean);
+  const metaMissing = (
+    [
+      ["META_APP_SECRET", e.META_APP_SECRET],
+      ["META_VERIFY_TOKEN", e.META_VERIFY_TOKEN],
+      ["INTEGRATIONS_KEY", e.INTEGRATIONS_KEY],
+    ] as const
+  )
+    .filter(([, v]) => !v)
+    .map(([n]) => n);
+  if (metaIntent && metaMissing.length) {
+    problems.push(`Instagram necesita META_APP_SECRET, META_VERIFY_TOKEN e INTEGRATIONS_KEY juntas: falta ${metaMissing.join(", ")}`);
+  }
+  const graphBase = (e.META_GRAPH_BASE ?? "https://graph.instagram.com").replace(/\/+$/, "");
+  if (e.META_GRAPH_BASE && deployed && !(META_OFFICIAL_BASES as readonly string[]).includes(graphBase)) {
+    // mandaría el token de la cuenta y los mensajes de los clientes a otro servidor
+    problems.push(
+      `META_GRAPH_BASE no se permite en un entorno desplegado (${deployed}) salvo ${META_OFFICIAL_BASES.join(" o ")}: solo sirve para tests con un Instagram falso. Quítala`,
+    );
+  }
+
+  const metaOverrides = (
+    [
+      ["META_OAUTH_BASE", e.META_OAUTH_BASE],
+      ["META_API_BASE", e.META_API_BASE],
+    ] as const
+  ).filter(([, v]) => v);
+  if (metaOverrides.length && deployed) {
+    // mandaría el secreto de la app, el código de autorización y los tokens a otro servidor
+    problems.push(
+      `${metaOverrides.map(([n]) => n).join(", ")} no se permite en un entorno desplegado (${deployed}): solo sirve para tests con un Instagram falso. Quítala`,
+    );
   }
 
   const serveStatic = e.SERVE_STATIC ?? production;
@@ -314,6 +390,22 @@ export function loadConfig(source: Record<string, string | undefined> = process.
           tickMs: e.CALENDAR_TICK_MS,
         }
       : { enabled: false },
+    integrationsKey: e.INTEGRATIONS_KEY && isValidIntegrationsKey(e.INTEGRATIONS_KEY) ? e.INTEGRATIONS_KEY.trim() : null,
+    instagram:
+      metaIntent && metaMissing.length === 0
+        ? {
+            appId: e.META_APP_ID ?? null,
+            appSecret: e.META_APP_SECRET!,
+            verifyToken: e.META_VERIFY_TOKEN!,
+            graphVersion: e.META_GRAPH_VERSION,
+            graphBase,
+            key: e.INTEGRATIONS_KEY!.trim(),
+            connectEnabled: !!e.META_APP_ID,
+            redirectUri: `${originOf(e.CONSOLE_URL)}${INSTAGRAM_CALLBACK_PATH}`,
+            oauthBase: e.META_OAUTH_BASE?.replace(/\/+$/, ""),
+            apiBase: e.META_API_BASE?.replace(/\/+$/, ""),
+          }
+        : null,
     whatsapp:
       e.WA_APP_SECRET && e.WA_VERIFY_TOKEN && e.WA_ACCESS_TOKEN
         ? { appSecret: e.WA_APP_SECRET, verifyToken: e.WA_VERIFY_TOKEN, accessToken: e.WA_ACCESS_TOKEN, graphVersion: e.WA_GRAPH_VERSION }

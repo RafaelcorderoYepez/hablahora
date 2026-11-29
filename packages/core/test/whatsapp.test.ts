@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { normalizeHistory, parseWebhook, splitForWhatsApp, verifySignature } from "../src/index.js";
+import { GraphWhatsAppSender, normalizeHistory, parseWebhook, splitForWhatsApp, verifySignature } from "../src/index.js";
 import { KeyedQueue } from "../src/util/keyed-queue.js";
 import { waPayload } from "../../../test/support/wa-payload.js";
 
@@ -41,6 +41,32 @@ describe("parseo", () => {
       entry: [{ changes: [{ field: "messages", value: { metadata: { phone_number_id: "x" }, statuses: [{ id: "w", status: "read" }] } }] }],
     };
     expect(parseWebhook(body)).toEqual([]);
+  });
+});
+
+describe("parseo defensivo", () => {
+  it("entry, changes, value o messages nulos o con otra forma no lanzan: se ignoran", () => {
+    const wrap = (entry: unknown) => ({ object: "whatsapp_business_account", entry });
+    const cases: unknown[] = [
+      null,
+      undefined,
+      "texto",
+      42,
+      [],
+      { object: "whatsapp_business_account" },
+      wrap(null),
+      wrap("x"),
+      wrap({}),
+      wrap([null]),
+      wrap([{ changes: null }]),
+      wrap([{ changes: "x" }]),
+      wrap([{ changes: [null] }]),
+      wrap([{ changes: [{ field: "messages", value: null }] }]),
+      wrap([{ changes: [{ field: "messages", value: { metadata: { phone_number_id: "1" }, messages: null, contacts: 5 } }] }]),
+      wrap([{ changes: [{ field: "messages", value: { metadata: { phone_number_id: "1" }, messages: [null, 3, {}, { id: 1, from: 2 }], contacts: [null] } }] }]),
+    ];
+    for (const body of cases) expect(() => parseWebhook(body), JSON.stringify(body)).not.toThrow();
+    for (const body of cases) expect(parseWebhook(body)).toEqual([]);
   });
 });
 
@@ -111,5 +137,16 @@ describe("cola por conversación", () => {
     const q = new KeyedQueue();
     await expect(q.run("k", async () => { throw new Error("x"); })).rejects.toThrow("x");
     await expect(q.run("k", async () => 42)).resolves.toBe(42);
+  });
+});
+
+describe("envío por la Graph API de WhatsApp", () => {
+  it("corta por tiempo si Meta no responde (un Meta colgado no deja el envío esperando para siempre)", async () => {
+    const fetchImpl = ((_url: string, init: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+      })) as unknown as typeof fetch;
+    const sender = new GraphWhatsAppSender({ graphVersion: "v23.0", accessToken: async () => "tok", fetchImpl, timeoutMs: 30 });
+    await expect(sender.sendText("111", "+56911111111", "hola")).rejects.toBeTruthy();
   });
 });

@@ -142,6 +142,30 @@ describe("webhook", () => {
     expect(bad.statusCode).toBe(403);
   });
 
+  it("un cuerpo firmado pero con forma rara (entry nulo, changes nulos) se ignora con 200, no 500", async () => {
+    for (const payload of [{ object: "whatsapp_business_account", entry: null }, { object: "whatsapp_business_account", entry: [null, { changes: null }] }, null, []]) {
+      const body = JSON.stringify(payload);
+      const res = await server.app.inject({
+        method: "POST",
+        url: "/webhook",
+        payload: body,
+        headers: { "content-type": "application/json", "x-hub-signature-256": "sha256=" + createHmac("sha256", SECRET).update(body).digest("hex") },
+      });
+      expect(res.statusCode, body).toBe(200);
+    }
+    await settle();
+    expect(calls).toHaveLength(0);
+  });
+
+  it("el token de verificación se compara con tiempo constante: valores de otro largo o repetidos se rechazan", async () => {
+    for (const t of ["verify-m", "verify-me-", "", "verify-me&hub.verify_token=verify-me"]) {
+      const res = await server.app.inject({ url: `/webhook?hub.mode=subscribe&hub.verify_token=${encodeURIComponent(t)}&hub.challenge=1` });
+      expect(res.statusCode, t).toBe(403);
+    }
+    const dup = await server.app.inject({ url: "/webhook?hub.mode=subscribe&hub.verify_token=verify-me&hub.verify_token=verify-me&hub.challenge=1" });
+    expect(dup.statusCode).toBe(403); // un arreglo no es un texto
+  });
+
   it("rechaza mensajes sin firma válida", async () => {
     const res = await server.app.inject({
       method: "POST",

@@ -30,7 +30,7 @@ import {
   type OrderStatus,
   type OrderTargetStatus,
 } from "@hablahora/contracts";
-import { normalizePhone, ownedCustomerIds, resolveCustomer, tenantCountry, type ConversationContext, type StaffContext } from "../booking/service.js";
+import { capturesContact, normalizePhone, ownedCustomerIds, resolveCustomer, tenantCountry, type ConversationContext, type StaffContext } from "../booking/service.js";
 import { withTenant, type Db, type Tx } from "../db/tenant.js";
 import { currentLocation, MerchantError } from "../merchant/common.js";
 import * as menu from "./menu.js";
@@ -228,6 +228,12 @@ async function contactFor(tx: Tx, ctx: ConversationContext, contactName: string 
   phone = phone ?? ctx.verifiedPhone ?? null;
   return { customerId, name, phone, email };
 }
+
+/**
+ * Contacto mínimo para un pedido: nombre y teléfono (WhatsApp lo trae probado; la web lo pide). En Instagram y
+ * Messenger no hay teléfono: basta el nombre y teléfono o correo (uno de los dos), sin verificar.
+ */
+const needsPhone = (ctx: ConversationContext) => !capturesContact(ctx.channel) || ctx.channel === "web";
 
 const staffActor = (s: StaffContext) => `staff:${s.userId}`;
 
@@ -512,7 +518,7 @@ export class OrderService {
       }
       const missingContact: ContactField[] = [];
       if (!contact.name) missingContact.push("name");
-      if (!contact.phone) missingContact.push("phone");
+      if (!contact.phone && (needsPhone(ctx) || !contact.email)) missingContact.push("phone");
       return { ok: true as const, order: await viewOrder(tx, id), missingContact };
     });
   }
@@ -608,7 +614,7 @@ export class OrderService {
       const phone = contact.phone ? normalizePhone(contact.phone, await tenantCountry(tx, ctx.tenantId)) : null;
       const missing: ContactField[] = [];
       if (!contact.name) missing.push("name");
-      if (!phone) missing.push("phone");
+      if (!phone && (needsPhone(ctx) || !contact.email)) missing.push("phone");
       if (missing.length) return fail("contact_required", { missing });
 
       // El contador del sitio serializa a quienes confirman a la vez: la fila queda bloqueada hasta el final

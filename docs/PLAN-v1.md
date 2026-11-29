@@ -18,7 +18,7 @@ cada hito se trabaja en una sesión (o en pocas) y se marca al terminar.
 - **Consola del negocio** (merchant): configuración y monitoreo de su negocio.
 
 **Queda para después** (el diseño no debe impedirlo, pero no se construye):
-- Canales: WhatsApp (ya hay código, se deja apagado), voz, app móvil, otros.
+- Canales: WhatsApp (ya hay código, se deja apagado), voz, app móvil, otros. (~~Instagram~~: la base común de canales y los mensajes directos de Instagram se adelantaron por decisión del dueño, rama `feature/canales-meta`; README "Canales de mensajería" e "Instagram".)
 - Servicios: servicios compartidos (clases, cupos), juntar mesas, pedidos.
 - Pagos y abonos, recordatorios automáticos, integraciones (POS; ~~Google Calendar~~, adelantado por decisión del dueño: espejo de reservas y bloqueo de horas ocupadas, README "Google Calendar").
 

@@ -20,11 +20,11 @@ export async function seed(admin: pg.Pool) {
     TRUNCATE tenants, locations, resources, resource_combinations, services, service_resources,
              availability_rules, availability_exceptions, booking_policies, customers,
              bookings, booking_resources, booking_events,
-             conversations, conversation_messages, wa_inbound_events, llm_usage, tool_calls,
+             conversations, conversation_messages, wa_inbound_events, inbound_events, llm_usage, tool_calls,
              knowledge_sources, knowledge_chunks,
              order_settings, order_counters, menu_categories, menu_items, menu_option_groups, menu_options,
              orders, order_items, order_events,
-             calendar_connections, calendar_links, external_busy, booking_calendar_events CASCADE`);
+             calendar_connections, calendar_links, external_busy, booking_calendar_events, channel_connections CASCADE`);
 
   const q = (sql: string, params: unknown[]) => admin.query(sql, params);
   const I = IDS;
@@ -67,6 +67,6 @@ export async function clearBookings(admin: pg.Pool) {
   await admin.query(
     `TRUNCATE customers, bookings, booking_resources, booking_events,
               orders, order_items, order_events, order_counters, booking_calendar_events,
-              conversations, conversation_messages, wa_inbound_events, llm_usage, tool_calls CASCADE`,
+              conversations, conversation_messages, wa_inbound_events, inbound_events, llm_usage, tool_calls CASCADE`,
   );
 }
