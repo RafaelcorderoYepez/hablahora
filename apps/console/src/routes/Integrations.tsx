@@ -23,7 +23,8 @@ import { PageHeader } from "../components/AppShell.js";
 import { Card, Loaded, ReadOnlyNote, useCanEdit } from "../components/common.js";
 import { useBookingModel, useResources, type Resource } from "../booking-model.js";
 import { useI18n, type Locale } from "../i18n.js";
-import { googleCalendarsQuery, googleStatusQuery, instagramStatusQuery, messengerStatusQuery, write } from "../queries.js";
+import { googleCalendarsQuery, googleStatusQuery, instagramStatusQuery, messengerStatusQuery, whatsappStatusQuery, write } from "../queries.js";
+import { WhatsAppSection } from "./WhatsAppCard.js";
 
 const BASE = "/api/merchant/integrations/google";
 const IG_BASE = "/api/merchant/integrations/instagram";
@@ -60,6 +61,8 @@ export function IntegrationsPage({
   const igStatus = instagram.data?.configured ? instagram.data : null;
   const messenger = useQuery(messengerStatusQuery);
   const msgrStatus = messenger.data?.configured ? messenger.data : null;
+  const whatsapp = useQuery(whatsappStatusQuery);
+  const waStatus = whatsapp.data?.configured ? whatsapp.data : null;
   return (
     <>
       <PageHeader title={t.integrations.title} subtitle={t.integrations.subtitle} />
@@ -74,7 +77,8 @@ export function IntegrationsPage({
             {s.configured ? <GoogleSection status={s} /> : null}
             {igStatus ? <InstagramSection sites={igStatus.sites} /> : null}
             {msgrStatus ? <MessengerSection sites={msgrStatus.sites} /> : null}
-            {!s.configured && !igStatus && !msgrStatus && !instagram.isPending && !messenger.isPending ? (
+            {waStatus ? <WhatsAppSection sites={waStatus.sites} /> : null}
+            {!s.configured && !igStatus && !msgrStatus && !waStatus && !instagram.isPending && !messenger.isPending && !whatsapp.isPending ? (
               <p role="status" className="rounded-lg bg-info-bg px-4 py-3 text-sm text-info">
                 {t.integrations.notConfigured}
               </p>

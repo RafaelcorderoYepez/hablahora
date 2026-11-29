@@ -295,6 +295,7 @@ const { app, background } = buildServer({
     google: google?.routes,
     instagramConnect: instagramConnect?.routes,
     messengerConnect: messengerConnect?.routes,
+    whatsappConnect: whatsappOwn ? { connections: whatsappOwn.service, reminders: whatsappOwn.reminders } : undefined,
     channels,
   },
   logger: { level: "info", hooks: monitoring.loggerHooks, serializers: { req: requestSerializer } },

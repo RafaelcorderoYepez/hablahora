@@ -102,6 +102,8 @@ export interface ReminderRow {
   attempts: number;
   skipReason: string | null;
   lastError: string | null;
+  /** inicio de la reserva en la hora local del sitio ("2026-10-15T10:30"), o null si la reserva ya no existe */
+  bookingStart: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -164,6 +166,12 @@ export function buildTemplateParams(a: { name: string | null; service: string; s
     local.toFormat("HH:mm"),
     sanitizeParam(a.site, "-"),
   ];
+}
+
+/** Inicio de una reserva en la hora local del sitio, sin zona ("2026-10-15T10:30"). */
+function localStart(startsAt: Date, timezone: string | null): string {
+  const probe = DateTime.fromJSDate(startsAt, { zone: timezone ?? "UTC" });
+  return (probe.isValid ? probe : DateTime.fromJSDate(startsAt, { zone: "UTC" })).toFormat("yyyy-MM-dd'T'HH:mm");
 }
 
 /** null si se puede escribir ahora (08:00 a 21:00 hora local del sitio); si no, el próximo instante permitido (08:00 local). */
@@ -292,8 +300,12 @@ export class WhatsAppReminderService {
     const limit = Math.max(1, Math.min(opts.limit ?? 50, 200));
     return withTenant(this.o.db, tenantId, async (tx) => {
       const { rows } = await tx.query(
-        `SELECT id, booking_id, location_id, event, state, attempts, skip_reason, last_error, created_at, updated_at
-           FROM booking_reminders WHERE ($1::uuid IS NULL OR location_id = $1) ORDER BY updated_at DESC, id LIMIT $2`,
+        `SELECT r.id, r.booking_id, r.location_id, r.event, r.state, r.attempts, r.skip_reason, r.last_error, r.created_at, r.updated_at,
+                b.starts_at, l.timezone
+           FROM booking_reminders r
+           LEFT JOIN bookings b ON b.id = r.booking_id
+           LEFT JOIN locations l ON l.id = r.location_id
+          WHERE ($1::uuid IS NULL OR r.location_id = $1) ORDER BY r.updated_at DESC, r.id LIMIT $2`,
         [opts.locationId ?? null, limit],
       );
       return rows.map((r) => ({
@@ -305,6 +317,7 @@ export class WhatsAppReminderService {
         attempts: r.attempts,
         skipReason: r.skip_reason,
         lastError: r.last_error,
+        bookingStart: r.starts_at ? localStart(r.starts_at, r.timezone) : null,
         createdAt: r.created_at,
         updatedAt: r.updated_at,
       }));

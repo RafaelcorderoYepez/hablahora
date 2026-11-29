@@ -191,3 +191,128 @@ export const MESSENGER_CALLBACK_REASONS = [
   "provider_error",
 ] as const;
 export type MessengerCallbackReason = (typeof MESSENGER_CALLBACK_REASONS)[number];
+
+// ---------- Integraciones: WhatsApp por sitio (cuenta propia del negocio) ----------
+// Cada sitio conecta SU número con SU app de Meta. El token de acceso y el App Secret nunca salen del servidor; la URL del
+// webhook y el token de verificación solo los devuelve `GET /connection/:locationId/setup`, a administradores y sin caché.
+
+export const WHATSAPP_REMINDER_EVENTS = ["booking_reminder", "booking_confirmed", "booking_cancelled"] as const;
+export const WhatsAppReminderEvent = z.enum(WHATSAPP_REMINDER_EVENTS);
+export type WhatsAppReminderEvent = z.infer<typeof WhatsAppReminderEvent>;
+
+export const WHATSAPP_TEMPLATE_STATUSES = ["unchecked", "approved", "pending", "rejected", "paused", "not_found", "error"] as const;
+export const WhatsAppTemplateStatus = z.enum(WHATSAPP_TEMPLATE_STATUSES);
+export type WhatsAppTemplateStatus = z.infer<typeof WhatsAppTemplateStatus>;
+
+export const WHATSAPP_REMINDER_STATES = ["pending", "sending", "sent", "delivered", "read", "failed", "skipped", "cancelled"] as const;
+export const WhatsAppReminderState = z.enum(WHATSAPP_REMINDER_STATES);
+export type WhatsAppReminderState = z.infer<typeof WhatsAppReminderState>;
+
+/** Formas que valida la API (y el motor): ids de Meta solo con dígitos, nombres y códigos de idioma de plantilla. */
+export const WHATSAPP_ID_RE = /^\d{5,30}$/;
+export const WHATSAPP_TOKEN_RE = /^[\x21-\x7e]{16,1000}$/;
+export const WHATSAPP_SECRET_RE = /^[\x21-\x7e]{16,200}$/;
+export const WHATSAPP_TEMPLATE_NAME_RE = /^[a-z0-9_]{1,255}$/;
+export const WHATSAPP_LANGUAGE_RE = /^[a-z]{2,3}(_[A-Z]{2})?$/;
+/** Idiomas que ofrece la consola (el campo acepta cualquier código con la forma de arriba). */
+export const WHATSAPP_LANGUAGES = ["es", "es_CL", "es_AR", "es_MX", "en", "en_US"] as const;
+/** Horario permitido de envío (hora local del sitio), para los textos de la consola. */
+export const WHATSAPP_SEND_HOURS = { from: "08:00", to: "21:00" } as const;
+/** Orden fijo de los parámetros de las plantillas: {{1}} cliente, {{2}} servicio, {{3}} fecha, {{4}} hora, {{5}} sitio. */
+export const WHATSAPP_TEMPLATE_PARAMS = ["customer", "service", "date", "time", "site"] as const;
+
+export const WhatsAppTemplateSetting = z.object({
+  event: WhatsAppReminderEvent,
+  /** false = aún no se ha guardado nada para este evento */
+  configured: z.boolean(),
+  templateName: z.string(),
+  language: z.string(),
+  enabled: z.boolean(),
+  hoursBefore: z.number().int(),
+  status: WhatsAppTemplateStatus,
+  statusCheckedAt: z.string().nullable(),
+});
+export type WhatsAppTemplateSetting = z.infer<typeof WhatsAppTemplateSetting>;
+
+export const WhatsAppSiteStatus = z.object({
+  locationId: z.uuid(),
+  locationName: z.string(),
+  /** null = el sitio no tiene WhatsApp conectado */
+  connection: z
+    .object({
+      /** 'own' = conexión propia; 'platform' = el número de la plataforma (solo lectura aquí) */
+      mode: z.enum(["own", "platform"]),
+      status: z.enum(["ok", "expired", "error", "disabled"]),
+      displayNumber: z.string().nullable(),
+      verifiedName: z.string().nullable(),
+      /** texto fijo del servidor (la consola lo traduce) */
+      lastError: z.string().nullable(),
+    })
+    .nullable(),
+  templates: z.array(WhatsAppTemplateSetting),
+});
+export type WhatsAppSiteStatus = z.infer<typeof WhatsAppSiteStatus>;
+
+export const WhatsAppStatus = z.discriminatedUnion("configured", [
+  z.object({ configured: z.literal(false) }),
+  z.object({ configured: z.literal(true), sites: z.array(WhatsAppSiteStatus) }),
+]);
+export type WhatsAppStatus = z.infer<typeof WhatsAppStatus>;
+
+export const WhatsAppSiteParams = z.object({ locationId: z.uuid() });
+
+/** Conectar el número de un sitio. Todo se valida contra Meta antes de guardar. */
+export const WhatsAppConnectBody = z.strictObject({
+  phoneNumberId: z.string().trim().regex(WHATSAPP_ID_RE, "Solo dígitos (5 a 30)"),
+  wabaId: z.string().trim().regex(WHATSAPP_ID_RE, "Solo dígitos (5 a 30)"),
+  accessToken: z.string().trim().regex(WHATSAPP_TOKEN_RE, "Token no válido"),
+  appSecret: z.string().trim().regex(WHATSAPP_SECRET_RE, "App Secret no válido"),
+});
+export type WhatsAppConnectBody = z.infer<typeof WhatsAppConnectBody>;
+
+/** La respuesta de conectar: sin ningún secreto (la URL del webhook y su token salen solo por `/setup`). */
+export const WhatsAppConnectResult = z.object({
+  locationId: z.uuid(),
+  displayNumber: z.string().nullable(),
+  verifiedName: z.string().nullable(),
+});
+export type WhatsAppConnectResult = z.infer<typeof WhatsAppConnectResult>;
+
+/** Lo que se pega en la app de Meta del negocio (es un secreto: solo administradores, sin caché). */
+export const WhatsAppSetupInfo = z.object({
+  locationId: z.uuid(),
+  displayNumber: z.string().nullable(),
+  verifiedName: z.string().nullable(),
+  webhookUrl: z.string(),
+  verifyToken: z.string(),
+});
+export type WhatsAppSetupInfo = z.infer<typeof WhatsAppSetupInfo>;
+
+/** Guarda los ajustes de UN evento; lo que no se envía se conserva. */
+export const WhatsAppTemplateBody = z.strictObject({
+  event: WhatsAppReminderEvent,
+  templateName: z.string().trim().regex(WHATSAPP_TEMPLATE_NAME_RE, "Minúsculas, números y guion bajo").optional(),
+  language: z.string().trim().regex(WHATSAPP_LANGUAGE_RE, "Código de idioma no válido").optional(),
+  enabled: z.boolean().optional(),
+  hoursBefore: z.number().int().min(1).max(168).optional(),
+});
+export type WhatsAppTemplateBody = z.infer<typeof WhatsAppTemplateBody>;
+
+export const WhatsAppRemindersQuery = z.object({
+  locationId: z.uuid().optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+});
+
+/** Un aviso reciente: sin teléfono ni nombre del cliente. */
+export const WhatsAppReminderItem = z.object({
+  id: z.uuid(),
+  locationId: z.uuid(),
+  event: WhatsAppReminderEvent,
+  state: WhatsAppReminderState,
+  /** inicio de la reserva en la hora local del sitio ("2026-10-15T10:30") */
+  bookingStart: z.string().nullable(),
+  createdAt: z.string(),
+  /** motivo fijo (clave corta, no texto de Meta): por qué no se envió o por qué falló */
+  reason: z.string().nullable(),
+});
+export type WhatsAppReminderItem = z.infer<typeof WhatsAppReminderItem>;

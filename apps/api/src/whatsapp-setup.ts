@@ -70,3 +70,13 @@ export function createWhatsAppOwn(o: WhatsAppOwnSetupOptions) {
   const reminders = new WhatsAppReminderService({ db: o.db, key: o.config.key, sender, graph, clock: o.clock, log });
   return { service, sender, pipeline, adapter, reminders };
 }
+
+/**
+ * La URL completa del webhook que se pega en la app de Meta: el origen público de la API (el de CONSOLE_URL, que sirve
+ * también `/api`) más el camino con la clave de la conexión. En desarrollo ese origen es localhost: para probar con Meta
+ * hace falta un túnel público y poner su dirección en CONSOLE_URL (o cambiar el dominio a mano al pegarla).
+ */
+export function whatsappWebhookUrl(base: string, webhookPath: string): string {
+  const origin = new URL(base).origin;
+  return `${origin}${webhookPath.startsWith("/") ? "" : "/"}${webhookPath}`;
+}

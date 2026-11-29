@@ -22,6 +22,7 @@ import { instagramRoutes } from "./routes/instagram.js";
 import { messengerRoutes } from "./routes/messenger.js";
 import type { InstagramConnectDeps } from "./routes/instagram-connect.js";
 import type { MessengerConnectDeps } from "./routes/messenger-connect.js";
+import type { WhatsAppConnectDeps } from "./routes/whatsapp-connect.js";
 import { merchantRoutes } from "./routes/merchant.js";
 import { platformRoutes } from "./routes/platform.js";
 import { webChatRoutes } from "./routes/web-chat.js";
@@ -89,6 +90,8 @@ export interface ServerOptions {
     instagramConnect?: InstagramConnectDeps;
     /** Messenger: conexión por sitio desde la consola (apagado si no se indica) */
     messengerConnect?: MessengerConnectDeps;
+    /** WhatsApp por sitio: conexión y plantillas desde la consola (apagado si no se indica) */
+    whatsappConnect?: WhatsAppConnectDeps;
     /** modelo de CLAUDE_MODEL (lo que usa el agente si la plataforma no fija otro) */
     serverModel?: string;
     /** respuestas del equipo por WhatsApp y otros canales (sin él, la consola solo responde en el chat web) */

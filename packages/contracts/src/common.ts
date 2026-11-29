@@ -167,6 +167,16 @@ export const ErrorReason = z.enum([
   "messenger_page_not_found",
   "messenger_account_in_use",
   "messenger_subscribe_failed",
+  // WhatsApp por sitio (cuenta propia)
+  "whatsapp_not_configured",
+  "whatsapp_not_connected",
+  "whatsapp_invalid_token",
+  "whatsapp_number_not_found",
+  "whatsapp_waba_mismatch",
+  "whatsapp_unavailable",
+  "whatsapp_account_in_use",
+  "whatsapp_encryption_unavailable",
+  "whatsapp_check_rate_limited",
 ]);
 export type ErrorReason = z.infer<typeof ErrorReason>;
 

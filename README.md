@@ -193,12 +193,38 @@ POST /api/webhooks/whatsapp/<clave> ──► channel_connection_by_webhook_key(
 - **Registros**: la clave del webhook se enmascara en el registro de acceso (`/api/webhooks/whatsapp/:key`) y la cadena de consulta
   (`hub.verify_token`) no se registra; ningún secreto va en respuestas, logs ni `last_error`.
 
+**Desde la consola (Integraciones → WhatsApp).** La tarjeta aparece si el servidor tiene `INTEGRATIONS_KEY` (y por eso el menú
+Integraciones también). Una fila por sitio; el equipo (`merchant_staff`) ve el estado, las plantillas y los avisos, pero ningún
+formulario ni secreto. El administrador:
+1. **Conecta**: pega el id del número, el id de la cuenta de WhatsApp Business, el token del usuario del sistema y el App Secret
+   (`PUT /api/merchant/integrations/whatsapp/connection/:locationId`). La API valida las formas (ids de solo dígitos, token y secreto de 16
+   a 1000/200 caracteres imprimibles, sin espacios) y luego contra Meta; la respuesta **no trae ningún secreto**. Motivos fijos: 422
+   `whatsapp_invalid_token`, `whatsapp_number_not_found`, `whatsapp_waba_mismatch`; 502 `whatsapp_unavailable`; 409
+   `whatsapp_account_in_use` (sin decir de quién) y `whatsapp_encryption_unavailable`; 404 si el sitio no es del negocio.
+2. **Ve los datos del webhook** (`GET .../connection/:locationId/setup`, solo administradores, `Cache-Control: no-store`): es la **única**
+   ruta que devuelve la URL con la clave y el token de verificación. La URL se arma con el origen de `CONSOLE_URL` (la API sirve también
+   `/api`): en desarrollo es `localhost`, así que para probar con Meta hace falta un túnel público, poner su dirección en `CONSOLE_URL` (o
+   cambiar el dominio a mano al pegarla). En la app de Meta: WhatsApp → Configuración → Webhook: pegar la URL y el token, verificar y
+   suscribir el campo `messages`. La consola pide estos datos solo al abrirlos y no los guarda en su caché.
+3. **Regenera la clave** (`POST .../rotate-webhook`, con confirmación): la URL y el token anteriores dejan de funcionar al instante; hay que
+   pegar los nuevos en Meta.
+4. **Desconecta** (`DELETE .../connection/:locationId`, con confirmación): borra la conexión (token, secreto y clave), la URL deja de
+   funcionar y los avisos del sitio quedan desactivados.
+5. **Plantillas y recordatorios** (sitio conectado): por evento, interruptor, nombre, idioma (`es`, `es_CL`, `es_AR`, `es_MX`, `en`,
+   `en_US`) y, en el recordatorio, las horas antes (`PUT .../templates/:locationId`, un evento por llamada; activar exige conexión propia).
+   "Verificar plantillas ahora" (`POST .../templates/:locationId/check`) consulta a Meta, con límite de una vez cada 30 s por sitio (429
+   `whatsapp_check_rate_limited`). Cada fila muestra el texto sugerido para crear la plantilla en Meta (categoría *Utilidad*) con el orden
+   fijo de parámetros `{{1}}` cliente, `{{2}}` servicio, `{{3}}` fecha, `{{4}}` hora, `{{5}}` sitio, y las notas de costos (los factura Meta),
+   consentimiento, BAJA y horario de 08:00 a 21:00 locales.
+6. **Avisos recientes** (`GET .../reminders?locationId&limit`, 1 a 100): evento, estado, cita en hora local del sitio, fecha y un motivo fijo
+   (clave corta que la consola traduce; nunca texto de Meta). Sin teléfonos ni nombres de clientes.
+
 Límites conocidos: el App Secret no se puede comprobar contra Meta al conectar (uno equivocado se nota en el primer webhook: 401);
 el token del usuario del sistema es permanente y HablaHora no lo renueva; una clave de webhook filtrada solo permite probar firmas
-(sin el secreto no se procesa nada) y se cambia con `rotateWebhook`; los límites en memoria suponen un solo proceso; los estados de
-entrega que Meta manda al webhook actualizan los avisos por plantilla (ver "Recordatorios y avisos por plantilla"). Lo que sigue: **fase 3**, la API `/api/merchant/integrations/whatsapp/*` y la tarjeta WhatsApp en
-Integraciones de la consola (hoy `WhatsAppConnectionService` no tiene rutas ni pantalla). Guía de Meta (cuenta, número, usuario del
-sistema, callback y campo `messages`) en la fase de cierre.
+(sin el secreto no se procesa nada) y se cambia con "Regenerar clave"; los límites (incluido el de verificar plantillas) están en memoria y
+suponen un solo proceso; un sitio con el número de la plataforma (camino global) se ve en la tarjeta pero no se administra desde ella. Los
+estados de entrega que Meta manda al webhook actualizan los avisos por plantilla (ver abajo). Guía de Meta completa (cuenta, número, usuario
+del sistema) en la fase de cierre.
 
 ### Recordatorios y avisos por plantilla (WhatsApp)
 

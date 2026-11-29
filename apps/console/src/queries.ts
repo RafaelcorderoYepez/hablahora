@@ -22,6 +22,8 @@ import type {
   GoogleStatus,
   InstagramStatus,
   MessengerStatus,
+  WhatsAppReminderItem,
+  WhatsAppStatus,
   Hours,
   InvitationInfo,
   KnowledgeDetail,
@@ -149,6 +151,21 @@ export const messengerStatusQuery = queryOptions({
   queryKey: ["messenger", "status"],
   queryFn: () => api<MessengerStatus>("/api/merchant/integrations/messenger/status"),
   staleTime: 30_000,
+  retry: false,
+});
+// ---------- integraciones: WhatsApp por sitio (cuenta propia) ----------
+
+/** Conexión y plantillas de cada sitio (lo lee todo el equipo; sin la función en el servidor, `configured: false`). El menú usa esta misma consulta. */
+export const whatsappStatusQuery = queryOptions({
+  queryKey: ["whatsapp", "status"],
+  queryFn: () => api<WhatsAppStatus>("/api/merchant/integrations/whatsapp/status"),
+  staleTime: 30_000,
+  retry: false,
+});
+/** Últimos avisos por plantilla (sin datos del cliente). */
+export const whatsappRemindersQuery = queryOptions({
+  queryKey: ["whatsapp", "reminders"],
+  queryFn: () => api<WhatsAppReminderItem[]>("/api/merchant/integrations/whatsapp/reminders?limit=20"),
   retry: false,
 });
 /** Calendarios de la cuenta conectada: solo se piden cuando el administrador los pide. */
