@@ -130,7 +130,7 @@ export function VehicleImport({ canEdit }: { canEdit: boolean }) {
             accept=".csv,text/csv,text/plain"
             disabled={!canEdit}
             aria-invalid={!!fileError}
-            className="text-sm"
+            className="w-full cursor-pointer rounded-md border border-dashed border-[var(--ui-line)] p-2 text-sm file:mr-3 file:cursor-pointer file:rounded-md file:border file:border-[var(--ui-accent)] file:bg-[var(--ui-accent)] file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-white hover:bg-[var(--ui-mist)] disabled:cursor-not-allowed disabled:opacity-50"
             onChange={(e) => void pick(e.target.files?.[0])}
           />
         </Field>

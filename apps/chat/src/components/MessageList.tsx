@@ -1,5 +1,5 @@
 import { cn } from "@hablahora/ui";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import type { Messages } from "../i18n.js";
 import type { ChatMessage } from "../useChat.js";
 
@@ -55,6 +55,41 @@ export function MessageList(props: {
   );
 }
 
+const URL_RE = /https:\/\/[^\s<>"'()]+/g;
+
+/** Texto con los enlaces https como enlaces de verdad; solo https, sin usuario ni clave. Lo demás es texto plano. */
+const IMAGE_PATH = /\.(?:jpe?g|png|webp|gif|avif)$/i;
+
+/** Las direcciones de imagen se muestran como "Foto 1", "Foto 2"... (numeradas dentro del mensaje); el resto, con su dirección. */
+export function linkify(text: string, photoLabel = "Foto"): ReactNode[] {
+  const out: ReactNode[] = [];
+  let last = 0;
+  let photos = 0;
+  for (const m of text.matchAll(URL_RE)) {
+    const start = m.index ?? 0;
+    // la puntuación final de la frase no es parte del enlace
+    const raw = m[0].replace(/[.,;:!?]+$/, "");
+    let ok = false;
+    try {
+      const u = new URL(raw);
+      ok = u.protocol === "https:" && !u.username && !u.password && u.hostname.includes(".");
+    } catch {
+      ok = false;
+    }
+    if (!ok) continue;
+    const isPhoto = IMAGE_PATH.test(new URL(raw).pathname);
+    if (start > last) out.push(text.slice(last, start));
+    out.push(
+      <a key={start} href={raw} title={raw} target="_blank" rel="noopener noreferrer nofollow" className="underline underline-offset-2 break-all font-medium">
+        {isPhoto ? `${photoLabel} ${++photos}` : raw}
+      </a>,
+    );
+    last = start + raw.length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+
 function Bubble(props: { role: ChatMessage["role"]; failed?: boolean; t: Messages; children: string }) {
   const mine = props.role === "customer";
   return (
@@ -68,7 +103,7 @@ function Bubble(props: { role: ChatMessage["role"]; failed?: boolean; t: Message
           props.failed && "opacity-60",
         )}
       >
-        {props.children}
+        {mine ? props.children : linkify(props.children, props.t.photo)}
       </p>
       {props.failed ? <span className="px-1 text-[0.7rem] text-danger">{props.t.notSent}</span> : null}
     </div>
