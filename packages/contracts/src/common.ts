@@ -145,6 +145,17 @@ export const ErrorReason = z.enum([
   "contact_required",
   "cancel_reason_required",
   "requested_time_invalid",
+  // inventario de vehículos
+  "vehicles_disabled",
+  "vehicle_not_found",
+  "vehicle_duplicate_stock",
+  "vehicle_invalid",
+  "vehicle_invalid_transition",
+  "vehicle_not_deletable",
+  "vehicle_limit_reached",
+  "csv_too_large",
+  "csv_too_many_rows",
+  "csv_invalid",
   // Google Calendar
   "google_not_configured",
   "google_not_connected",
@@ -209,7 +220,7 @@ export const HiddenPages = z
   .refine((a) => new Set(a).size === a.length, "Páginas repetidas");
 
 /** Módulos de un negocio (tenants.modules y business_types.modules). */
-export const MODULE_KEYS = ["booking", "orders"] as const;
+export const MODULE_KEYS = ["booking", "orders", "vehicles"] as const;
 export const ModuleKey = z.enum(MODULE_KEYS);
 export type ModuleKey = z.infer<typeof ModuleKey>;
 /** Lista de módulos de un rubro o negocio: no vacía y sin repetidos. */

@@ -93,6 +93,8 @@ export * as platform from "./platform/index.js";
 export * as knowledge from "./knowledge/index.js";
 export { KnowledgeService, KnowledgeError, type KnowledgeServiceOptions } from "./knowledge/index.js";
 export * as orders from "./orders/index.js";
+export * as vehicles from "./vehicles/index.js";
+export { VehicleService, type VehicleSearchOutcome, type VehicleLookupOutcome, type VehicleAvailability } from "./vehicles/index.js";
 export { OrderService, type OrderChange, type OrderResult, type QuoteResult, type MerchantScope as OrderScope } from "./orders/index.js";
 export * from "./integrations/index.js";
 export * from "./channels/index.js";

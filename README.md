@@ -1156,6 +1156,37 @@ de `docs/ROADMAP.md` por decisión del dueño del producto.
   toma el pedido y el salón no ve Pedidos ni Menú. Con un modelo simulado no se mide el criterio del
   modelo real (p. ej. ante un nombre de producto malicioso): se prueba por dónde entra ese texto y lo que el motor valida.
 
+## Inventario de vehículos (automotora)
+
+Módulo `vehicles` (`tenants.modules`, como Pedidos): lo enciende la plataforma o el rubro **Automotora** (dato de la migración 0030: modelo `staff`, asesores, servicios "Visita con un asesor" y "Prueba de manejo" sin precio, instrucciones del agente que prohíben prometer financiamiento, descuentos o aprobaciones). Sin el módulo todo queda idéntico a hoy. Esta fase cubre datos y motor (`packages/core/src/vehicles`, `VehicleService`); las herramientas del agente y la consola van en las siguientes.
+
+**Modelo de datos** (RLS forzado, migración 0030)
+- `vehicles`: una fila por unidad, del negocio completo (todas las sucursales); `location_id` es la sucursal donde está. Código de stock único por negocio sin distinguir mayúsculas. Marca, modelo, versión, año (1950-2100), condición (`new`/`used`), carrocería, combustible, transmisión, kilometraje (obligatorio en un usado), color, precio (entero en la unidad mínima de la moneda; `NULL` = "consultar"), nota de precio, descripción es/en, hasta 10 fotos y estado. `brand_norm`, `model_norm` y `search_norm` (sin acentos, minúsculas) los mantiene el motor para buscar.
+- `vehicle_settings` (una fila por negocio; sin fila = apagado): `enabled`, `show_prices` y aviso de precio es/en (hasta 400 caracteres).
+- Tope: 2000 unidades por negocio (`vehicle_limit_reached`).
+
+**Estados** (`VEHICLE_TRANSITIONS` en contracts, única fuente): `available` puede pasar a `reserved`, `sold` y `hidden`; `reserved` a `available`, `sold` y `hidden`; `sold` a `available` (corrección) y `hidden`; `hidden` a `available`. Pasar a `sold` guarda `sold_at` y salir de vendido lo borra. Solo se borra una unidad oculta o vendida. El agente solo ve las `available`.
+
+**Búsqueda** (`VehicleService.search`): filtros marca, modelo (por prefijo), condición, carrocería, combustible, transmisión, rango de precio, rango de año, kilometraje máximo (un nuevo sin kilometraje cumple), sucursal, y texto libre (todas las palabras, como prefijo de palabra sobre el texto normalizado; ignora "una", "de", etc. y tolera género y plural: "usada" encuentra "usado"). Un tope de precio deja fuera lo que está en "consultar". Orden estable: precio ascendente (sin precio al final), año más nuevo, id. Máximo 8 resultados (5 por defecto) y el total que cumple. Los términos siempre viajan como parámetros y solo con letras y dígitos: nada de la pregunta es SQL ni operador.
+
+**Precios**: el negocio decide si se muestran (`show_prices`). Apagado, la búsqueda devuelve precio y nota en `null` (el filtro por precio sigue usando el valor real). El resultado trae el aviso de precio y la moneda para que el agente los repita siempre; el modelo nunca da ni cambia un monto.
+
+**CSV** (`previewCsv`, `applyCsv`, `exportCsv`; sin archivos guardados, el texto es un dato):
+```
+codigo;marca;modelo;version;ano;condicion;carroceria;combustible;transmision;kilometraje;color;precio;nota_precio;sucursal;fotos;descripcion
+A-101;Toyota;Corolla;XLi;2020;usado;sedán;bencina;automática;45.000;Blanco;12.990.000;precio contado;Santiago;https://cdn.ejemplo.cl/1.jpg | https://cdn.ejemplo.cl/2.jpg;Único dueño
+```
+- Separador `,` o `;` (se detecta), BOM, comillas con `""` y saltos de línea dentro de comillas. Títulos sin distinguir mayúsculas ni acentos, en español o inglés: `codigo|stock|stock_code`, `marca|brand`, `modelo|model`, `version`, `ano|año|year`, `condicion|estado|condition` (nuevo/usado/new/used), `carroceria|tipo|body_type`, `combustible|fuel`, `transmision|transmission`, `kilometraje|km|mileage`, `color`, `precio|price`, `nota_precio|price_note`, `sucursal|site|location` (nombre del sitio o su nombre público), `fotos|photos` (separadas por `|` o espacios), `descripcion|description`, `descripcion_en`. Solo `codigo` es obligatoria en el archivo; columnas desconocidas se ignoran y se informan.
+- Precios: `12990000`, `12.990.000`, `12,990,000` o `$12.990.000` (CLP); en USD `18,500.50` o `18.500,50` pasan a centavos.
+- Una fila con un código ya existente (sin distinguir mayúsculas) **actualiza** esa unidad: las columnas presentes se aplican (una celda vacía en una columna opcional la borra; en una obligatoria la deja como estaba) y lo demás no cambia, incluidos el estado y la sucursal. Si no, **crea**; entonces marca, modelo, año, condición, carrocería, combustible y transmisión son obligatorios. Sin columna de sucursal se usa el único sitio del negocio; con varios sitios debe indicarse.
+- Vista previa (`VehicleCsvPreview`): total, válidas, a crear, a actualizar y errores `{ row, field, message }` (la fila 1 es la de títulos, como en una planilla). Aplicar es en una sola transacción: `all_or_nothing` no guarda nada si hay un error y `valid_only` guarda las filas buenas. Códigos repetidos en el archivo y el tope de 2000 unidades se marcan como error de fila.
+- Límites: 2 MB, 2000 filas, 60 columnas, 2000 caracteres por celda; binario o comillas sin cerrar rechazan el archivo (`csv_too_large`, `csv_too_many_rows`, `csv_invalid`).
+- Exportación: UTF-8 con BOM, `;` y `\r\n`; una celda que empieza con `=`, `+`, `-`, `@`, tabulación o retorno lleva un `'` delante (la importación lo quita), así que lo exportado se vuelve a importar igual (no incluye el estado).
+
+**Seguridad**: fotos solo con enlace `https://` (sin usuario ni clave, con dominio; nada de IP, localhost ni dominios internos; hasta 500 caracteres); el servidor nunca las descarga ni las aloja. La descripción es dato del negocio, no instrucción. No se guarda patente ni datos de personas. Las escrituras de un negocio se serializan con un candado de aviso.
+
+**No incluido**: Excel (`.xlsx`, pediría una librería), subida de fotos, historial de precios, reserva de la unidad en una prueba de manejo (una prueba es una cita con un asesor), taller, interesados y financiamiento.
+
 ## Google Calendar (espejo y bloqueos)
 
 Cada negocio puede conectar **una cuenta de Google** y vincular cada recurso (profesional, mesa o habitación) a **un

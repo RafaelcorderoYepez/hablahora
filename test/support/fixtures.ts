@@ -23,7 +23,7 @@ export async function seed(admin: pg.Pool) {
              conversations, conversation_messages, wa_inbound_events, inbound_events, llm_usage, tool_calls,
              knowledge_sources, knowledge_chunks,
              order_settings, order_counters, menu_categories, menu_items, menu_option_groups, menu_options,
-             orders, order_items, order_events,
+             orders, order_items, order_events, vehicles, vehicle_settings,
              calendar_connections, calendar_links, external_busy, booking_calendar_events, channel_connections,
              whatsapp_template_settings, booking_reminders CASCADE`);
 

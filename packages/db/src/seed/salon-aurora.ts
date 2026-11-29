@@ -147,6 +147,8 @@ async function clear(tx: pg.PoolClient, tenantId: string) {
   // en orden: primero lo que referencia a lo demás
   for (const table of [
     "support_access_log",
+    "vehicles",
+    "vehicle_settings",
     "order_events",
     "order_items",
     "orders",
