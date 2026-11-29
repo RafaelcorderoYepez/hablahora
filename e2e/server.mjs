@@ -9,7 +9,7 @@ import { createServer } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
-import { AgentRunner, BookingService, ChannelConnectionService, ChannelDelivery, KnowledgeService, MemoryEmailSender, OrderService, WebChatProcessor } from "@hablahora/core";
+import { AgentRunner, BookingService, ChannelConnectionService, ChannelDelivery, KnowledgeService, MemoryEmailSender, OrderService, WebChatProcessor, WhatsAppGraphClient, WhatsAppReminderService } from "@hablahora/core";
 import { migrate, seedAuroraNorte, seedSalonAurora, AURORA } from "@hablahora/db";
 import { createAuth } from "../apps/api/dist/auth.js";
 import { createBusiness } from "../apps/api/dist/business-create.js";
@@ -19,6 +19,8 @@ import { createGoogle } from "../apps/api/dist/google-setup.js";
 import { createInstagram, createInstagramConnect } from "../apps/api/dist/instagram-setup.js";
 import { createMessenger, createMessengerConnect } from "../apps/api/dist/messenger-setup.js";
 import { buildServer } from "../apps/api/dist/server.js";
+import { dbWhatsAppDue, startWhatsAppJob } from "../apps/api/dist/whatsapp-jobs.js";
+import { createWhatsAppOwn } from "../apps/api/dist/whatsapp-setup.js";
 import { startFakeGoogle } from "./fake-google.mjs";
 import { startFakeMeta } from "./fake-meta.mjs";
 import { fichaRule } from "./ficha-rule.mjs";
@@ -31,6 +33,7 @@ export const E2E_FIXTURE_PORT = Number(process.env.E2E_FIXTURE_PORT ?? 4320); //
 export const E2E_GOOGLE_PORT = Number(process.env.E2E_GOOGLE_PORT ?? 4321); // Google Calendar falso (e2e/fake-google.mjs)
 export const E2E_META_PORT = Number(process.env.E2E_META_PORT ?? 4322); // Meta / Instagram falso (e2e/fake-meta.mjs)
 const META_APP_SECRET = "e2e-meta-app-secret"; // el que firma los webhooks que entrega el Meta falso
+const WHATSAPP_TICK_MS = Number(process.env.E2E_WHATSAPP_TICK_MS ?? 2000); // el trabajo de recordatorios de WhatsApp corre seguido en el e2e (en producción, WHATSAPP_TICK_MS solo fuera de un entorno desplegado)
 const CALENDAR_TICK_MS = Number(process.env.E2E_CALENDAR_TICK_MS ?? 2000); // el trabajo de calendario corre seguido en el e2e
 const PG_PORT = Number(process.env.E2E_PG_PORT ?? 54339); // distinto del de Vitest (54329); configurable para correr dos ramas a la vez
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -252,7 +255,7 @@ const runner = new AgentRunner({ db, bookings: new BookingService(db), knowledge
 // a la API. Como con Google, el e2e arma las piezas directamente (no pasa por loadConfig): las URL del falso solo existen
 // aquí, nunca en un entorno desplegado. La renovación periódica de tokens no corre en el e2e (la cubren los tests de integración).
 const metaBase = `http://127.0.0.1:${E2E_META_PORT}`;
-const fakeMeta = await startFakeMeta({ port: E2E_META_PORT, appSecret: META_APP_SECRET, webhookUrl: `http://127.0.0.1:${E2E_PORT}/api/webhooks/instagram`, messengerWebhookUrl: `http://127.0.0.1:${E2E_PORT}/api/webhooks/messenger` });
+const fakeMeta = await startFakeMeta({ port: E2E_META_PORT, appSecret: META_APP_SECRET, webhookUrl: `http://127.0.0.1:${E2E_PORT}/api/webhooks/instagram`, messengerWebhookUrl: `http://127.0.0.1:${E2E_PORT}/api/webhooks/messenger`, apiBase: `http://127.0.0.1:${E2E_PORT}` });
 const integrationsKey = Buffer.alloc(32, 7).toString("base64");
 const channelConnections = new ChannelConnectionService(db, integrationsKey);
 const instagram = createInstagram({
@@ -268,6 +271,25 @@ const messenger = createMessenger({
   runner,
   connections: channelConnections,
   config: { appSecret: META_APP_SECRET, verifyToken: "e2e-verify-token", graphBase: metaBase },
+  log: { info() {}, warn() {}, error: console.error },
+});
+// WhatsApp por sitio (cuenta propia del negocio): el mismo Meta falso hace de WhatsApp Cloud API y entrega webhooks firmados
+// con el App Secret de la conexión. Los recordatorios usan el reloj del Meta falso (/__test/clock): así el test fija "ahora"
+// cerca de la hora de la reserva y el horario de descanso (08:00 a 21:00, hora del sitio) no depende de cuándo corra el e2e.
+// El reloj solo lo usan los recordatorios y su trabajo: el resto (conversaciones, consentimiento, ventanas) sigue con el real.
+const whatsappOwn = createWhatsAppOwn({
+  db,
+  runner,
+  connections: channelConnections,
+  config: { key: integrationsKey, graphVersion: "v23.0", graphBase: metaBase },
+  log: { info() {}, warn() {}, error: console.error },
+});
+const waReminders = new WhatsAppReminderService({
+  db,
+  key: integrationsKey,
+  sender: whatsappOwn.sender,
+  graph: new WhatsAppGraphClient({ graphVersion: "v23.0", graphBase: metaBase }),
+  clock: fakeMeta.now,
   log: { info() {}, warn() {}, error: console.error },
 });
 const instagramConnect = createInstagramConnect({
@@ -296,10 +318,11 @@ const messengerConnect = createMessengerConnect({
   },
 });
 const { app, background } = buildServer({
+  whatsappOwn: { connections: whatsappOwn.service, pipeline: whatsappOwn.pipeline, sender: whatsappOwn.sender, reminders: waReminders },
   instagram,
   messenger,
   webChat: new WebChatProcessor({ db, runner, log: { info() {}, warn() {}, error: console.error } }),
-  auth: { auth, authDb, db, trustedOrigins: [consoleURL], chatPublicURL: `http://${chatHost}`, consoleURL, knowledge, google: google.routes, instagramConnect: instagramConnect.routes, messengerConnect: messengerConnect.routes, channels: new ChannelDelivery([instagram.adapter, messenger.adapter], integrationsKey) },
+  auth: { auth, authDb, db, trustedOrigins: [consoleURL], chatPublicURL: `http://${chatHost}`, consoleURL, knowledge, google: google.routes, instagramConnect: instagramConnect.routes, messengerConnect: messengerConnect.routes, whatsappConnect: { connections: whatsappOwn.service, reminders: waReminders }, channels: new ChannelDelivery([whatsappOwn.adapter, instagram.adapter, messenger.adapter], integrationsKey) },
   web: {
     hsts: false,
     connectSrc: [],
@@ -316,11 +339,20 @@ const calendarJob = startCalendarJob({
   background,
   intervalMs: CALENDAR_TICK_MS,
 });
+const whatsappJob = startWhatsAppJob({
+  reminders: waReminders,
+  ...dbWhatsAppDue(db),
+  clock: fakeMeta.now,
+  log: { error: (err, message) => console.error(message, err) },
+  background,
+  intervalMs: WHATSAPP_TICK_MS,
+});
 await app.listen({ port: E2E_PORT, host: "127.0.0.1" });
 console.info(`E2E listo: consola ${consoleURL} · chat http://${chatHost}`);
 
 const stop = async () => {
   calendarJob.stop();
+  whatsappJob.stop();
   await fakeGoogle.close();
   await fakeMeta.close();
   await app.close();

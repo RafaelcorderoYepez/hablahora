@@ -6,6 +6,11 @@
 // También hace de Facebook para Messenger: diálogo de Facebook Login, canje del código, token de larga duración,
 // /me/accounts con DOS páginas (cada una con su token), suscripción de webhooks y envío por página. El estado de
 // Facebook va aparte del de Instagram (`fbSubscribed`, `kind` de cada envío) para poder probar que no se cruzan.
+// También hace de WhatsApp Cloud API para WhatsApp por sitio (un número, una cuenta de WhatsApp Business y un token de
+// usuario del sistema fijos, `FAKE_WA`): lee el número, lista los números de la cuenta, consulta plantillas
+// (`/__test/wa-template` fija su estado), recibe los envíos (texto y plantilla, con su cabecera Authorization, en
+// `waSent`, aparte de los de Instagram y Messenger) y entrega webhooks de WhatsApp firmados con el App Secret que se le
+// indique (`/__test/wa-webhook`). Además lleva el reloj de los recordatorios (`/__test/clock`): solo existe en el e2e.
 import { createHmac } from "node:crypto";
 import { createServer } from "node:http";
 
@@ -17,7 +22,17 @@ export const FAKE_FB_PAGES = [
   { id: "100000000000012", name: "Trattoria Norte (página)", token: "e2e-pagetoken-norte" },
 ];
 
-export async function startFakeMeta({ port, appSecret, webhookUrl, messengerWebhookUrl }) {
+/** El número de WhatsApp Business que la Graph API falsa conoce, con su token de usuario del sistema y su App Secret. */
+export const FAKE_WA = {
+  phoneNumberId: "109999999990001",
+  wabaId: "209999999990001",
+  displayNumber: "+56 2 2999 0001",
+  verifiedName: "Trattoria E2E (WhatsApp)",
+  token: "EAAe2e-wa-system-user-token-0123456789",
+  appSecret: "e2e-wa-app-secret-0123456789abcdef",
+};
+
+export async function startFakeMeta({ port, appSecret, webhookUrl, messengerWebhookUrl, apiBase }) {
   /** token -> cuenta */
   const tokens = new Map();
   let seq = 0;
@@ -27,6 +42,10 @@ export async function startFakeMeta({ port, appSecret, webhookUrl, messengerWebh
   /** Facebook: tokens de usuario (corto y largo) y páginas suscritas */
   const fbUserTokens = new Set();
   let fbSubscribed = new Set();
+  /** WhatsApp: envíos recibidos, estados de plantillas ("nombre:idioma" -> estado de Meta) y el desfase del reloj de los recordatorios */
+  let waSent = [];
+  let waTemplates = new Map();
+  let clockOffsetMs = 0;
   const pageToken = (t) => FAKE_FB_PAGES.find((p) => p.token === t);
 
   const reset = () => {
@@ -36,7 +55,12 @@ export async function startFakeMeta({ port, appSecret, webhookUrl, messengerWebh
     lastLong = null;
     sent = [];
     subscribed = new Set();
+    waSent = [];
+    waTemplates = new Map();
+    clockOffsetMs = 0;
   };
+  /** el "ahora" de los recordatorios: el real más el desfase que fija el test (para no depender de la hora a la que corre) */
+  const now = () => new Date(Date.now() + clockOffsetMs);
 
   const send = (res, status, body, type = "application/json") => {
     res.writeHead(status, { "content-type": type });
@@ -113,6 +137,50 @@ export async function startFakeMeta({ port, appSecret, webhookUrl, messengerWebh
         }
       }
 
+      // ---------- WhatsApp (Cloud API) ----------
+      {
+        const waOk = bearer(req) === FAKE_WA.token;
+        const badToken = () => send(res, 401, { error: { message: "Invalid OAuth access token", type: "OAuthException", code: 190 } });
+        const unknown = () => send(res, 400, { error: { message: "Unsupported get request", type: "GraphMethodException", code: 100 } });
+        const waMsg = /^\/(\d+)\/messages$/.exec(path);
+        if (waMsg && method === "POST") {
+          const authorization = req.headers.authorization ?? null;
+          const raw = await readRaw(req);
+          const body = JSON.parse(raw || "{}");
+          if (body.messaging_product === "whatsapp") {
+            if (!waOk) return badToken();
+            if (waMsg[1] !== FAKE_WA.phoneNumberId) return unknown();
+            // acuse de lectura: se acepta sin registrarlo
+            if (body.status === "read") return send(res, 200, { success: true });
+            const wamid = `wamid.e2e.${++seq}`;
+            waSent.push({ phoneNumberId: waMsg[1], to: body.to, type: body.type, text: body.text?.body, template: body.template, authorization, wamid });
+            return send(res, 200, { messaging_product: "whatsapp", contacts: [{ input: body.to, wa_id: body.to }], messages: [{ id: wamid }] });
+          }
+          // no era de WhatsApp: sigue al envío de Instagram o Messenger (el cuerpo ya se leyó)
+          req.rawBody = raw;
+        }
+        const waPhones = /^\/(\d+)\/phone_numbers$/.exec(path);
+        if (waPhones && method === "GET") {
+          if (!waOk) return badToken();
+          if (waPhones[1] !== FAKE_WA.wabaId) return unknown();
+          return send(res, 200, { data: [{ id: FAKE_WA.phoneNumberId }], paging: { cursors: { before: "0", after: "1" } } });
+        }
+        const waTpl = /^\/(\d+)\/message_templates$/.exec(path);
+        if (waTpl && method === "GET") {
+          if (!waOk) return badToken();
+          if (waTpl[1] !== FAKE_WA.wabaId) return unknown();
+          const name = q.get("name");
+          const data = [...waTemplates.entries()].filter(([k]) => k.split(":")[0] === name).map(([k, status]) => ({ name, language: k.split(":")[1], status, category: "UTILITY" }));
+          return send(res, 200, { data });
+        }
+        const waNumber = /^\/(\d+)$/.exec(path);
+        if (waNumber && method === "GET") {
+          if (!waOk) return badToken();
+          if (waNumber[1] !== FAKE_WA.phoneNumberId) return unknown();
+          return send(res, 200, { id: FAKE_WA.phoneNumberId, display_phone_number: FAKE_WA.displayNumber, verified_name: FAKE_WA.verifiedName, quality_rating: "GREEN" });
+        }
+      }
+
       // ---------- Instagram ----------
       // pantalla de consentimiento: un enlace "Permitir" que vuelve a la API con code y state
       if (path === "/oauth/authorize" && method === "GET") {
@@ -168,7 +236,7 @@ export async function startFakeMeta({ port, appSecret, webhookUrl, messengerWebh
       const msg = /\/([^/]+)\/messages$/.exec(path);
       if (msg && method === "POST") {
         const authorization = req.headers.authorization ?? null;
-        const body = JSON.parse((await readRaw(req)) || "{}");
+        const body = JSON.parse(req.rawBody ?? ((await readRaw(req)) || "{}"));
         if (!tokens.has(bearer(req))) return send(res, 401, { error: { message: "token inválido", code: 190 } });
         sent.push({ kind: "instagram", account: msg[1], recipient: body.recipient?.id, text: body.message?.text, authorization });
         return send(res, 200, { recipient_id: body.recipient?.id, message_id: `m.out.${++seq}` });
@@ -179,7 +247,32 @@ export async function startFakeMeta({ port, appSecret, webhookUrl, messengerWebh
         reset();
         return send(res, 200, {});
       }
-      if (path === "/__test/state" && method === "GET") return send(res, 200, { sent, subscribed: [...subscribed], fbSubscribed: [...fbSubscribed], pages: FAKE_FB_PAGES, lastLongToken: lastLong, account: FAKE_IG_ACCOUNT });
+      if (path === "/__test/state" && method === "GET") return send(res, 200, { sent, subscribed: [...subscribed], fbSubscribed: [...fbSubscribed], pages: FAKE_FB_PAGES, lastLongToken: lastLong, account: FAKE_IG_ACCOUNT, waSent, clock: now().toISOString() });
+      // WhatsApp: estado de una plantilla en Meta { name, language, status: "APPROVED" | "PENDING" | ... } (sin status la quita)
+      if (path === "/__test/wa-template" && method === "POST") {
+        const b = JSON.parse((await readRaw(req)) || "{}");
+        const k = `${b.name}:${b.language}`;
+        if (b.status) waTemplates.set(k, b.status);
+        else waTemplates.delete(k);
+        return send(res, 200, {});
+      }
+      // el reloj de los recordatorios: { now: ISO } fija el "ahora" (sigue corriendo); { now: null } vuelve al real
+      if (path === "/__test/clock" && method === "POST") {
+        const b = JSON.parse((await readRaw(req)) || "{}");
+        clockOffsetMs = b.now ? new Date(b.now).getTime() - Date.now() : 0;
+        return send(res, 200, { now: now().toISOString() });
+      }
+      // entrega un webhook de WhatsApp a la API en un camino dado: { path, payload, secret?, signature?: "ok" | "bad" | "none" }.
+      // Se firma con el App Secret que se indique (el de la conexión); "bad" firma con otro; "none" no firma.
+      if (path === "/__test/wa-webhook" && method === "POST") {
+        const b = JSON.parse((await readRaw(req)) || "{}");
+        const raw = JSON.stringify(b.payload);
+        const headers = { "content-type": "application/json" };
+        if (b.signature === "bad") headers["x-hub-signature-256"] = sign(raw, "otro-secreto");
+        else if (b.signature !== "none") headers["x-hub-signature-256"] = sign(raw, b.secret ?? FAKE_WA.appSecret);
+        const r = await fetch(`${apiBase}${b.path}`, { method: "POST", headers, body: raw });
+        return send(res, 200, { status: r.status });
+      }
       // entrega un webhook a la API: { payload, signature?: "ok" (por defecto) | "bad" | "none", target?: "instagram" (por defecto) | "messenger" }
       if (path === "/__test/webhook" && method === "POST") {
         const b = JSON.parse((await readRaw(req)) || "{}");
@@ -197,5 +290,5 @@ export async function startFakeMeta({ port, appSecret, webhookUrl, messengerWebh
     }
   });
   await new Promise((ok) => server.listen(port, "127.0.0.1", ok));
-  return { server, port, close: () => new Promise((ok) => server.close(ok)) };
+  return { server, port, now, close: () => new Promise((ok) => server.close(ok)) };
 }
