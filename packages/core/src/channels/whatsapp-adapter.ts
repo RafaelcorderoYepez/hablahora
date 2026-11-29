@@ -4,8 +4,8 @@ import type { ChannelAccount, ChannelAdapter, ChannelInboundMessage } from "./ad
 
 /**
  * WhatsApp sobre el adaptador común: envuelve lo que ya existía (`parseWebhook`, `verifySignature`,
- * `splitForWhatsApp`, el emisor) sin cambiar su comportamiento. El emisor resuelve su propio token por número
- * (el del sitio si lo hay, si no el global), así que `account.token` no se usa aquí.
+ * `splitForWhatsApp`, el emisor) sin cambiar su comportamiento. Con `account.token` (la conexión del sitio) envía
+ * con ese token; sin él, el emisor resuelve el suyo por número (el del sitio si lo hay, si no el global del entorno).
  */
 export class WhatsAppAdapter implements ChannelAdapter {
   readonly provider = "whatsapp" as const;
@@ -44,10 +44,10 @@ export class WhatsAppAdapter implements ChannelAdapter {
   }
 
   send(account: ChannelAccount, recipientId: string, text: string): Promise<void> {
-    return this.opts.sender.sendText(account.id, recipientId, text);
+    return this.opts.sender.sendText(account.id, recipientId, text, account.token);
   }
 
   acknowledge(account: ChannelAccount, message: ChannelInboundMessage): Promise<void> {
-    return this.opts.sender.markRead(account.id, message.providerMessageId);
+    return this.opts.sender.markRead(account.id, message.providerMessageId, account.token);
   }
 }

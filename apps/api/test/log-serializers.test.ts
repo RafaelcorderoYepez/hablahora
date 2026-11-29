@@ -10,6 +10,13 @@ describe("registro de peticiones sin la cadena de consulta", () => {
     expect(stripQuery(undefined)).toBeUndefined();
   });
 
+  it("la clave del webhook de WhatsApp por sitio tampoco se registra", () => {
+    const key = "A".repeat(43);
+    expect(stripQuery(`/api/webhooks/whatsapp/${key}?hub.verify_token=SECRETO`)).toBe("/api/webhooks/whatsapp/:key");
+    expect(stripQuery("/api/webhooks/whatsapp")).toBe("/api/webhooks/whatsapp");
+    expect(stripQuery("/webhook?hub.mode=subscribe")).toBe("/webhook");
+  });
+
   it("el log de acceso de Fastify no trae code, state ni hub.verify_token", async () => {
     const lines: string[] = [];
     const app = Fastify({

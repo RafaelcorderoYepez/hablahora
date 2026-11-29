@@ -18,6 +18,10 @@ export interface ChannelConnection {
   /** cuándo se obtuvo o renovó el token */
   tokenIssuedAt: Date | null;
   hasToken: boolean;
+  /** 'own' = conexión propia de WhatsApp (app de Meta, secreto y webhook propios); 'platform' = el camino de siempre */
+  mode: "platform" | "own";
+  /** datos públicos de la cuenta (WhatsApp propia: waba_id, display_phone_number, verified_name, quality_rating) */
+  meta: Record<string, unknown>;
 }
 
 export class ChannelConnectionError extends Error {
@@ -42,6 +46,8 @@ function map(r: any): ChannelConnection {
     tokenExpiresAt: r.token_expires_at,
     tokenIssuedAt: r.token_issued_at ?? null,
     hasToken: r.token_enc != null,
+    mode: r.mode ?? "platform",
+    meta: r.meta && typeof r.meta === "object" ? r.meta : {},
   };
 }
 
@@ -101,6 +107,8 @@ export class ChannelConnectionService {
            ON CONFLICT (location_id, provider) DO UPDATE
              SET external_account_id = EXCLUDED.external_account_id, display_name = EXCLUDED.display_name,
                  token_enc = EXCLUDED.token_enc, token_expires_at = EXCLUDED.token_expires_at, token_issued_at = EXCLUDED.token_issued_at,
+                 -- este alta es del camino de siempre: si el sitio tenía una conexión propia, deja de serlo (y pierde su clave y secretos)
+                 mode = 'platform', webhook_key = NULL, secret_enc = NULL, verify_token_enc = NULL, meta = '{}',
                  status = 'ok', last_error = NULL, updated_at = now()
            RETURNING *`,
           [id, tenantId, a.locationId, a.provider, a.accountId, a.displayName ?? null, blob, a.tokenExpiresAt ?? null, issuedAt],

@@ -10,6 +10,8 @@ import {
   type KnowledgeService,
   type OrderService,
   type WebChatProcessor,
+  type WhatsAppConnectionService,
+  type WhatsAppSender,
 } from "@hablahora/core";
 import type pg from "pg";
 import type { Auth } from "./auth.js";
@@ -23,6 +25,7 @@ import { merchantRoutes } from "./routes/merchant.js";
 import { platformRoutes } from "./routes/platform.js";
 import { webChatRoutes } from "./routes/web-chat.js";
 import { whatsappRoutes } from "./routes/whatsapp.js";
+import { whatsappConnectionWebhookRoutes } from "./routes/whatsapp-connection-webhook.js";
 import { securityHeaders, staticSites, type SecurityOptions, type StaticSite } from "./static.js";
 
 export interface ServerOptions {
@@ -31,6 +34,15 @@ export interface ServerOptions {
     processor: InboundProcessor;
     appSecret: string; // App Secret de la app de Meta (firma de webhooks)
     verifyToken: string; // el que configuras en el panel de Meta al suscribir el webhook
+  };
+  /**
+   * WhatsApp por sitio (cuenta propia de cada negocio): si no se indica, el webhook /api/webhooks/whatsapp/:clave no existe.
+   * Independiente del canal global de arriba: pueden convivir.
+   */
+  whatsappOwn?: {
+    connections: WhatsAppConnectionService;
+    pipeline: ChannelInbound;
+    sender: WhatsAppSender;
   };
   /** Instagram (mensajes directos): si no se indica, el webhook /api/webhooks/instagram no existe. */
   instagram?: {
@@ -109,6 +121,10 @@ export function buildServer(opts: ServerOptions): { app: FastifyInstance; backgr
   if (opts.whatsapp) {
     const wa = opts.whatsapp;
     app.register(async (scope) => whatsappRoutes(scope, { ...wa, background }));
+  }
+  if (opts.whatsappOwn) {
+    const own = opts.whatsappOwn;
+    app.register(async (scope) => whatsappConnectionWebhookRoutes(scope, { ...own, background, log: { warn: (m) => app.log.warn(m) } }));
   }
   if (opts.instagram) {
     const ig = opts.instagram;

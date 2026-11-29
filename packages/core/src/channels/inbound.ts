@@ -8,6 +8,17 @@ import type { ChannelConnectionService } from "./connections.js";
 import { channelText, type ChannelTextKey } from "./messages.js";
 import { DEFAULT_CONNECTION_CAP, DEFAULT_NOTICE_INTERVAL_MS, DEFAULT_SENDER_RATE_LIMIT, NoticeThrottle, SenderRateLimiter } from "./rate-limit.js";
 
+/**
+ * Conexión ya identificada por el webhook (WhatsApp por sitio: la clave de la URL). Con ella el pipeline no resuelve
+ * el sitio por la cuenta: usa este negocio y sitio, pero solo para mensajes de ESA cuenta.
+ */
+export interface PinnedConnection {
+  tenantId: string;
+  locationId: string;
+  /** la cuenta de la conexión (phone_number_id): un mensaje de otra cuenta, aunque venga firmado, no se procesa */
+  accountId: string;
+}
+
 export interface ChannelInboundOptions {
   db: Db;
   runner: AgentRunner;
@@ -60,25 +71,46 @@ export class ChannelInbound {
     this.notices = new NoticeThrottle(opts.noticeIntervalMs ?? DEFAULT_NOTICE_INTERVAL_MS);
   }
 
-  async process(adapter: ChannelAdapter, msg: ChannelInboundMessage): Promise<void> {
+  async process(adapter: ChannelAdapter, msg: ChannelInboundMessage, pinned?: PinnedConnection): Promise<void> {
     const { db, runner } = this.opts;
     const provider = adapter.provider;
     const tag = `[${provider}]`;
 
-    // 1. ¿De qué sitio es esta cuenta? (función SECURITY DEFINER: aún no hay tenant)
-    const { rows } = await db.query("SELECT * FROM resolve_channel_location($1, $2)", [provider, msg.accountId]);
-    const loc = rows[0];
-    if (!loc) {
-      this.log.warn(`${tag} cuenta sin sitio activo asociado: ${msg.accountId}`);
-      return;
+    // 1. ¿De qué sitio es esta cuenta? Con una conexión fijada por el webhook (clave de la URL) ya se sabe, y el mensaje
+    //    solo vale si es de su cuenta; si no, función SECURITY DEFINER (aún no hay tenant).
+    let tenantId: string;
+    let locationId: string;
+    if (pinned) {
+      if (msg.accountId !== pinned.accountId) {
+        this.log.warn(`${tag} mensaje de otra cuenta en el webhook de una conexión: se ignora`);
+        return;
+      }
+      tenantId = pinned.tenantId;
+      locationId = pinned.locationId;
+    } else {
+      const { rows } = await db.query("SELECT * FROM resolve_channel_location($1, $2)", [provider, msg.accountId]);
+      const loc = rows[0];
+      if (!loc) {
+        this.log.warn(`${tag} cuenta sin sitio activo asociado: ${msg.accountId}`);
+        return;
+      }
+      tenantId = loc.tenant_id;
+      locationId = loc.location_id;
     }
-    const tenantId: string = loc.tenant_id;
-    const locationId: string = loc.location_id;
     const account = (): Promise<ChannelAccount> => this.account(adapter, tenantId, locationId, msg.accountId);
 
     // 2. Deduplicar (Meta reintenta), compuertas y conversación, en una transacción
     const now = this.clock();
     const outcome: Outcome = await withTenant(db, tenantId, async (tx): Promise<Outcome> => {
+      // una conexión propia de WhatsApp solo recibe por su webhook con SU secreto: el webhook global (firmado con el
+      // secreto de la plataforma) no puede inyectar mensajes en ella
+      if (!pinned && provider === "whatsapp") {
+        const own = await tx.query("SELECT 1 FROM channel_connections WHERE location_id = $1 AND provider = 'whatsapp' AND mode = 'own'", [locationId]);
+        if (own.rowCount) {
+          this.log.warn(`${tag} el sitio tiene conexión propia: el webhook global no la atiende`);
+          return { kind: "dropped" };
+        }
+      }
       const fresh = await tx.query(
         `INSERT INTO inbound_events (provider, event_id, tenant_id) VALUES ($1, $2, $3)
          ON CONFLICT DO NOTHING RETURNING event_id`,

@@ -53,7 +53,10 @@ describe("Google Calendar: configuración", () => {
   it("todo o nada: un juego parcial es un error que nombra lo que falta", () => {
     expect(problems({ ...BASE, GOOGLE_CLIENT_ID: "x" })).toEqual(["Google Calendar necesita las tres variables juntas: falta GOOGLE_CLIENT_SECRET, INTEGRATIONS_KEY"]);
     expect(problems({ ...BASE, ...GOOGLE, GOOGLE_CLIENT_SECRET: "" })).toEqual(["Google Calendar necesita las tres variables juntas: falta GOOGLE_CLIENT_SECRET"]);
-    expect(problems({ ...BASE, INTEGRATIONS_KEY: KEY })).toEqual(["Google Calendar necesita las tres variables juntas: falta GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET"]);
+    expect(problems({ ...BASE, GOOGLE_CLIENT_SECRET: "x", INTEGRATIONS_KEY: KEY })).toEqual(["Google Calendar necesita las tres variables juntas: falta GOOGLE_CLIENT_ID"]);
+    // la clave sola ya no es un Google a medias: activa WhatsApp por sitio (cifra el token y los secretos de cada conexión)
+    expect(problems({ ...BASE, INTEGRATIONS_KEY: KEY })).toEqual([]);
+    expect(loadConfig({ ...BASE, INTEGRATIONS_KEY: KEY }).google).toEqual({ enabled: false });
   });
 
   it("la clave debe ser de exactamente 32 bytes en base64", () => {

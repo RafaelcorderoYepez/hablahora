@@ -10,7 +10,7 @@ export {
 } from "./instagram-adapter.js";
 export * from "./meta-bases.js";
 export * from "./messenger-adapter.js";
-export { ChannelInbound, type ChannelInboundOptions } from "./inbound.js";
+export { ChannelInbound, type ChannelInboundOptions, type PinnedConnection } from "./inbound.js";
 export { ChannelDelivery, ChannelSendError, type PreparedSend } from "./delivery.js";
 export {
   ChannelConnectionService,
@@ -26,3 +26,4 @@ export * from "./instagram-account.js";
 export * from "./instagram-connect.js";
 export * from "./messenger-account.js";
 export * from "./messenger-connect.js";
+export * from "./whatsapp-connection.js";

@@ -207,7 +207,7 @@ export function classifyError(
   httpStatus: number,
   body: string,
   /** nombre del canal en el mensaje de error y subcódigos de "fuera de la ventana" (código 10); por defecto Instagram */
-  channel: { label: string; windowSubcodes: readonly number[]; permissionIsTokenProblem?: boolean } = { label: "Instagram API", windowSubcodes: [2534022], permissionIsTokenProblem: true },
+  channel: { label: string; windowSubcodes: readonly number[]; permissionIsTokenProblem?: boolean; /** códigos que por sí solos significan "fuera de la ventana" (WhatsApp: 131047) */ windowCodes?: readonly number[] } = { label: "Instagram API", windowSubcodes: [2534022], permissionIsTokenProblem: true },
 ): ChannelApiError {
   let code: number | undefined;
   let subcode: number | undefined;
@@ -221,7 +221,7 @@ export function classifyError(
   } catch {
     // cuerpo que no es JSON: se clasifica solo por el estado HTTP
   }
-  const outsideWindow = code === 10 && subcode !== undefined && channel.windowSubcodes.includes(subcode);
+  const outsideWindow = (code === 10 && subcode !== undefined && channel.windowSubcodes.includes(subcode)) || (code !== undefined && !!channel.windowCodes?.includes(code));
   const permission = (channel.permissionIsTokenProblem ?? true) && !outsideWindow && code !== undefined && (code === 10 || (code >= 200 && code <= 299));
   const tokenProblem = httpStatus === 401 || code === 190 || code === 102 || permission;
   const expired = code === 190 && (subcode === undefined || [458, 459, 460, 463, 467].includes(subcode)) ? true : httpStatus === 401 && code === undefined;

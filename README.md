@@ -148,6 +148,59 @@ Meta ──POST /webhook──► firma HMAC ──► 200 inmediato
         GraphWhatsAppSender → respuesta al cliente
 ```
 
+### Conexión por sitio (cuenta propia)
+
+Además del camino global (`/webhook` y `WA_*`: una sola app de Meta para todos), cada negocio puede conectar **su propio
+número** con **su propia app de Meta**, sin que HablaHora sea Tech Provider (Embedded Signup queda para después). Existe si hay
+`INTEGRATIONS_KEY` (cifra todo lo de cada conexión); sin ella `connect` responde `encryption_unavailable` y el camino global no
+cambia. No hay variables nuevas, salvo `META_WA_API_BASE` (solo pruebas: otra base de la Graph API fuera de un entorno
+desplegado; desplegado solo vale `https://graph.facebook.com`, como las demás bases de Meta). La versión es `META_GRAPH_VERSION`.
+
+**Por qué el webhook es por conexión.** Cada app de Meta firma sus webhooks con **su** App Secret y tiene **su** token de
+verificación, así que una URL única no sirve. Cada conexión tiene una clave aleatoria de 256 bits y su webhook propio:
+`GET|POST /api/webhooks/whatsapp/<clave>`.
+
+```
+POST /api/webhooks/whatsapp/<clave> ──► channel_connection_by_webhook_key(clave)  (SECURITY DEFINER: solo ids; solo 'own' y 'ok')
+                                        └► withTenant: lee la conexión y descifra su App Secret (AAD = id de la conexión)
+                                        └► firma X-Hub-Signature-256 sobre el cuerpo crudo con ESE secreto (tiempo constante) → 401 si falla
+                                        └► 200 inmediato; en segundo plano, el pipeline común FIJADO a esa conexión
+                                           (el mensaje solo vale si su phone_number_id es el de la conexión: un cuerpo bien firmado
+                                           para otro número se ignora)
+```
+
+- **Qué guarda la conexión** (`channel_connections`, migración 0028): `mode = 'own'`, `webhook_key` (único), `secret_enc` (App Secret),
+  `verify_token_enc` (token de verificación del GET, también secreto), `token_enc` (token del usuario del sistema) y `meta`
+  (`waba_id`, número visible, nombre verificado). Los tres secretos van con AES-256-GCM y **AAD = id de la conexión**: un blob
+  copiado a otra fila no se descifra. Un CHECK exige todo eso en una conexión propia y nada de eso en las demás. Un sitio, una conexión
+  de WhatsApp; un número, un sitio en el mundo (`account_in_use`, sin decir de quién es).
+- **Conectar** (`WhatsAppConnectionService.connect`): el negocio da el id del número, el id de su cuenta de WhatsApp Business, el token y el
+  App Secret. **Se valida contra Meta antes de guardar** (`GET /{número}?fields=display_phone_number,verified_name,quality_rating` con el
+  token, y `GET /{cuenta}/phone_numbers` para comprobar que el número es de esa cuenta). Motivos fijos: `invalid_token` (401, 190, 102),
+  `number_not_found` (100, 10, 200-299), `waba_mismatch`, `unavailable` (red, 429, 5xx), `invalid_input`, `account_in_use`,
+  `encryption_unavailable`. El texto de Meta nunca se guarda ni se devuelve. Devuelve el camino del webhook y el token de verificación
+  (que se pegan en la app de Meta); `readSetup` los vuelve a leer (solo administradores) y `rotateWebhook` cambia la clave y el token.
+  Reconectar un sitio con credenciales nuevas conserva su URL y su token de verificación.
+- **Token rechazado después**: si Meta lo rechaza al enviar (HTTP 401, código 190 o 102), la conexión de ese número queda `expired` o
+  `error` con un texto fijo (`WHATSAPP_LAST_ERRORS`) y deja de recibir (la clave solo resuelve conexiones `ok`); reconectar con un token
+  nuevo la deja `ok` con la misma URL. Permisos, límites y "fuera de la ventana" (131047) no tocan la conexión. No afecta a otros sitios.
+- **Convivencia con el camino global**: una conexión propia solo recibe por su webhook y su secreto; el `/webhook` global **no puede**
+  inyectar mensajes en un sitio que tiene conexión propia (el pipeline los descarta). Un alta del camino de siempre
+  (`ChannelConnectionService.upsert`) sobre ese sitio lo devuelve a `platform` y borra la clave y los secretos.
+- **Se hereda de la base común**: estado del negocio, límite del plan, límite por cliente, tope por conexión, aviso fijo una vez por
+  cliente, deduplicación por `inbound_events` (proveedor `whatsapp`), un mensaje a la vez por conversación y respuestas del equipo
+  dentro de 24 h (`ChannelDelivery`, con el token y el número de la conexión del sitio).
+- **Registros**: la clave del webhook se enmascara en el registro de acceso (`/api/webhooks/whatsapp/:key`) y la cadena de consulta
+  (`hub.verify_token`) no se registra; ningún secreto va en respuestas, logs ni `last_error`.
+
+Límites conocidos: el App Secret no se puede comprobar contra Meta al conectar (uno equivocado se nota en el primer webhook: 401);
+el token del usuario del sistema es permanente y HablaHora no lo renueva; una clave de webhook filtrada solo permite probar firmas
+(sin el secreto no se procesa nada) y se cambia con `rotateWebhook`; los límites en memoria suponen un solo proceso; los estados de
+entrega (sent, delivered, read) que Meta manda al webhook se ignoran por ahora. Lo que sigue: **fase 2**, plantillas aprobadas por Meta,
+consentimiento y recordatorios fuera de las 24 h; **fase 3**, la API `/api/merchant/integrations/whatsapp/*` y la tarjeta WhatsApp en
+Integraciones de la consola (hoy `WhatsAppConnectionService` no tiene rutas ni pantalla). Guía de Meta (cuenta, número, usuario del
+sistema, callback y campo `messages`) en la fase de cierre.
+
 ## Canales de mensajería (base común)
 
 WhatsApp, Instagram y Messenger comparten una base en `packages/core/src/channels/`. Cada canal es un
@@ -182,7 +235,7 @@ guardar nada):
 (`integrations/crypto.ts`) y AAD = id de la conexión, vencimiento, estado y último error. Necesita `INTEGRATIONS_KEY`; sin
 ella el modo por sitio no existe y WhatsApp sigue con `WA_ACCESS_TOKEN`, igual que siempre. El emisor de WhatsApp resuelve
 el token del sitio primero y el global después (`whatsappAccessToken`). La pantalla y el OAuth de Instagram (Integraciones) usan este
-servicio; WhatsApp sigue sin pantalla.
+servicio; WhatsApp por sitio (cuenta propia) tiene su servicio aparte y todavía no tiene pantalla (ver arriba).
 
 **`resolve_channel_location`** (SECURITY DEFINER, solo ids) convive con `resolve_wa_location`: para WhatsApp, si la cuenta
 no tiene ninguna conexión, cae al número de siempre (`locations.wa_phone_number_id`, token global); si tiene una conexión

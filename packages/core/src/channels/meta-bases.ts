@@ -10,3 +10,6 @@ export const META_FACEBOOK_WWW_BASE = "https://www.facebook.com";
 
 /** Bases de la Graph API (para enviar mensajes): las únicas válidas en un entorno desplegado. */
 export const META_OFFICIAL_GRAPH_BASES = [META_GRAPH_INSTAGRAM_BASE, META_GRAPH_FACEBOOK_BASE] as const;
+
+/** WhatsApp Cloud API por sitio: la única base válida en un entorno desplegado (la Graph API de Facebook). */
+export const META_OFFICIAL_WHATSAPP_BASES = [META_GRAPH_FACEBOOK_BASE] as const;
