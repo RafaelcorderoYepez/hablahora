@@ -172,6 +172,39 @@ describe("permisos", () => {
     expect((await c.post(`${V}/${v.id}/status`, { status: "sold", price: 1 })).statusCode).toBe(400);
   });
 
+  it("el equipo solo aparta, libera y vende; devolver lo vendido y ocultar o reponer son del administrador (403)", async () => {
+    const c = await camila();
+    const a = await valeria();
+    const post = async (who: typeof c, id: string, status: string) => who.post(`${V}/${id}/status`, { status });
+    const to = async (id: string, status: string) => svc.changeStatus(A.tenantId, id, status);
+    const matrix: Array<[string, string, boolean]> = [
+      ["available", "reserved", true], ["available", "sold", true], ["available", "hidden", false],
+      ["reserved", "available", true], ["reserved", "sold", true], ["reserved", "hidden", false],
+      ["sold", "available", false], ["sold", "hidden", false],
+      ["hidden", "available", false],
+    ];
+    for (const [from, target, staffOk] of matrix) {
+      const make = async () => {
+        const u = await svc.create(A.tenantId, car({ stockCode: `M-${from}-${target}-${Math.random().toString(36).slice(2, 6)}` }));
+        if (from !== "available") await to(u.id, from === "sold" || from === "hidden" ? from : "reserved");
+        return u;
+      };
+      const mine = await make();
+      const res = await post(c, mine.id, target);
+      expect([from, target, res.statusCode]).toEqual([from, target, staffOk ? 200 : 403]);
+      if (!staffOk) {
+        expect(res.json()).toMatchObject({ error: "forbidden", reason: "vehicle_status_forbidden" });
+        expect((await svc.get(A.tenantId, mine.id)).status).toBe(from);
+        // el administrador sí puede
+        const adm = await make();
+        expect([from, target, (await post(a, adm.id, target)).statusCode]).toEqual([from, target, 200]);
+      }
+    }
+    // una transición que el motor no permite sigue siendo 409 para el equipo
+    const h = await svc.create(A.tenantId, car({ stockCode: "M-409" }));
+    expect((await post(c, h.id, "available")).statusCode).toBe(409);
+  });
+
   it("otro negocio no ve ni toca las unidades de Aurora (404)", async () => {
     const mine = await svc.create(A.tenantId, car({ stockCode: "AUR-1" }));
     const theirs = await svc.create(otherTenant, car({ stockCode: "OTRO-1" }));

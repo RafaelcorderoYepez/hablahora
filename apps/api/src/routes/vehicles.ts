@@ -9,7 +9,7 @@ import {
   VehicleSettingsPatch,
   VehicleStatusChange,
 } from "@hablahora/contracts";
-import { MerchantError, type VehicleService } from "@hablahora/core";
+import { MerchantError, VehicleStatusForbidden, type VehicleService } from "@hablahora/core";
 import { z } from "zod";
 import { parse } from "./validate.js";
 
@@ -123,12 +123,20 @@ export function vehiclesRoutes(app: FastifyInstance, o: VehiclesRoutesOptions): 
     return reply.code(204).send();
   });
 
-  // el equipo (staff) marca una unidad como apartada, vendida u oculta
+  // el equipo (staff) aparta, libera o vende una unidad; lo demás es del administrador
   app.post("/api/merchant/vehicles/:id/status", { config: { staffCanWrite: true } }, async (req, reply) => {
     const params = IdParam.safeParse(req.params);
     if (!params.success) return notFound(reply);
     const input = parse(VehicleStatusChange, req.body, reply);
     if (!input) return;
-    return vehicles.changeStatus(tenant(req), params.data.id, input.status);
+    try {
+      return await vehicles.changeStatus(tenant(req), params.data.id, input.status, { staff: req.merchant.role !== "merchant_admin" });
+    } catch (err) {
+      // solo el administrador devuelve lo vendido, oculta o repone lo oculto (VEHICLE_STAFF_TRANSITIONS)
+      if (err instanceof VehicleStatusForbidden) {
+        return reply.code(403).send({ error: "forbidden", reason: "vehicle_status_forbidden", message: err.message });
+      }
+      throw err;
+    }
   });
 }

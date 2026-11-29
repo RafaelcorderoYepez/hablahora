@@ -228,8 +228,28 @@ describe("estado rápido", () => {
     expect(screen.queryByRole("button", { name: "Nueva unidad" })).toBeNull();
     expect(screen.queryByRole("tab", { name: "Importar y exportar" })).toBeNull();
     const select = await screen.findByRole("combobox", { name: "Estado de A-101" });
-    fireEvent.change(select, { target: { value: "hidden" } });
+    // sin "Oculto": ocultar es del administrador
+    expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual(["Disponible", "Apartado", "Vendido"]);
+    fireEvent.change(select, { target: { value: "sold" } });
     await waitFor(() => expect(sent("POST", `/api/merchant/vehicles/${rows[0]!.id}/status`)).toHaveLength(1));
+  });
+
+  it("al equipo una unidad vendida u oculta no le ofrece cambiar de estado", async () => {
+    rows = [vehicle({ status: "sold" }), vehicle({ status: "hidden" })];
+    api({}, ME_STAFF);
+    await open();
+    const sold = await screen.findByRole("combobox", { name: `Estado de ${rows[0]!.stockCode}` });
+    expect(within(sold).getAllByRole("option").map((o) => o.textContent)).toEqual(["Vendido"]);
+    const hid = await screen.findByRole("combobox", { name: `Estado de ${rows[1]!.stockCode}` });
+    expect(within(hid).getAllByRole("option").map((o) => o.textContent)).toEqual(["Oculto"]);
+  });
+
+  it("el administrador sí ve todas las transiciones permitidas", async () => {
+    rows = [vehicle({ status: "sold" })];
+    api({}, ME_ADMIN);
+    await open();
+    const adm = await screen.findByRole("combobox", { name: `Estado de ${rows[0]!.stockCode}` });
+    expect(within(adm).getAllByRole("option").map((o) => o.textContent)).toEqual(["Vendido", "Disponible", "Oculto"]);
   });
 
   it("un rechazo del servidor se explica en el idioma de la consola", async () => {

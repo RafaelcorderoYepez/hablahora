@@ -100,6 +100,17 @@ export const VEHICLE_TRANSITIONS: Record<VehicleStatus, readonly VehicleStatus[]
   hidden: ["available"],
 };
 
+/**
+ * Lo que puede hacer el equipo (merchant_staff) con el estado: apartar, liberar y vender. Volver de vendido a disponible,
+ * ocultar y reponer lo oculto son del administrador (VEHICLE_TRANSITIONS permite más). Única fuente: la API y la consola.
+ */
+export const VEHICLE_STAFF_TRANSITIONS: Record<VehicleStatus, readonly VehicleStatus[]> = {
+  available: ["reserved", "sold"],
+  reserved: ["available", "sold"],
+  sold: [],
+  hidden: [],
+};
+
 // ---------- Fotos: solo enlaces https que el servidor nunca descarga ----------
 
 /**
@@ -325,6 +336,8 @@ export const VehicleSearchResult = z.object({
   /** unidades disponibles que cumplen los filtros (puede ser más que las devueltas) */
   total: z.number().int(),
   showPrices: z.boolean(),
+  /** con los precios ocultos, min_price y max_price no se aplicaron (revelarían precios) */
+  priceFiltersIgnored: z.boolean(),
   priceDisclaimerEs: z.string().nullable(),
   priceDisclaimerEn: z.string().nullable(),
   currency: z.string(),

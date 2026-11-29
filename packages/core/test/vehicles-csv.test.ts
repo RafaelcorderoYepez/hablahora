@@ -8,6 +8,7 @@ import {
   parseCondition,
   parseCsv,
   parseCsvInt,
+  parseCsvYear,
   parseCsvMoney,
   parseFuel,
   parseTransmission,
@@ -90,6 +91,11 @@ describe("valores", () => {
     expect(parseCsvInt("45000")).toBe(45000);
     expect(parseCsvInt("4,5")).toBeUndefined();
     expect(parseCsvInt("-3")).toBeUndefined();
+    expect(parseCsvYear("2021")).toBe(2021);
+    expect(parseCsvYear(" 2021 ")).toBe(2021);
+    expect(parseCsvYear("2.021")).toBeUndefined();
+    expect(parseCsvYear("2,021")).toBeUndefined();
+    expect(parseCsvYear("21")).toBeUndefined();
     expect(parseCondition("Nueva")).toBe("new");
     expect(parseCondition("USADO")).toBe("used");
     expect(parseCondition("Seminuevo")).toBe("used");

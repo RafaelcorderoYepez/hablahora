@@ -1,6 +1,7 @@
 import {
   MAX_VEHICLES_PER_TENANT,
   VEHICLE_LABELS,
+  VEHICLE_STAFF_TRANSITIONS,
   VEHICLE_TRANSITIONS,
   VehicleInput,
   VehicleListQuery,
@@ -35,6 +36,7 @@ import {
   parseCsv,
   parseCsvInt,
   parseCsvMoney,
+  parseCsvYear,
   parseFuel,
   parsePhotos,
   parseTransmission,
@@ -62,7 +64,7 @@ export const DEFAULT_VEHICLE_SETTINGS: VehicleSettings = {
 export type VehicleSearchFailureReason = Extract<ErrorReason, "vehicles_disabled" | "vehicle_invalid">;
 export type VehicleSearchOutcome = ({ ok: true } & VehicleSearchResult) | { ok: false; reason: VehicleSearchFailureReason };
 export type VehicleLookupOutcome = { ok: true; vehicle: Vehicle; showPrices: boolean; priceDisclaimerEs: string | null; priceDisclaimerEn: string | null; currency: string } | { ok: false; reason: Extract<ErrorReason, "vehicles_disabled" | "vehicle_not_found"> };
-export type VehicleAvailability = { available: true } | { available: false; reason: "vehicles_disabled" | "no_stock" };
+export type VehicleAvailability = { available: true } | { available: false; reason: "vehicles_disabled" };
 
 /** Los datos de una unidad ya validados y con los opcionales resueltos (null / lista vacía). */
 interface VehicleValues {
@@ -209,6 +211,21 @@ function textClauses(text: string | undefined, params: unknown[], where: string[
 
 const compact = (s: string) => normalizeForIndex(s).replace(/ /g, "");
 
+/** El rol del usuario no permite ese cambio de estado (la API responde 403 `vehicle_status_forbidden`). */
+export class VehicleStatusForbidden extends Error {
+  constructor() {
+    super("Ese cambio de estado lo hace un administrador del negocio");
+  }
+}
+
+type ParsedCsvInput = { parsed: ReturnType<typeof parseCsv>; header: ReturnType<typeof mapHeader> };
+
+/** Analiza el texto y los títulos del CSV (sin base de datos). Lanza el error del CSV si es inválido. */
+function readCsv(text: string): ParsedCsvInput {
+  const parsed = parseCsv(text);
+  return { parsed, header: mapHeader(parsed.rows[0]) };
+}
+
 export class VehicleService {
   private db: Db;
   private clock: () => Date;
@@ -334,7 +351,7 @@ export class VehicleService {
   }
 
   /** Cambio de estado según VEHICLE_TRANSITIONS; vendido guarda la fecha y al salir de vendido se borra. */
-  async changeStatus(tenantId: string, id: string, rawStatus: unknown): Promise<Vehicle> {
+  async changeStatus(tenantId: string, id: string, rawStatus: unknown, opts: { staff?: boolean } = {}): Promise<Vehicle> {
     const status = VehicleStatus.safeParse(rawStatus);
     if (!status.success) throw unprocessable("Estado inválido", "vehicle_invalid");
     return this.write(tenantId, async (tx) => {
@@ -345,6 +362,8 @@ export class VehicleService {
       if (!VEHICLE_TRANSITIONS[from].includes(status.data)) {
         throw new MerchantError("conflict", `No se puede pasar de "${from}" a "${status.data}"`, "vehicle_invalid_transition");
       }
+      // el equipo (no administrador) solo aparta, libera y vende; se comprueba con la fila bloqueada
+      if (opts.staff && !VEHICLE_STAFF_TRANSITIONS[from].includes(status.data)) throw new VehicleStatusForbidden();
       const now = this.clock();
       await tx.query("UPDATE vehicles SET status = $2, sold_at = $3, updated_at = $4 WHERE id = $1", [
         id,
@@ -416,19 +435,23 @@ export class VehicleService {
   // Agente: solo unidades disponibles, de todo el negocio
   // ---------------------------------------------------------------------
 
-  /** ¿Se ofrece el inventario ahora? Módulo + ajuste encendido + al menos una unidad disponible. */
+  /**
+   * ¿Se ofrece el inventario ahora? Solo módulo + ajuste encendido, nunca el stock: el prompt y las herramientas no
+   * pueden cambiar a mitad de una conversación porque se vendió la última unidad (sin unidades, la búsqueda
+   * responde total 0 con su nota).
+   */
   availability(tenantId: string): Promise<VehicleAvailability> {
     return withTenant(this.db, tenantId, async (tx) => {
       const t = await tenantInfo(tx, tenantId);
       if (!t.hasModule || !(await loadSettings(tx)).enabled) return { available: false, reason: "vehicles_disabled" } as const;
-      const { rowCount } = await tx.query("SELECT 1 FROM vehicles WHERE status = 'available' LIMIT 1");
-      return rowCount ? ({ available: true } as const) : ({ available: false, reason: "no_stock" } as const);
+      return { available: true } as const;
     });
   }
 
   /**
    * Búsqueda con filtros y texto libre (todas las palabras, como prefijo, sobre el texto normalizado), de
-   * menor a mayor precio (sin precio al final), luego el año más nuevo y el id. Sin `showPrices` los precios van en null.
+   * menor a mayor precio (sin precio al final), luego el año más nuevo y el id. Sin `showPrices` los precios van en null,
+   * los filtros de precio se ignoran y el orden es año más nuevo e id (nunca por precio).
    */
   async search(tenantId: string, raw: unknown): Promise<VehicleSearchOutcome> {
     const parsed = VehicleSearchInput.safeParse(raw ?? {});
@@ -458,12 +481,14 @@ export class VehicleService {
       if (q.bodyType) eq("v.body_type", q.bodyType);
       if (q.fuel) eq("v.fuel", q.fuel);
       if (q.transmission) eq("v.transmission", q.transmission);
+      // con los precios ocultos no se filtra por precio (revelaría rangos) ni se ordena por él
+      const priceFiltersIgnored = !gate.settings.showPrices && (q.minPrice !== undefined || q.maxPrice !== undefined);
       // una unidad sin precio ("consultar") no cumple un tope de precio: no se sabe si cabe
-      if (q.minPrice !== undefined) {
+      if (gate.settings.showPrices && q.minPrice !== undefined) {
         params.push(q.minPrice);
         where.push(`v.price >= $${params.length}`);
       }
-      if (q.maxPrice !== undefined) {
+      if (gate.settings.showPrices && q.maxPrice !== undefined) {
         params.push(q.maxPrice);
         where.push(`v.price <= $${params.length}`);
       }
@@ -484,12 +509,14 @@ export class VehicleService {
       const w = where.join(" AND ");
       const total = (await tx.query(`SELECT count(*)::int AS n FROM vehicles v WHERE ${w}`, params)).rows[0].n as number;
       params.push(q.limit);
-      const { rows } = await tx.query(`${SELECT} WHERE ${w} ORDER BY v.price ASC NULLS LAST, v.year DESC, v.id LIMIT $${params.length}`, params);
+      const order = gate.settings.showPrices ? "v.price ASC NULLS LAST, v.year DESC, v.id" : "v.year DESC, v.id";
+      const { rows } = await tx.query(`${SELECT} WHERE ${w} ORDER BY ${order} LIMIT $${params.length}`, params);
       return {
         ok: true,
         vehicles: rows.map((r) => this.forAgent(mapVehicle(r), gate.settings)),
         total,
         showPrices: gate.settings.showPrices,
+        priceFiltersIgnored,
         priceDisclaimerEs: gate.settings.priceDisclaimerEs,
         priceDisclaimerEn: gate.settings.priceDisclaimerEn,
         currency: gate.currency,
@@ -534,10 +561,11 @@ export class VehicleService {
   // ---------------------------------------------------------------------
 
   /** Qué haría la importación, sin guardar nada. Lanza CsvError si el archivo entero no sirve. */
-  previewCsv(tenantId: string, text: string): Promise<VehicleCsvPreview> {
+  async previewCsv(tenantId: string, text: string): Promise<VehicleCsvPreview> {
+    const input = readCsv(text); // antes de abrir la transacción: un CSV mal formado o enorme no toca la base
     return withTenant(this.db, tenantId, async (tx) => {
       const t = await tenantInfo(tx, tenantId);
-      return (await this.planCsv(tx, t.currency, text)).preview;
+      return (await this.planCsv(tx, t.currency, input)).preview;
     });
   }
 
@@ -546,8 +574,10 @@ export class VehicleService {
    * "Solo las válidas": se guardan las filas sin error y las demás se informan.
    */
   async applyCsv(tenantId: string, text: string, opts: { mode: VehicleCsvMode } = { mode: "all_or_nothing" }): Promise<VehicleCsvResult> {
+    // el análisis (CPU acotada) va antes del candado y la transacción: un CSV inválido o enorme falla sin tomarlos
+    const input = readCsv(text);
     return this.write(tenantId, async (tx, currency) => {
-      const { preview, planned } = await this.planCsv(tx, currency, text);
+      const { preview, planned } = await this.planCsv(tx, currency, input);
       if (opts.mode === "all_or_nothing" && preview.errors.length) return { ...preview, applied: false, created: 0, updated: 0 };
       let created = 0;
       let updated = 0;
@@ -601,9 +631,7 @@ export class VehicleService {
     });
   }
 
-  private async planCsv(tx: Tx, currency: CurrencyCode, text: string): Promise<CsvPlan> {
-    const parsed = parseCsv(text);
-    const header = mapHeader(parsed.rows[0]);
+  private async planCsv(tx: Tx, currency: CurrencyCode, { parsed, header }: ParsedCsvInput): Promise<CsvPlan> {
     const present = new Set(header.columns.filter((c): c is CsvField => c !== null));
 
     const existing = new Map<string, any>();
@@ -722,7 +750,7 @@ function convertCell(field: CsvField, cell: string, currency: CurrencyCode): Con
   if (!cell) return { value: required ? undefined : field === "photos" ? [] : field === "stockCode" ? undefined : null };
   switch (field) {
     case "year": {
-      const n = parseCsvInt(cell);
+      const n = parseCsvYear(cell);
       return n === undefined ? { error: 'El año debe ser un número (p. ej. 2021)' } : { value: n };
     }
     case "mileageKm": {

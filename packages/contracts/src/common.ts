@@ -151,6 +151,7 @@ export const ErrorReason = z.enum([
   "vehicle_duplicate_stock",
   "vehicle_invalid",
   "vehicle_invalid_transition",
+  "vehicle_status_forbidden",
   "vehicle_not_deletable",
   "vehicle_limit_reached",
   "csv_too_large",

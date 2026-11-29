@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import pg from "pg";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_CSV_ROWS, MAX_VEHICLES_PER_TENANT, VEHICLE_TRANSITIONS, VEHICLE_STATUSES, BusinessTypeInput, PlatformModules, type VehicleInput } from "@hablahora/contracts";
 import { createBusinessRecords, MerchantError, platform, VehicleService, withPlatformWrite } from "../../src/index.js";
+import { CsvError } from "../../src/vehicles/index.js";
 import { ADMIN_URL, APP_URL } from "../../../../test/support/global-setup.js";
 
 /** Inventario de vehículos contra Postgres real con el rol sin BYPASSRLS; todo se filtra por negocio. */
@@ -133,8 +134,11 @@ describe("rubro y módulo", () => {
     expect((await svc.getSettings(off.tenantId)).settings).toEqual({ enabled: false, showPrices: true, priceDisclaimerEs: null, priceDisclaimerEn: null });
     await svc.updateSettings(off.tenantId, { enabled: true });
     expect(await svc.availability(off.tenantId)).toEqual({ available: true });
+    // el stock no cuenta: sin unidades disponibles igual se ofrece (el prompt no cambia a mitad de una conversación)
     await svc.changeStatus(off.tenantId, v.id, "hidden");
-    expect(await svc.availability(off.tenantId)).toEqual({ available: false, reason: "no_stock" });
+    expect(await svc.availability(off.tenantId)).toEqual({ available: true });
+    const empty = await svc.search(off.tenantId, {});
+    expect(empty).toMatchObject({ ok: true, total: 0, vehicles: [] });
   });
 
   it("ajustes: validación y avisos", async () => {
@@ -373,8 +377,9 @@ describe("búsqueda", () => {
     const r = await search(A, { limit: 8 });
     expect(r.vehicles.every((v) => v.price === null && v.priceNote === null)).toBe(true);
     expect(r).toMatchObject({ showPrices: false, priceDisclaimerEs: "Precio referencial", priceDisclaimerEn: "Reference price", currency: "CLP" });
-    // los filtros de precio siguen usando el valor real
-    expect(codes(await search(A, { minPrice: 20_000_000 }))).toEqual(["C2", "C3"]);
+    // con los precios ocultos los filtros de precio no se aplican (revelarían rangos)
+    expect(codes(await search(A, { minPrice: 20_000_000 }))).toEqual(["C4", "C2", "C3", "C1", "C5"]);
+    expect(await search(A, { minPrice: 20_000_000 })).toMatchObject({ priceFiltersIgnored: true, total: 6 });
     await svc.updateSettings(A.tenantId, { showPrices: true, priceDisclaimerEs: null, priceDisclaimerEn: null });
     expect((await search(A, { limit: 8 })).vehicles.some((v) => v.price !== null)).toBe(true);
   });
@@ -494,6 +499,22 @@ describe("importación CSV", () => {
     await f("codigo,marca\n\u0000\u0001\u0002binario", "csv_invalid");
     await f("", "csv_invalid");
     expect((await svc.list(S.tenantId)).total).toBe(0);
+  });
+
+  it("un archivo enorme o binario falla antes de abrir la transacción y el candado (no toca la base)", async () => {
+    const write = vi.spyOn(svc as any, "write");
+    const open = vi.spyOn(app, "connect");
+    try {
+      for (const t of ["a".repeat(2 * 1024 * 1024 + 1), "codigo,marca\n\u0000\u0001\u0002binario", "codigo\n\"abierta"]) {
+        await expect(svc.applyCsv(S.tenantId, t)).rejects.toBeInstanceOf(CsvError);
+        await expect(svc.previewCsv(S.tenantId, t)).rejects.toBeInstanceOf(CsvError);
+      }
+      expect(write).not.toHaveBeenCalled();
+      expect(open).not.toHaveBeenCalled();
+    } finally {
+      write.mockRestore();
+      open.mockRestore();
+    }
   });
 
   it("2000 filas válidas entran en una sola transacción", async () => {

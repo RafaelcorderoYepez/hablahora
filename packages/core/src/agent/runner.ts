@@ -285,8 +285,8 @@ export class AgentRunner {
   }
 
   /**
-   * ¿Se ofrece el inventario de vehículos? (módulo, ajuste y al menos una unidad disponible). Una vez por turno, junto con
-   * el prompt y las herramientas. Si la consulta falla, el agente sigue sin él.
+   * ¿Se ofrece el inventario de vehículos? (módulo y ajuste encendidos; nunca el stock, para que el prompt y las herramientas no cambien
+   * cuando se vende la última unidad). Una vez por turno, junto con el prompt y las herramientas. Si la consulta falla, el agente sigue sin él.
    */
   private async hasVehicles(conv: ConversationRow): Promise<boolean> {
     if (!this.opts.vehicles) return false;

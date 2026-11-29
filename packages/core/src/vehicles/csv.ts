@@ -285,6 +285,12 @@ export function parseCsvInt(raw: string): number | undefined {
   return undefined;
 }
 
+/** Año: solo 4 dígitos, sin separador de miles ("2021"; "2.021" o "2,021" son inválidos). undefined = inválido. */
+export function parseCsvYear(raw: string): number | undefined {
+  const s = raw.trim();
+  return /^\d{4}$/.test(s) ? Number(s) : undefined;
+}
+
 /**
  * Dinero → unidad mínima de la moneda. Vacío → null; inválido → undefined.
  * CLP: "12990000", "12.990.000", "12,990,000", "$12.990.000" (y ".00" al final).

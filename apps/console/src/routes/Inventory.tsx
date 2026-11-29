@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { VEHICLE_LABELS, VEHICLE_STATUSES, VEHICLE_TRANSITIONS, type Vehicle, type VehicleStatus } from "@hablahora/contracts";
+import { VEHICLE_LABELS, VEHICLE_STATUSES, VEHICLE_STAFF_TRANSITIONS, VEHICLE_TRANSITIONS, type Vehicle, type VehicleStatus } from "@hablahora/contracts";
 import { formatMoney } from "@hablahora/contracts/browser";
 import { Badge, Button, ConfirmDialog, Input, Select, Sheet } from "@hablahora/ui";
 import { Plus } from "lucide-react";
@@ -106,6 +106,7 @@ function Units({ canEdit }: { canEdit: boolean }) {
   // el equipo cambia estados mientras el negocio esté activo (suspendido = solo lectura)
   const canAct = me?.business?.status === "active";
   const [draft, setDraft] = useState("");
+  const isAdmin = me?.business?.role === "merchant_admin";
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("");
   const [locationId, setLocationId] = useState("");
@@ -232,7 +233,7 @@ function Units({ canEdit }: { canEdit: boolean }) {
                               disabled={!canAct || change.isPending}
                               onChange={(e) => change.mutate({ id: x.id, status: e.target.value as VehicleStatus })}
                             >
-                              {[x.status, ...VEHICLE_TRANSITIONS[x.status]].map((s) => (
+                              {[x.status, ...(isAdmin ? VEHICLE_TRANSITIONS : VEHICLE_STAFF_TRANSITIONS)[x.status]].map((s) => (
                                 <option key={s} value={s}>
                                   {VEHICLE_LABELS.status[s][locale]}
                                 </option>

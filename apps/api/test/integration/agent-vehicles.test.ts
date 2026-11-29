@@ -145,7 +145,7 @@ describe("las herramientas de vehículos solo existen si hay algo que ofrecer", 
     expect((tools[1].input_schema as any).required).toEqual(["reference"]);
   });
 
-  it("apagado (módulo, ajuste, sin stock, solo vendidas/reservadas/ocultas): herramientas y prompt idénticos a los de un negocio sin el módulo", async () => {
+  it("apagado (módulo o ajuste): herramientas y prompt idénticos a los de un negocio sin el módulo", async () => {
     // línea base: un negocio que nunca tuvo vehículos
     await admin.query("UPDATE tenants SET modules = '{booking}' WHERE id = $1", [AURORA.tenant]);
     const baseline = (await ask("hola", [say("Hola")])).calls[0];
@@ -158,7 +158,6 @@ describe("las herramientas de vehículos solo existen si hay algo que ofrecer", 
     await vehicles.changeStatus(AURORA.tenant, sold.id, "sold");
     await vehicles.changeStatus(AURORA.tenant, reserved.id, "reserved");
     await vehicles.changeStatus(AURORA.tenant, hidden.id, "hidden");
-    const available = await add({ stockCode: "DISPONIBLE" });
 
     const expectBaseline = async (why: string) => {
       const c = (await ask("hola", [say("Hola")])).calls[0];
@@ -174,10 +173,20 @@ describe("las herramientas de vehículos solo existen si hay algo que ofrecer", 
     await vehicles.updateSettings(AURORA.tenant, { enabled: false });
     await expectBaseline("ajuste apagado");
     await vehicles.updateSettings(AURORA.tenant, { enabled: true });
-    // y encendido pero sin ninguna disponible (solo vendidas, reservadas u ocultas)
     expect(toolNames((await ask("hola", [say("Hola")])).calls[0])).toContain("search_vehicles");
-    await vehicles.changeStatus(AURORA.tenant, available.id, "sold");
-    await expectBaseline("sin unidades disponibles");
+  });
+
+  it("vender la última unidad no cambia el prompt ni las herramientas (la búsqueda responde total 0)", async () => {
+    const last = await add({ stockCode: "ULTIMA" });
+    const before = (await ask("hola", [say("Hola")])).calls[0];
+    expect(toolNames(before)).toContain("search_vehicles");
+    await vehicles.changeStatus(AURORA.tenant, last.id, "sold");
+    let result: any;
+    const after = (await ask("autos", [call("search_vehicles", {}), (p) => ((result = lastToolResult(p)), say("No hay.")(p))])).calls[0];
+    expect(JSON.stringify(after.tools)).toBe(JSON.stringify(before.tools));
+    expect(JSON.stringify(after.system)).toBe(JSON.stringify(before.system));
+    expect(result).toMatchObject({ total: 0, returned: 0, vehicles: [] });
+    expect(result.note).toMatch(/No hay unidades disponibles/);
   });
 
   it("si un modelo llama a una herramienta que no se le ofreció, el motor igual responde que no hay inventario", async () => {
@@ -245,6 +254,24 @@ describe("search_vehicles", () => {
     expect(r.vehicles[0].price_note).toBeUndefined();
     expect(JSON.stringify(r)).not.toMatch(/9\.990\.000|9990000|Precio contado/);
     expect(r.price_disclaimer).toBe(DISCLAIMER_ES);
+  });
+
+  it("con los precios ocultos, min_price/max_price no filtran ni se ordena por precio, y el resultado lo dice", async () => {
+    await add({ stockCode: "Q-1", year: 2018, price: 5_000_000 });
+    await add({ stockCode: "Q-2", year: 2022, price: 30_000_000 });
+    await add({ stockCode: "Q-3", year: 2020, price: 10_000_000 });
+    const shown = await searching({ max_price: 12_000_000 });
+    expect(refs(shown)).toEqual(["Q-1", "Q-3"]);
+    expect(shown.price_filters_ignored).toBeUndefined();
+    await vehicles.updateSettings(AURORA.tenant, { showPrices: false });
+    // un tope que dejaría solo una unidad no puede delatar su precio: no se aplica
+    const hidden = await searching({ max_price: 6_000_000 });
+    expect(hidden).toMatchObject({ total: 3, price_filters_ignored: true });
+    expect(hidden.price_filters_note).toMatch(/no se aplicaron/);
+    expect(refs(hidden)).toEqual(["Q-2", "Q-3", "Q-1"]); // año más nuevo primero, nunca por precio
+    expect(refs(await searching({ min_price: 20_000_000 }))).toEqual(["Q-2", "Q-3", "Q-1"]);
+    const plain = await searching({ min_year: 2020 });
+    expect(plain.price_filters_ignored).toBeUndefined();
   });
 
   it("una unidad sin precio ('consultar') no inventa uno", async () => {

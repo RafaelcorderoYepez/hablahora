@@ -263,10 +263,10 @@ Detalle en el README ("Pedidos"). Se adelantó a la v4 por decisión del dueño;
 
 Detalle en el README ("Inventario de vehículos (automotora)"). Se adelantó por decisión del dueño; lo que sigue fuera está en `docs/ROADMAP.md`.
 - **Dos niveles de encendido:** el módulo por negocio (`tenants.modules` incluye `vehicles`; lo enciende la plataforma o lo copia el rubro) y el ajuste
-  `vehicle_settings.enabled`. Sin ambos, y sin al menos una unidad disponible, el prompt, las herramientas y los snapshots son idénticos a los de un
+  `vehicle_settings.enabled`. Sin ambos (el stock no cuenta: vender la última unidad no cambia el prompt), el prompt, las herramientas y los snapshots son idénticos a los de un
   negocio sin inventario.
 - **Todo pasa por `VehicleService`** y `withTenant()`; ninguna ruta ni herramienta toca `vehicles` por otro camino. Las transiciones de estado están en
-  `VEHICLE_TRANSITIONS` (`contracts`), única fuente para el motor, la API y la consola.
+  `VEHICLE_TRANSITIONS` (`contracts`), única fuente para el motor, la API y la consola; lo que puede el equipo está en `VEHICLE_STAFF_TRANSITIONS`.
 - **Los precios se guardan en la unidad mínima de la moneda y los formatea el servidor** (`formatMoney`); el modelo nunca da, calcula ni cambia un monto.
   `show_prices` apagado devuelve `null` ("consultar"), y el aviso de precios (es/en) lo repite el agente junto a cada precio.
 - **Herramientas solo cuando están disponibles** (`search_vehicles`, `get_vehicle`; se decide una vez por turno, no reciben tenant, sitio ni teléfono).
