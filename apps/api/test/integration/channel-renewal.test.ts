@@ -68,6 +68,7 @@ const ig = () =>
 const deps = (service = ig().service, limit?: number) => ({
   instagram: service,
   due: (n: number) => dbChannelDue(app, () => now).due(limit ?? n),
+  purge: dbChannelDue(app).purge,
   log: { error: (d: unknown) => void errors.push(d) },
 });
 
@@ -124,11 +125,48 @@ describe("channel_tokens_due", () => {
   });
 });
 
+describe("limpieza de inbound_events", () => {
+  const events = async () => (await admin.query("SELECT event_id FROM inbound_events ORDER BY event_id")).rows.map((r) => r.event_id as string);
+  const put = (id: string, ageDays: number) =>
+    admin.query("INSERT INTO inbound_events (provider, event_id, tenant_id, created_at) VALUES ('instagram', $1, $2, now() - make_interval(days => $3))", [id, AURORA.tenant, ageDays]);
+
+  it("borra lo de más de 7 días, conserva lo reciente (la deduplicación sigue) y solo devuelve la cantidad", async () => {
+    await admin.query("TRUNCATE inbound_events");
+    await put("viejo-1", 8);
+    await put("viejo-2", 30);
+    await put("reciente-1", 6);
+    await put("reciente-2", 0);
+    const res = await app.query("SELECT inbound_events_purge() AS n");
+    expect(res.rows).toEqual([{ n: 2 }]);
+    expect(await events()).toEqual(["reciente-1", "reciente-2"]);
+    // un reintento reciente sigue siendo duplicado
+    const dup = await admin.query("INSERT INTO inbound_events (provider, event_id, tenant_id) VALUES ('instagram', 'reciente-1', $1) ON CONFLICT DO NOTHING RETURNING event_id", [AURORA.tenant]);
+    expect(dup.rowCount).toBe(0);
+  });
+
+  it("el lote es acotado y la pasada del trabajo borra el resto", async () => {
+    await admin.query("TRUNCATE inbound_events");
+    for (let i = 0; i < 7; i++) await put(`v${i}`, 10);
+    expect((await app.query("SELECT inbound_events_purge(interval '7 days', 3) AS n")).rows[0].n).toBe(3);
+    const res = await runChannelTick(deps());
+    expect(res.purged).toBe(4);
+    expect(await events()).toEqual([]);
+  });
+
+  it("app_user no puede leer ni borrar la tabla sin negocio (RLS), solo llamar a la función", async () => {
+    await admin.query("TRUNCATE inbound_events");
+    await put("x", 20);
+    expect((await app.query("SELECT count(*)::int AS n FROM inbound_events")).rows[0].n).toBe(0);
+    expect((await app.query("DELETE FROM inbound_events")).rowCount).toBe(0);
+    expect((await app.query("SELECT inbound_events_purge() AS n")).rows[0].n).toBe(1);
+  });
+});
+
 describe("runChannelTick con base real", () => {
   it("renueva: nuevo token cifrado, vencimiento a 60 días, fecha de emisión y estado ok", async () => {
     const c = await conn(AURORA.tenant, AURORA.location, "soon", 6, 54);
     const before = (await q("SELECT token_enc FROM channel_connections WHERE id = $1", [c.id]))[0].token_enc;
-    expect(await runChannelTick(deps())).toEqual({ refreshed: 1, failed: 0, deferred: 0 });
+    expect(await runChannelTick(deps())).toEqual({ refreshed: 1, failed: 0, deferred: 0, purged: 0 });
     const [row] = await q("SELECT * FROM channel_connections WHERE id = $1", [c.id]);
     expect(row.token_expires_at.getTime()).toBe(now.getTime() + 60 * DAY);
     expect(row.token_issued_at.getTime()).toBe(now.getTime());
@@ -139,21 +177,21 @@ describe("runChannelTick con base real", () => {
     expect(fresh).not.toBe(c.token);
     expect(fake.stepCalls("refresh")[0].query?.access_token).toBe(c.token);
     // ya no toca: la siguiente pasada no hace nada
-    expect(await runChannelTick(deps())).toEqual({ refreshed: 0, failed: 0, deferred: 0 });
+    expect(await runChannelTick(deps())).toEqual({ refreshed: 0, failed: 0, deferred: 0, purged: 0 });
     expect(fake.stepCalls("refresh")).toHaveLength(1);
   });
 
   it("si Meta rechaza, la conexión queda en error con texto fijo y NO se reintenta en las pasadas siguientes", async () => {
     const c = await conn(AURORA.tenant, AURORA.location, "soon", 6, 54);
     fake.fail("refresh", 400, { error: { message: "secreto-de-meta", code: 190 } });
-    expect(await runChannelTick(deps())).toEqual({ refreshed: 0, failed: 1, deferred: 0 });
+    expect(await runChannelTick(deps())).toEqual({ refreshed: 0, failed: 1, deferred: 0, purged: 0 });
     const [row] = await q("SELECT status, last_error FROM channel_connections WHERE id = $1", [c.id]);
     expect(row.status).toBe("error");
     expect(row.last_error).toMatch(/renovar/);
     expect(row.last_error).not.toContain("secreto-de-meta");
     for (let i = 0; i < 3; i++) {
       now = new Date(now.getTime() + 3 * 3_600_000);
-      expect(await runChannelTick(deps())).toEqual({ refreshed: 0, failed: 0, deferred: 0 });
+      expect(await runChannelTick(deps())).toEqual({ refreshed: 0, failed: 0, deferred: 0, purged: 0 });
     }
     expect(fake.stepCalls("refresh")).toHaveLength(1);
     expect(JSON.stringify(errors)).not.toMatch(/long-|secreto-de-meta/);
@@ -172,18 +210,18 @@ describe("runChannelTick con base real", () => {
   it("un fallo transitorio no daña la conexión y se reintenta en la próxima pasada", async () => {
     const c = await conn(AURORA.tenant, AURORA.location, "soon", 6, 54);
     fake.fail("refresh", 503);
-    expect(await runChannelTick(deps())).toEqual({ refreshed: 0, failed: 0, deferred: 1 });
+    expect(await runChannelTick(deps())).toEqual({ refreshed: 0, failed: 0, deferred: 1, purged: 0 });
     expect((await q("SELECT status FROM channel_connections WHERE id = $1", [c.id]))[0].status).toBe("ok");
     fake.failures.clear();
-    expect(await runChannelTick(deps())).toEqual({ refreshed: 1, failed: 0, deferred: 0 });
+    expect(await runChannelTick(deps())).toEqual({ refreshed: 1, failed: 0, deferred: 0, purged: 0 });
   });
 
   it("es acotada (un lote por pasada) y atiende cada negocio con el suyo", async () => {
     await conn(AURORA.tenant, AURORA.location, "a1", 4, 56);
     await conn(AURORA.tenant, AURORA_NORTE.location, "a2", 5, 55);
     await conn(other.tenantId, other.locationId, "b1", 6, 54);
-    expect(await runChannelTick(deps(undefined, 2))).toEqual({ refreshed: 2, failed: 0, deferred: 0 });
-    expect(await runChannelTick(deps(undefined, 2))).toEqual({ refreshed: 1, failed: 0, deferred: 0 });
+    expect(await runChannelTick(deps(undefined, 2))).toEqual({ refreshed: 2, failed: 0, deferred: 0, purged: 0 });
+    expect(await runChannelTick(deps(undefined, 2))).toEqual({ refreshed: 1, failed: 0, deferred: 0, purged: 0 });
     const issued = await q("SELECT external_account_id, token_issued_at FROM channel_connections ORDER BY external_account_id");
     expect(issued.every((r) => r.token_issued_at.getTime() === now.getTime())).toBe(true);
   });

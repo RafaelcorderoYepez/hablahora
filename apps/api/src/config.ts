@@ -1,3 +1,4 @@
+import { META_OFFICIAL_GRAPH_BASES } from "@hablahora/core";
 import { z } from "zod";
 
 // Configuración de la API desde variables de entorno. Se valida todo al arrancar y,
@@ -83,7 +84,8 @@ const Env = z.object({
   META_APP_ID: z.string().optional(),
   META_APP_SECRET: z.string().optional(),
   META_VERIFY_TOKEN: z.string().optional(),
-  META_GRAPH_VERSION: z.string().default("v23.0"),
+  // va dentro de la URL de la Graph API: solo "vNN.N"
+  META_GRAPH_VERSION: z.string().regex(/^v\d+\.\d+$/, "META_GRAPH_VERSION debe verse como v23.0").default("v23.0"),
   // base de la Graph API (por defecto graph.instagram.com). Fuera de un entorno desplegado se puede apuntar a un
   // Instagram falso; desplegado solo valen las dos bases oficiales de Meta
   META_GRAPH_BASE: url("META_GRAPH_BASE").optional(),
@@ -176,8 +178,8 @@ function isValidIntegrationsKey(v: string): boolean {
   return /^[A-Za-z0-9+/]+={0,2}$/.test(t) && Buffer.from(t, "base64").length === 32;
 }
 
-/** Las bases oficiales de la Graph API de Meta (las únicas que valen en un entorno desplegado). */
-const META_OFFICIAL_BASES = ["https://graph.instagram.com", "https://graph.facebook.com"] as const;
+/** Las bases oficiales de la Graph API de Meta (las únicas que valen en un entorno desplegado): la lista del adaptador. */
+const META_OFFICIAL_BASES = META_OFFICIAL_GRAPH_BASES;
 
 const originOf = (u: string) => new URL(u).origin;
 /** localhost, 127.0.0.1 o ::1 (cualquier puerto) */

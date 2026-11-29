@@ -166,8 +166,16 @@ guardar nada):
   (`onUsageWarning`, una vez por mes).
 - **Límite por cliente**: 30 mensajes cada 10 minutos por conversación (en memoria, `DEFAULT_SENDER_RATE_LIMIT`). Al pasarse,
   un aviso amable una sola vez y silencio hasta que baje.
+- **Tope por conexión** (inundación): 300 mensajes cada 10 minutos por negocio y cuenta (`DEFAULT_CONNECTION_CAP`, en memoria,
+  opción `connectionCap`). Pasado el tope se descarta en silencio, sin modelo y sin envíos (un solo aviso al log por ventana).
+  Se aplica después de la deduplicación: un reintento no cuenta dos veces.
+- **Avisos fijos una vez por cliente**: los de "límite del plan" y "no disponible" llegan a un mismo cliente a lo más una vez cada
+  24 h (`NoticeThrottle`, en memoria y acotado), para que el spam no gaste el cupo de envío del negocio en Meta.
 - **Canal activo del sitio** = la cuenta resuelve a un sitio: una conexión `ok` en `channel_connections`. Una conexión
-  vencida, con error o desactivada no resuelve y el mensaje se ignora.
+  vencida, con error o desactivada no resuelve y el mensaje se ignora. **Los canales no usan `locations.chat_enabled`** (ese
+  interruptor es solo del chat web): lo que los enciende o apaga es el estado de la conexión del sitio.
+- **Limpieza**: `inbound_events` solo sirve para deduplicar reintentos de Meta; el trabajo de canales borra lo de más de 7 días
+  (`inbound_events_purge`, SECURITY DEFINER que solo devuelve la cantidad; lotes de 1000, a lo más 5000 por pasada).
 
 **Conexiones por sitio (`channel_connections`, `ChannelConnectionService`)**: una cuenta externa por sitio y canal
 (`UNIQUE (location_id, provider)` y `UNIQUE (provider, external_account_id)`), con el token cifrado con AES-256-GCM
@@ -183,7 +191,10 @@ que no está `ok`, queda cerrada.
 **Respuestas del equipo desde la consola** (`staffReply` + `ChannelDelivery`): en la bandeja, con la conversación tomada,
 el equipo responde también por WhatsApp (y por cualquier canal con adaptador). Se respeta la ventana: pasadas
 `replyWindowHours` desde el último mensaje del cliente no se envía y la API responde 409 `reply_window_expired`. El mensaje
-se guarda (autor `staff`) solo si el envío salió bien; si el canal falla, 502 `channel_send_failed` y no queda nada. Sin
+se guarda (autor `staff`) solo si el envío salió bien; si el canal falla, 502 `channel_send_failed` y no queda nada. Si Meta dice que ya
+pasó la ventana (código 10, subcódigo 2534022), también es 409 `reply_window_expired`. Si el envío salió bien pero **guardar** falla,
+se reintenta (3 intentos con pausa) y, si sigue fallando, 409 `message_sent_not_saved`: el cliente YA recibió el mensaje, así que la
+consola dice que no se envíe de nuevo (el error queda en el log). Sin
 adaptador configurado (canal apagado), 422 `channel_not_supported`. La consola muestra el aviso de las 24 horas en esos canales.
 
 ## Instagram (mensajes directos)
@@ -212,6 +223,15 @@ Instagram, ver "Conectar desde la consola"), y el token se renueva solo.
   y `{ recipient: { id }, message: { text } }`, con tiempo máximo de 10 s. Un token rechazado (HTTP 401, código 190, o permisos
   revocados) deja la conexión del sitio en `expired` o `error` (la consola lo mostrará) y los mensajes siguientes se
   ignoran; 429 y 5xx son transitorios y no tocan la conexión.
+
+**Cosas que conviene saber (límites conocidos)**
+- Reconectar un sitio a **otra** cuenta de Instagram no cancela la suscripción de la cuenta anterior: sus mensajes siguen llegando al
+  webhook pero se ignoran (la cuenta ya no resuelve a ningún sitio).
+- `account_in_use` le dice al administrador que la cuenta está conectada en otro sitio, pero no de quién (no se filtra el negocio).
+- El contacto del cliente no está verificado (se acepta cualquier correo): los avisos de reserva van a esa dirección, igual que en el chat web.
+- El texto de error de Meta nunca se guarda ni se muestra: `last_error` es siempre uno de los textos fijos de `INSTAGRAM_LAST_ERRORS`
+  y en el log solo quedan el estado HTTP y los códigos. Las URL con código de OAuth o `hub.verify_token` se registran **sin** la
+  cadena de consulta (`apps/api/src/log-serializers.ts`).
 
 **Contacto sin verificar (el cliente no trae teléfono)**: Instagram identifica al cliente con un id propio (IGSID, que es el
 `external_id` de la conversación y **nunca llega al modelo**, igual que el negocio y el sitio). Como en el chat web, el agente

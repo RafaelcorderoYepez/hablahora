@@ -19,7 +19,7 @@ export {
   type ChannelConnection,
   type ChannelConnectionStatus,
 } from "./connections.js";
-export { SenderRateLimiter, DEFAULT_SENDER_RATE_LIMIT } from "./rate-limit.js";
+export { SenderRateLimiter, NoticeThrottle, DEFAULT_SENDER_RATE_LIMIT, DEFAULT_CONNECTION_CAP, DEFAULT_NOTICE_INTERVAL_MS } from "./rate-limit.js";
 export { CHANNEL_TEXTS, channelText } from "./messages.js";
 export * from "./instagram-account.js";
 export * from "./instagram-connect.js";

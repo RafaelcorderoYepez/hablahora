@@ -126,3 +126,24 @@ $$;
 
 REVOKE EXECUTE ON FUNCTION channel_tokens_due(text, timestamptz, interval, integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION channel_tokens_due(text, timestamptz, interval, integer) TO app_user;
+
+-- 10. `inbound_events` solo sirve para deduplicar reintentos de Meta (que duran minutos u horas): no puede crecer sin fin.
+--     La función borra, en lotes acotados, lo anterior a `p_older` (7 días por defecto, muy por encima de la ventana de
+--     reintentos) y devuelve SOLO la cantidad borrada. La llama el trabajo periódico de canales una vez por pasada.
+CREATE INDEX inbound_events_created_idx ON inbound_events (created_at);
+
+CREATE FUNCTION inbound_events_purge(p_older interval DEFAULT interval '7 days', p_limit integer DEFAULT 5000)
+RETURNS integer
+LANGUAGE sql SECURITY DEFINER SET search_path = public AS $$
+  WITH doomed AS (
+    SELECT ctid FROM inbound_events
+     WHERE created_at < now() - p_older
+     LIMIT GREATEST(0, LEAST(p_limit, 5000))
+  ), gone AS (
+    DELETE FROM inbound_events WHERE ctid IN (SELECT ctid FROM doomed) RETURNING 1
+  )
+  SELECT count(*)::int FROM gone
+$$;
+
+REVOKE EXECUTE ON FUNCTION inbound_events_purge(interval, integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION inbound_events_purge(interval, integer) TO app_user;

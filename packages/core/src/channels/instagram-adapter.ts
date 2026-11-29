@@ -1,4 +1,5 @@
 import { verifySignature } from "../whatsapp/webhook.js";
+import { INSTAGRAM_LAST_ERRORS } from "./instagram-connect.js";
 import { splitByBytes, type ChannelAccount, type ChannelAdapter, type ChannelInboundMessage } from "./adapter.js";
 
 /**
@@ -26,8 +27,12 @@ import { splitByBytes, type ChannelAccount, type ChannelAdapter, type ChannelInb
 /** 1000 bytes UTF-8 por mensaje de Instagram. */
 export const INSTAGRAM_MAX_BYTES = 1000;
 export const INSTAGRAM_DEFAULT_BASE = "https://graph.instagram.com";
-/** Las dos bases oficiales: son las únicas que se aceptan en un entorno desplegado. */
+/** Las dos bases oficiales: son las únicas que se aceptan en un entorno desplegado (la configuración usa esta misma lista). */
 export const META_OFFICIAL_GRAPH_BASES = ["https://graph.instagram.com", "https://graph.facebook.com"] as const;
+
+/** Tipos de adjunto que se reconocen; cualquier otro se guarda como "archivo" (el valor llega al historial del agente). */
+const ATTACHMENT_TYPES = new Set(["image", "video", "audio", "file", "share", "story_mention", "ig_reel", "reel", "like_heart", "sticker", "location", "fallback", "template"]);
+const safeAttachmentType = (v: unknown): string => (typeof v === "string" && v.length <= 32 && ATTACHMENT_TYPES.has(v) ? v : "archivo");
 
 /** Un mensaje de texto de un cliente no pasa de esto (Meta manda ≤ 1000 bytes; es un tope de seguridad). */
 const MAX_INBOUND_CHARS = 2000;
@@ -41,7 +46,16 @@ type Headers = Record<string, string | string[] | undefined>;
 export class ChannelApiError extends Error {
   constructor(
     message: string,
-    readonly info: { httpStatus: number; code?: number; subcode?: number; tokenProblem: boolean; expired: boolean; transient: boolean },
+    readonly info: {
+      httpStatus: number;
+      code?: number;
+      subcode?: number;
+      tokenProblem: boolean;
+      expired: boolean;
+      transient: boolean;
+      /** fuera de la ventana de 24 h para responder (código 10, subcódigo 2534022) */
+      outsideWindow?: boolean;
+    },
   ) {
     super(message);
     this.name = "ChannelApiError";
@@ -60,9 +74,10 @@ export interface InstagramAdapterOptions {
   timeoutMs?: number;
   /**
    * El token del sitio fue rechazado por Meta: quien conecta las cuentas marca la conexión (vencida o con error)
-   * para que la consola lo muestre. Un fallo aquí no tapa el error original.
+   * para que la consola lo muestre. Un fallo aquí no tapa el error original. `detail` es un texto FIJO (nunca el de Meta:
+   * se guarda y la consola lo muestra); el estado HTTP y los códigos de Meta van en `info`, solo para el log del servidor.
    */
-  onTokenProblem?: (accountId: string, status: "expired" | "error", detail: string) => Promise<void> | void;
+  onTokenProblem?: (accountId: string, status: "expired" | "error", detail: string, info: ChannelApiError["info"]) => Promise<void> | void;
 }
 
 const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
@@ -139,7 +154,7 @@ export class InstagramAdapter implements ChannelAdapter {
     const timestamp = Number.isFinite(ts) && ts > 0 ? new Date(ts) : new Date();
     const typed = typeof message.text === "string" ? message.text.trim().slice(0, MAX_INBOUND_CHARS) : "";
     const attachments = (Array.isArray(message.attachments) ? message.attachments : []).map((a) => asRecord(a)).filter((a) => a);
-    const attachmentTypes = attachments.map((a) => (typeof a!.type === "string" ? (a!.type as string) : "attachment"));
+    const attachmentTypes = attachments.map((a) => safeAttachmentType(a!.type));
     const storyReply = !!asRecord(asRecord(message.reply_to)?.story);
     const storyMention = attachmentTypes.includes("story_mention");
 
@@ -165,6 +180,7 @@ export class InstagramAdapter implements ChannelAdapter {
         headers: { Authorization: `Bearer ${account.token}`, "Content-Type": "application/json" },
         body: JSON.stringify({ recipient: { id: recipientId }, message: { text } }),
         signal: AbortSignal.timeout(this.timeoutMs),
+        redirect: "error", // la petición lleva el token: jamás se sigue una redirección
       });
     } catch (err) {
       // red, tiempo agotado: transitorio (el token no tiene la culpa)
@@ -180,7 +196,8 @@ export class InstagramAdapter implements ChannelAdapter {
     const error = classifyError(res.status, detail);
     if (error.info.tokenProblem && this.opts.onTokenProblem) {
       try {
-        await this.opts.onTokenProblem(account.id, error.info.expired ? "expired" : "error", error.message);
+        const expired = error.info.expired;
+        await this.opts.onTokenProblem(account.id, expired ? "expired" : "error", expired ? INSTAGRAM_LAST_ERRORS.tokenExpired : INSTAGRAM_LAST_ERRORS.tokenRejected, error.info);
       } catch {
         // no tapar el error original
       }
@@ -200,29 +217,29 @@ export class InstagramAdapter implements ChannelAdapter {
 export function classifyError(httpStatus: number, body: string): ChannelApiError {
   let code: number | undefined;
   let subcode: number | undefined;
-  let msg = "";
   try {
     const e = asRecord(JSON.parse(body))?.error;
     const rec = asRecord(e);
     if (rec) {
       code = typeof rec.code === "number" ? rec.code : undefined;
       subcode = typeof rec.error_subcode === "number" ? rec.error_subcode : undefined;
-      msg = typeof rec.message === "string" ? rec.message : "";
     }
   } catch {
-    msg = body;
+    // cuerpo que no es JSON: se clasifica solo por el estado HTTP
   }
   const outsideWindow = code === 10 && subcode === 2534022;
   const permission = !outsideWindow && code !== undefined && (code === 10 || (code >= 200 && code <= 299));
   const tokenProblem = httpStatus === 401 || code === 190 || code === 102 || permission;
   const expired = code === 190 && (subcode === undefined || [458, 459, 460, 463, 467].includes(subcode)) ? true : httpStatus === 401 && code === undefined;
   const transient = !tokenProblem && (httpStatus === 429 || httpStatus >= 500 || (code !== undefined && [1, 2, 4, 17, 32, 613].includes(code)));
-  return new ChannelApiError(`Instagram API ${httpStatus}${code !== undefined ? ` (${code}${subcode ? `/${subcode}` : ""})` : ""}: ${msg.slice(0, 300)}`, {
+  // el texto que manda Meta no se conserva (ni en el error ni, por tanto, en la base ni en la consola): solo estado y códigos
+  return new ChannelApiError(`Instagram API ${httpStatus}${code !== undefined ? ` (${code}${subcode ? `/${subcode}` : ""})` : ""}`, {
     httpStatus,
     code,
     subcode,
     tokenProblem,
     expired,
     transient,
+    outsideWindow,
   });
 }

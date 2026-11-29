@@ -1,12 +1,16 @@
 import type { Tx } from "../db/tenant.js";
 import type { ChannelAccount, ChannelAdapter, ChannelProvider } from "./adapter.js";
 import { readConnectionToken } from "./connections.js";
+import { ChannelApiError } from "./instagram-adapter.js";
 
 /** El canal no pudo entregar el mensaje (cuenta sin conectar, token vencido, rechazo de Meta...). */
 export class ChannelSendError extends Error {
-  constructor(message: string, options?: { cause?: unknown }) {
+  /** Meta dijo que ya pasó la ventana de respuesta (24 h): no es una falla del canal, es `reply_window_expired` */
+  readonly windowExpired: boolean;
+  constructor(message: string, options?: { cause?: unknown; windowExpired?: boolean }) {
     super(message, options);
     this.name = "ChannelSendError";
+    this.windowExpired = options?.windowExpired ?? false;
   }
 }
 
@@ -64,13 +68,8 @@ export class ChannelDelivery {
     try {
       for (const part of plan.adapter.split(text)) await plan.adapter.send(plan.account, plan.recipientId, part);
     } catch (err) {
-      throw new ChannelSendError("El canal no pudo entregar el mensaje", { cause: err });
+      throw new ChannelSendError("El canal no pudo entregar el mensaje", { cause: err, windowExpired: err instanceof ChannelApiError && !!err.info.outsideWindow });
     }
-  }
-
-  /** Las dos fases juntas dentro de una transacción (solo para pruebas y usos sueltos; la consola usa `staffReply`). */
-  async send(tx: Tx, conv: { locationId: string; channel: string; externalId: string }, text: string): Promise<void> {
-    await this.deliver(await this.prepare(tx, conv), text);
   }
 }
 

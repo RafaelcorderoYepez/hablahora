@@ -584,6 +584,7 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
       { conversationId, userId: req.merchantUserId, text: input.text, now: clock() },
       opts.channels,
       { locationId: chosenLocation(req) },
+      { log: req.log },
     );
     return run(req, (tx) => read.getConversationDetail(tx, conversationId));
   });

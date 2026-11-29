@@ -5,6 +5,7 @@ import {
   AgentRunner,
   BookingService,
   ChannelConnectionError,
+  ChannelApiError,
   ChannelConnectionService,
   ChannelDelivery,
   ChannelInbound,
@@ -63,7 +64,7 @@ beforeEach(async () => {
 afterEach(() => expect(llm.stepErrors).toEqual([]));
 
 /** Un sitio con Instagram falso conectado (cuenta ig-1, token tok-1). */
-async function connectedChannel(opts: { rateLimit?: { max: number; windowMs: number }; window?: number | null } = {}) {
+async function connectedChannel(opts: { rateLimit?: { max: number; windowMs: number }; connectionCap?: { max: number; windowMs: number }; window?: number | null } = {}) {
   const adapter = new FakeChannelAdapter("instagram", opts.window === undefined ? 24 : opts.window);
   const svc = connections();
   const conn = await svc.upsert(IDS.tenantA, { locationId: IDS.locA, provider: "instagram", accountId: "ig-1", token: "tok-1" });
@@ -75,6 +76,7 @@ async function connectedChannel(opts: { rateLimit?: { max: number; windowMs: num
     clock: () => now,
     log: silent,
     rateLimit: opts.rateLimit,
+    connectionCap: opts.connectionCap,
     onUsageWarning: (u) => void usage.push(u),
   });
   return { adapter, svc, conn, pipeline, usage };
@@ -158,7 +160,7 @@ describe("compuertas", () => {
     const { adapter, pipeline } = await connectedChannel();
     for (const status of ["suspended", "closed"]) {
       await admin.query("UPDATE tenants SET status = $2 WHERE id = $1", [IDS.tenantA, status]);
-      await pipeline.process(adapter, FakeChannelAdapter.text(`m-${status}`, "igsid-1", "hola"));
+      await pipeline.process(adapter, FakeChannelAdapter.text(`m-${status}`, `igsid-${status}`, "hola"));
     }
     expect(llm.calls).toHaveLength(0);
     expect(adapter.sent.map((s) => s.text)).toEqual([
@@ -191,6 +193,46 @@ describe("compuertas", () => {
     expect(usage).toEqual([{ tenantId: IDS.tenantA, used: 2, limit: 2 }]); // el aviso del 80 %, una vez
     await admin.query("UPDATE tenants SET plan_id = $2 WHERE id = $1", [IDS.tenantA, originalPlan]);
     await admin.query("DELETE FROM plans WHERE id = $1", [plan.rows[0].id]);
+  });
+
+  it("inundación de una conexión: pasado el tope se descarta en silencio, sin modelo ni envíos; la ventana lo repone", async () => {
+    const warns: string[] = [];
+    const { adapter, svc } = await connectedChannel();
+    const pipeline = new ChannelInbound({
+      db: app,
+      runner,
+      connections: svc,
+      clock: () => now,
+      log: { info() {}, warn: (m: string) => void warns.push(m), error() {} },
+      connectionCap: { max: 5, windowMs: 60_000 },
+    });
+    llm.script = Array.from({ length: 5 }, (_, i) => say(`r${i}`));
+    // 12 clientes distintos (cada uno dentro de su propio límite) inundan la cuenta
+    for (let i = 0; i < 12; i++) await pipeline.process(adapter, FakeChannelAdapter.text(`f${i}`, `igsid-f${i}`, "hola"));
+    expect(adapter.sent.map((s) => s.text)).toEqual(["r0", "r1", "r2", "r3", "r4"]);
+    expect(llm.calls).toHaveLength(5);
+    expect(warns.filter((w) => w.includes("tope de mensajes por conexión"))).toHaveLength(1); // un solo aviso al log por ventana
+    expect(await count("SELECT count(*)::int AS n FROM conversations")).toBe(5);
+    // un reintento de lo descartado sigue siendo duplicado (la deduplicación va primero)
+    await pipeline.process(adapter, FakeChannelAdapter.text("f9", "igsid-f9", "hola"));
+    expect(adapter.sent).toHaveLength(5);
+
+    now = new Date(now.getTime() + 61_000); // la ventana pasó
+    llm.script = [say("de vuelta")];
+    await pipeline.process(adapter, FakeChannelAdapter.text("g1", "igsid-g1", "hola"));
+    expect(adapter.sent.at(-1)?.text).toBe("de vuelta");
+  });
+
+  it("los avisos fijos ('límite' y 'no disponible') llegan una vez por cliente cada 24 h", async () => {
+    const { adapter, pipeline } = await connectedChannel();
+    await admin.query("UPDATE tenants SET status = 'suspended' WHERE id = $1", [IDS.tenantA]);
+    for (let i = 0; i < 4; i++) await pipeline.process(adapter, FakeChannelAdapter.text(`s${i}`, "spammer", "hola"));
+    await pipeline.process(adapter, FakeChannelAdapter.text("o1", "otro", "hola"));
+    expect(adapter.sent.map((s) => s.to)).toEqual(["spammer", "otro"]);
+    now = new Date(now.getTime() + 25 * 3_600_000);
+    await pipeline.process(adapter, FakeChannelAdapter.text("s9", "spammer", "hola"));
+    expect(adapter.sent.map((s) => s.to)).toEqual(["spammer", "otro", "spammer"]);
+    expect(llm.calls).toHaveLength(0);
   });
 
   it("límite por cliente: avisa una sola vez y calla; otro cliente no se ve afectado", async () => {
@@ -357,6 +399,54 @@ describe("respuestas del equipo por el canal", () => {
     await expect(reply(never, new ChannelDelivery([adapter], KEY))).rejects.toMatchObject({ reason: "reply_window_expired" });
     expect(adapter.sent).toHaveLength(0);
     expect(await stored(old)).toHaveLength(0);
+  });
+
+  it("Meta dice 'fuera de la ventana' (10/2534022): reply_window_expired, no channel_send_failed, y nada guardado", async () => {
+    const { adapter } = await connectedChannel();
+    const id = await handoffConversation();
+    adapter.failNext = new ChannelApiError("Instagram API 400 (10/2534022)", { httpStatus: 400, code: 10, subcode: 2534022, tokenProblem: false, expired: false, transient: false, outsideWindow: true });
+    await expect(reply(id, new ChannelDelivery([adapter], KEY))).rejects.toMatchObject({ code: "conflict", reason: "reply_window_expired" });
+    expect(await stored(id)).toHaveLength(0);
+  });
+
+  /** La base falla al guardar (conexiones 2 en adelante, o solo las primeras `failures`), después de enviar. */
+  const flakyDb = (failures: number) => {
+    let connects = 0;
+    return new Proxy(app, {
+      get(target, prop, receiver) {
+        if (prop === "connect") {
+          return (...args: unknown[]) => {
+            connects++;
+            if (connects > 1 && connects <= 1 + failures) return Promise.reject(new Error("base caída"));
+            return (target.connect as (...a: unknown[]) => unknown)(...args);
+          };
+        }
+        const v = Reflect.get(target, prop, receiver);
+        return typeof v === "function" ? v.bind(target) : v;
+      },
+    }) as unknown as pg.Pool;
+  };
+  const replyOn = (db: pg.Pool, id: string, delivery: ChannelDelivery, errors: unknown[] = []) =>
+    merchantInbox.staffReply(db, IDS.tenantA, { conversationId: id, userId: "u-1", text: "Hola, te escribe el equipo", now }, delivery, {}, { log: { error: (o) => void errors.push(o) }, sleep: async () => {} });
+
+  it("el envío salió bien pero guardar falla una vez: se reintenta y queda guardado (un solo envío)", async () => {
+    const { adapter } = await connectedChannel();
+    const id = await handoffConversation();
+    await replyOn(flakyDb(1), id, new ChannelDelivery([adapter], KEY));
+    expect(adapter.sent).toHaveLength(1);
+    expect(await stored(id)).toHaveLength(1);
+  });
+
+  it("el envío salió bien pero guardar sigue fallando: message_sent_not_saved (no reintentar a ciegas) y se registra", async () => {
+    const { adapter } = await connectedChannel();
+    const id = await handoffConversation();
+    const errors: unknown[] = [];
+    const err = await replyOn(flakyDb(99), id, new ChannelDelivery([adapter], KEY), errors).catch((e) => e);
+    expect(err).toBeInstanceOf(MerchantError);
+    expect(err).toMatchObject({ code: "conflict", reason: "message_sent_not_saved" });
+    expect(adapter.sent).toHaveLength(1); // el cliente sí lo recibió
+    expect(errors).toHaveLength(1);
+    expect(await stored(id)).toHaveLength(0);
   });
 
   it("canal sin ventana (replyWindowHours null): responde aunque haya pasado tiempo", async () => {

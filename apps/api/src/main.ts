@@ -34,6 +34,7 @@ import { orderNotifier } from "./order-notify.js";
 import { startOrderExpiryJob } from "./order-jobs.js";
 import { usageNotifier } from "./usage-notify.js";
 import { buildServer } from "./server.js";
+import { requestSerializer } from "./log-serializers.js";
 
 let config: Config;
 try {
@@ -264,7 +265,7 @@ const { app, background } = buildServer({
     instagramConnect: instagramConnect?.routes,
     channels,
   },
-  logger: { level: "info", hooks: monitoring.loggerHooks },
+  logger: { level: "info", hooks: monitoring.loggerHooks, serializers: { req: requestSerializer } },
   trustProxy: config.trustProxy,
   web: {
     sites,

@@ -1,6 +1,6 @@
-import { createHash, timingSafeEqual } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type { BackgroundTasks, ChannelAdapter, ChannelInbound } from "@hablahora/core";
+import { sameSecret } from "../same-secret.js";
 
 export const INSTAGRAM_WEBHOOK_PATH = "/api/webhooks/instagram";
 
@@ -13,8 +13,6 @@ export interface ChannelWebhookOptions {
   verifyToken: string;
   background: BackgroundTasks;
 }
-
-const sameSecret = (a: string, b: string) => timingSafeEqual(createHash("sha256").update(a).digest(), createHash("sha256").update(b).digest());
 
 /**
  * Webhook de un canal de Meta sobre el adaptador común (hoy Instagram; Messenger después). Mismo esquema que

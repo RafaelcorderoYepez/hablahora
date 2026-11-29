@@ -93,8 +93,8 @@ export class InstagramAccountClient {
     return u.toString();
   }
 
-  /** Código → token de corta duración (1 h) y el id de usuario que Meta devuelve con él. */
-  async exchangeCode(code: string, redirectUri: string): Promise<{ shortToken: string; userId: string | null }> {
+  /** Código → token de corta duración (1 h). */
+  async exchangeCode(code: string, redirectUri: string): Promise<{ shortToken: string }> {
     const body = new URLSearchParams({
       client_id: this.o.appId,
       client_secret: this.o.appSecret,
@@ -106,7 +106,7 @@ export class InstagramAccountClient {
     const r = rec(Array.isArray(json?.data) ? json.data[0] : json);
     const token = typeof r?.access_token === "string" ? r.access_token : null;
     if (!token) throw new InstagramAccountError("Instagram: respuesta sin token", { httpStatus: 200, transient: false, authProblem: true });
-    return { shortToken: token, userId: idOf(r?.user_id) };
+    return { shortToken: token };
   }
 
   /** Corta → larga duración (60 días). Solo servidor: lleva el secreto de la app. */
@@ -168,7 +168,7 @@ export class InstagramAccountClient {
   private async call(url: string, init: { method?: string; headers?: Record<string, string>; body?: URLSearchParams } = {}): Promise<any> {
     let res: Response;
     try {
-      res = await (this.o.fetchImpl ?? fetch)(url, { ...init, signal: AbortSignal.timeout(this.timeoutMs) });
+      res = await (this.o.fetchImpl ?? fetch)(url, { ...init, signal: AbortSignal.timeout(this.timeoutMs), redirect: "error" });
     } catch (err) {
       // la URL puede llevar tokens: el mensaje solo trae el tipo de error
       throw new InstagramAccountError(`Instagram: sin respuesta (${err instanceof Error ? err.name : "error"})`, { httpStatus: 0, transient: true, authProblem: false });
@@ -183,10 +183,9 @@ export class InstagramAccountClient {
     if (res.ok) return parsed;
     const e = rec(rec(parsed)?.error);
     const code = typeof e?.code === "number" ? e.code : typeof rec(parsed)?.code === "number" ? rec(parsed)!.code : undefined;
-    const msg = typeof e?.message === "string" ? e.message : typeof rec(parsed)?.error_message === "string" ? rec(parsed)!.error_message : "";
     const transient = res.status === 429 || res.status >= 500 || (code !== undefined && [1, 2, 4, 17, 32, 613].includes(code));
     const authProblem = !transient && (res.status === 400 || res.status === 401 || res.status === 403 || code === 190 || code === 102);
-    throw new InstagramAccountError(`Instagram ${res.status}${code !== undefined ? ` (${code})` : ""}: ${msg.slice(0, 200)}`, {
+    throw new InstagramAccountError(`Instagram ${res.status}${code !== undefined ? ` (${code})` : ""}`, {
       httpStatus: res.status,
       code,
       transient,

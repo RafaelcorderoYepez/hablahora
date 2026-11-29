@@ -85,6 +85,13 @@ describe("Instagram: configuración", () => {
     expect(problems({ ...BASE, ...META, INTEGRATIONS_KEY: "corta" })).toEqual([expect.stringContaining("32 bytes")]);
   });
 
+  it("META_GRAPH_VERSION debe verse como v23.0 (va dentro de la URL de la Graph API)", () => {
+    for (const bad of ["23.0", "v23", "v23.0/../x", "v23.0?x=1", "latest"]) {
+      expect(problems({ ...BASE, ...META, META_GRAPH_VERSION: bad }), bad).toEqual([expect.stringContaining("META_GRAPH_VERSION")]);
+    }
+    expect(loadConfig({ ...BASE, ...META, META_GRAPH_VERSION: "v24.1" }).instagram?.graphVersion).toBe("v24.1");
+  });
+
   it("META_GRAPH_BASE debe ser una URL", () => {
     expect(problems({ ...BASE, ...META, META_GRAPH_BASE: "no-es-url" })).toEqual([expect.stringContaining("META_GRAPH_BASE")]);
   });

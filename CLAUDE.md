@@ -295,6 +295,12 @@ sigue fuera está en `docs/ROADMAP.md`.
   hasta 1000 bytes (`splitByBytes`); los mensajes que no son texto reciben un aviso fijo sin pasar por el modelo. El cliente no trae
   teléfono: el contacto se guarda **sin verificar**, como en el chat web, y el cliente solo ve lo de **su** conversación. El IGSID es el
   `external_id` y nunca llega al modelo.
+- **Un canal está activo si la conexión de su sitio está `ok`** (no usa `locations.chat_enabled`, que es solo del chat web). Reconectar un
+  sitio a otra cuenta no cancela la suscripción de la anterior (sus mensajes se ignoran). `account_in_use` no dice de quién es la cuenta.
+  El contacto sin verificar acepta cualquier correo y los avisos de reserva van ahí, como en el chat web.
+- **Nada de Meta se guarda ni se devuelve como texto**: `last_error` son textos fijos (`INSTAGRAM_LAST_ERRORS`); en logs, solo estado y códigos; la
+  URL registrada no lleva la cadena de consulta (códigos de OAuth, `hub.verify_token`). Antes de una respuesta del equipo ya enviada, si
+  falla guardar: `message_sent_not_saved` (no reenviar). Anti-inundación: tope por conexión y avisos fijos una vez por cliente cada 24 h.
 - Fuera sin acuerdo previo: Messenger, WhatsApp por sitio (Embedded Signup), plantillas fuera de 24 h, comentarios y mensajes privados, publicar contenido.
 
 ## Referencia de comportamiento

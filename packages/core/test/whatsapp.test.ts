@@ -44,6 +44,32 @@ describe("parseo", () => {
   });
 });
 
+describe("parseo defensivo", () => {
+  it("entry, changes, value o messages nulos o con otra forma no lanzan: se ignoran", () => {
+    const wrap = (entry: unknown) => ({ object: "whatsapp_business_account", entry });
+    const cases: unknown[] = [
+      null,
+      undefined,
+      "texto",
+      42,
+      [],
+      { object: "whatsapp_business_account" },
+      wrap(null),
+      wrap("x"),
+      wrap({}),
+      wrap([null]),
+      wrap([{ changes: null }]),
+      wrap([{ changes: "x" }]),
+      wrap([{ changes: [null] }]),
+      wrap([{ changes: [{ field: "messages", value: null }] }]),
+      wrap([{ changes: [{ field: "messages", value: { metadata: { phone_number_id: "1" }, messages: null, contacts: 5 } }] }]),
+      wrap([{ changes: [{ field: "messages", value: { metadata: { phone_number_id: "1" }, messages: [null, 3, {}, { id: 1, from: 2 }], contacts: [null] } }] }]),
+    ];
+    for (const body of cases) expect(() => parseWebhook(body), JSON.stringify(body)).not.toThrow();
+    for (const body of cases) expect(parseWebhook(body)).toEqual([]);
+  });
+});
+
 describe("mensajes largos", () => {
   it("corta en trozos de hasta 4096 caracteres respetando párrafos", () => {
     const text = Array.from({ length: 30 }, (_, i) => `Párrafo ${i} `.repeat(30)).join("\n\n");

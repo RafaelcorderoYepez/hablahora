@@ -5,6 +5,10 @@ export const CHANNEL_JOB_INTERVAL_MS = 3 * 3600_000;
 /** Conexiones que se renuevan por pasada (de a una; el resto queda para la siguiente). */
 export const CHANNEL_REFRESH_BATCH = 20;
 
+/** Filas de `inbound_events` que se borran por lote, y lotes por pasada (tope: 5000 filas por pasada). */
+export const INBOUND_PURGE_BATCH = 1000;
+export const INBOUND_PURGE_MAX_BATCHES = 5;
+
 export interface ChannelJobLog {
   error(detail: unknown, message: string): void;
 }
@@ -13,12 +17,18 @@ export interface ChannelJobDeps {
   instagram: Pick<InstagramConnectService, "refreshConnection">;
   /** conexiones que toca renovar (ids solamente) */
   due: (limit: number) => Promise<{ tenantId: string; connectionId: string }[]>;
+  /** borra hasta `limit` eventos de deduplicación viejos (más de 7 días) y devuelve cuántos; sin esto no se purga */
+  purge?: (limit: number) => Promise<number>;
   log: ChannelJobLog;
 }
 
 /** La consulta real, contra la base (función SECURITY DEFINER que solo devuelve ids). */
-export function dbChannelDue(db: Db, clock: () => Date = () => new Date()): Pick<ChannelJobDeps, "due"> {
-  return { due: (limit) => instagramTokensDue(db, clock(), limit) };
+export function dbChannelDue(db: Db, clock: () => Date = () => new Date()): Pick<ChannelJobDeps, "due" | "purge"> {
+  return {
+    due: (limit) => instagramTokensDue(db, clock(), limit),
+    // función SECURITY DEFINER: solo devuelve la cantidad borrada
+    purge: async (limit) => (await db.query("SELECT inbound_events_purge(interval '7 days', $1) AS n", [limit])).rows[0].n as number,
+  };
 }
 
 export interface ChannelTickResult {
@@ -27,6 +37,8 @@ export interface ChannelTickResult {
   failed: number;
   /** fallos transitorios (red, 5xx): se reintentan en la próxima pasada */
   deferred: number;
+  /** eventos de deduplicación viejos borrados */
+  purged: number;
 }
 
 /**
@@ -34,7 +46,7 @@ export interface ChannelTickResult {
  * (jamás tokens). Un rechazo de Meta deja la conexión fuera de la consulta (ya no está 'ok'): sin tormenta de reintentos.
  */
 export async function runChannelTick(deps: ChannelJobDeps): Promise<ChannelTickResult> {
-  const result: ChannelTickResult = { refreshed: 0, failed: 0, deferred: 0 };
+  const result: ChannelTickResult = { refreshed: 0, failed: 0, deferred: 0, purged: 0 };
   let due: { tenantId: string; connectionId: string }[] = [];
   try {
     due = await deps.due(CHANNEL_REFRESH_BATCH);
@@ -54,7 +66,22 @@ export async function runChannelTick(deps: ChannelJobDeps): Promise<ChannelTickR
       }
     }
   }
+  await purgeInboundEvents(deps, result);
   return result;
+}
+
+/** Limpieza acotada de `inbound_events`: lotes de `INBOUND_PURGE_BATCH`, a lo más `INBOUND_PURGE_MAX_BATCHES` por pasada. Nunca lanza. */
+async function purgeInboundEvents(deps: ChannelJobDeps, result: ChannelTickResult): Promise<void> {
+  if (!deps.purge) return;
+  try {
+    for (let i = 0; i < INBOUND_PURGE_MAX_BATCHES; i++) {
+      const n = await deps.purge(INBOUND_PURGE_BATCH);
+      result.purged += n;
+      if (n < INBOUND_PURGE_BATCH) break;
+    }
+  } catch (err) {
+    deps.log.error(err, "la limpieza de inbound_events falló");
+  }
 }
 
 /**

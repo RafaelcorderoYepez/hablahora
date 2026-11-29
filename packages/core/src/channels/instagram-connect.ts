@@ -7,6 +7,8 @@ export const INSTAGRAM_LAST_ERRORS = {
   subscribe: "No se pudo suscribir a los mensajes de la cuenta: vuelve a conectar Instagram",
   refresh: "No se pudo renovar el acceso: vuelve a conectar Instagram",
   unreadable: "No se pudo leer la conexión guardada: vuelve a conectar Instagram",
+  tokenExpired: "El acceso de Instagram venció: vuelve a conectar la cuenta",
+  tokenRejected: "Instagram rechazó el acceso de la cuenta: vuelve a conectar Instagram",
 } as const;
 
 /** Un token que vence en menos de esto muestra aviso en la consola. */

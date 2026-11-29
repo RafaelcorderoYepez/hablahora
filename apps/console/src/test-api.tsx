@@ -1,10 +1,19 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { render } from "@testing-library/react";
+import { configure, render } from "@testing-library/react";
 import { vi } from "vitest";
 import { App } from "./App.js";
 import { forgetSite } from "./site.js";
 
 // API simulada para los tests de la consola: responde por "MÉTODO /ruta" y guarda lo recibido.
+
+/**
+ * Espera máxima de `findBy*` y `waitFor` en los tests de la consola. El valor por defecto (1 s) se queda corto cuando el
+ * equipo está ocupado (la ruta carga perezosa, las consultas y los `getByRole` sobre un DOM grande son lentos): el test
+ * fallaba sin que nada estuviera mal. Solo alarga lo que espera; no cambia lo que se comprueba. Va por debajo del
+ * `testTimeout` de Vitest (20 s) para que un fallo real se vea como fallo de la comprobación y no como tiempo agotado.
+ */
+export const ASYNC_TIMEOUT_MS = 10_000;
+configure({ asyncUtilTimeout: ASYNC_TIMEOUT_MS });
 
 export type Handler = (body: any, url: URL) => Response | object | Promise<Response | object>;
 

@@ -174,7 +174,7 @@ function GoogleCard({ status, onDisconnected }: { status: Status; onDisconnected
   const state = status.connected ? (status.status ?? "ok") : null;
   const tone = state === "ok" ? "success" : state === "revoked" ? "warning" : "danger";
   // el servidor guarda el texto en español: se traduce el que conocemos
-  const serverError = status.lastError ? (locale === "en" ? i.serverErrors[status.lastError] ?? status.lastError : status.lastError) : null;
+  const serverError = status.lastError ? (locale === "en" ? (Object.hasOwn(i.serverErrors, status.lastError) ? i.serverErrors[status.lastError] : status.lastError) : status.lastError) : null;
 
   return (
     <Card title={i.google} hint={i.googleHint}>
@@ -371,7 +371,7 @@ function ResourceRow({
   };
   const calendarLabel = (c: GoogleCalendarItem) =>
     `${c.name}${c.primary ? ` (${i.calendarPrimary})` : ""}${isReadOnly(c) ? ` (${i.calendarReadOnly})` : ""}`;
-  const serverError = link?.lastError ? (locale === "en" ? i.serverErrors[link.lastError] ?? link.lastError : link.lastError) : null;
+  const serverError = link?.lastError ? (locale === "en" ? (Object.hasOwn(i.serverErrors, link.lastError) ? i.serverErrors[link.lastError] : link.lastError) : link.lastError) : null;
   const selectId = `${uid}-cal`;
 
   return (

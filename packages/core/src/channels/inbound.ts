@@ -6,7 +6,7 @@ import { KeyedQueue } from "../util/keyed-queue.js";
 import type { ChannelAccount, ChannelAdapter, ChannelInboundMessage } from "./adapter.js";
 import type { ChannelConnectionService } from "./connections.js";
 import { channelText, type ChannelTextKey } from "./messages.js";
-import { DEFAULT_SENDER_RATE_LIMIT, SenderRateLimiter } from "./rate-limit.js";
+import { DEFAULT_CONNECTION_CAP, DEFAULT_NOTICE_INTERVAL_MS, DEFAULT_SENDER_RATE_LIMIT, NoticeThrottle, SenderRateLimiter } from "./rate-limit.js";
 
 export interface ChannelInboundOptions {
   db: Db;
@@ -17,12 +17,17 @@ export interface ChannelInboundOptions {
   log?: Pick<Console, "info" | "warn" | "error">;
   /** mensajes por cliente en una ventana (por defecto 30 cada 10 minutos) */
   rateLimit?: { max: number; windowMs: number };
+  /** mensajes por conexión (negocio + cuenta) en una ventana (por defecto 300 cada 10 minutos); pasado el tope se descarta en silencio */
+  connectionCap?: { max: number; windowMs: number };
+  /** cada aviso fijo ('limit', 'unavailable') llega a un mismo cliente a lo más una vez en este tiempo (por defecto 24 h) */
+  noticeIntervalMs?: number;
   /** el negocio llegó al 80 % de las conversaciones de su plan (una vez por mes) */
   onUsageWarning?: (u: { tenantId: string; used: number; limit: number }) => void | Promise<void>;
 }
 
 type Outcome =
   | { kind: "duplicate" }
+  | { kind: "dropped" }
   | { kind: "blocked"; text: ChannelTextKey; locale: string; notify: boolean }
   | { kind: "ok"; conv: ConversationRow; locale: string; warn?: { month: string; used: number; limit: number } };
 
@@ -42,6 +47,8 @@ type Outcome =
 export class ChannelInbound {
   private queue = new KeyedQueue();
   private limiter: SenderRateLimiter;
+  private connectionCap: SenderRateLimiter;
+  private notices: NoticeThrottle;
   private clock: () => Date;
   private log: Pick<Console, "info" | "warn" | "error">;
 
@@ -49,6 +56,8 @@ export class ChannelInbound {
     this.clock = opts.clock ?? (() => new Date());
     this.log = opts.log ?? console;
     this.limiter = new SenderRateLimiter(opts.rateLimit ?? DEFAULT_SENDER_RATE_LIMIT);
+    this.connectionCap = new SenderRateLimiter(opts.connectionCap ?? DEFAULT_CONNECTION_CAP);
+    this.notices = new NoticeThrottle(opts.noticeIntervalMs ?? DEFAULT_NOTICE_INTERVAL_MS);
   }
 
   async process(adapter: ChannelAdapter, msg: ChannelInboundMessage): Promise<void> {
@@ -76,6 +85,13 @@ export class ChannelInbound {
         [provider, msg.providerMessageId, tenantId],
       );
       if (fresh.rowCount === 0) return { kind: "duplicate" };
+
+      // tope por conexión (inundación desde muchas cuentas): se descarta sin modelo, sin aviso y sin gastar envíos de Meta
+      const cap = this.connectionCap.hit(`${provider}:${tenantId}:${msg.accountId}`, now.getTime());
+      if (cap !== "ok") {
+        if (cap === "exceeded_first") this.log.warn(`${tag} tope de mensajes por conexión alcanzado: se descartan los siguientes (negocio ${tenantId}, cuenta ${msg.accountId})`);
+        return { kind: "dropped" };
+      }
 
       const site = await tx.query("SELECT default_locale, timezone FROM locations WHERE id = $1", [locationId]);
       const locale: string = site.rows[0]?.default_locale ?? "es";
@@ -113,9 +129,11 @@ export class ChannelInbound {
       return { kind: "ok", conv, locale, warn };
     });
 
-    if (outcome.kind === "duplicate") return;
+    if (outcome.kind === "duplicate" || outcome.kind === "dropped") return;
     if (outcome.kind === "blocked") {
-      if (outcome.notify) await this.sendParts(adapter, await account(), msg.senderId, channelText(outcome.text, outcome.locale));
+      // los avisos fijos de límite y de no disponible, una vez por cliente cada 24 h (el aviso de "rate" ya sale una vez por exceso)
+      const once = outcome.text === "rate" || this.notices.shouldSend(`${provider}:${locationId}:${msg.senderId}:${outcome.text}`, now.getTime());
+      if (outcome.notify && once) await this.sendParts(adapter, await account(), msg.senderId, channelText(outcome.text, outcome.locale));
       return;
     }
     const { conv, locale } = outcome;
@@ -177,12 +195,12 @@ export class ChannelInbound {
   /** Aviso del 80 %: una vez por mes (tenants.usage_warned_month). */
   private async warnUsage(tenantId: string, month: string, used: number, limit: number): Promise<void> {
     if (!this.opts.onUsageWarning) return;
-    const { rowCount } = await this.opts.db.query(
-      "UPDATE tenants SET usage_warned_month = $2 WHERE id = $1 AND usage_warned_month IS DISTINCT FROM $2",
-      [tenantId, month],
-    );
-    if (!rowCount) return;
     try {
+      const { rowCount } = await this.opts.db.query(
+        "UPDATE tenants SET usage_warned_month = $2 WHERE id = $1 AND usage_warned_month IS DISTINCT FROM $2",
+        [tenantId, month],
+      );
+      if (!rowCount) return;
       await this.opts.onUsageWarning({ tenantId, used, limit });
     } catch (err) {
       this.log.warn("[plan] no se pudo avisar del uso", tenantId, err);

@@ -493,7 +493,8 @@ describe("errores de la Graph API", () => {
   it("token vencido (190): la conexión queda 'expired' con el motivo, y los mensajes siguientes se ignoran", async () => {
     graphReply = metaError(400, { message: "Session has expired", type: "OAuthException", code: 190, error_subcode: 463 });
     await dm("hola", [say("respuesta que no se puede entregar")]);
-    expect(await status()).toMatchObject({ status: "expired", last_error: expect.stringContaining("190") });
+    expect(await status()).toMatchObject({ status: "expired", last_error: expect.stringContaining("venció") });
+    expect(JSON.stringify(await status())).not.toContain("Session has expired"); // el texto de Meta no se guarda
     expect(JSON.stringify(await status())).not.toContain("tok-1"); // el token nunca se anota
 
     graphReply = ok;
@@ -512,7 +513,8 @@ describe("errores de la Graph API", () => {
   it("permisos revocados (200) o HTTP 401: la conexión queda en 'error' o 'expired'", async () => {
     graphReply = metaError(403, { message: "Permissions error", code: 200 });
     await dm("hola", [say("x")]);
-    expect(await status()).toMatchObject({ status: "error", last_error: expect.stringContaining("200") });
+    expect(await status()).toMatchObject({ status: "error", last_error: expect.stringContaining("rechazó") });
+    expect((await status()).last_error).not.toContain("Permissions error"); // el texto de Meta no se guarda
     await connections().upsert(IDS.tenantA, { locationId: IDS.locA, provider: "instagram", accountId: "ig-1", token: "t2" });
     graphReply = () => new Response("unauthorized", { status: 401 });
     await dm("hola", [say("x")]);

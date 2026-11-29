@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { sameSecret } from "../same-secret.js";
 import { parseWebhook, verifySignature, type BackgroundTasks, type InboundProcessor } from "@hablahora/core";
 
 export interface WhatsAppRoutesOptions {
@@ -22,9 +23,10 @@ export function whatsappRoutes(app: FastifyInstance, opts: WhatsAppRoutesOptions
 
   // Verificación inicial que hace Meta al suscribir el webhook
   app.get("/webhook", async (req, reply) => {
-    const q = req.query as Record<string, string>;
-    if (q["hub.mode"] === "subscribe" && q["hub.verify_token"] === opts.verifyToken) {
-      return reply.type("text/plain").send(q["hub.challenge"]);
+    const q = req.query as Record<string, unknown>;
+    const token = q["hub.verify_token"];
+    if (q["hub.mode"] === "subscribe" && typeof token === "string" && sameSecret(token, opts.verifyToken)) {
+      return reply.type("text/plain").send(String(q["hub.challenge"] ?? ""));
     }
     return reply.code(403).send();
   });
@@ -35,7 +37,14 @@ export function whatsappRoutes(app: FastifyInstance, opts: WhatsAppRoutesOptions
       return reply.code(401).send();
     }
     // Responder 200 de inmediato: Meta reintenta si tardamos, y el agente puede demorar segundos.
-    for (const msg of parseWebhook(req.body)) {
+    let messages: ReturnType<typeof parseWebhook> = [];
+    try {
+      messages = parseWebhook(req.body);
+    } catch (err) {
+      // una forma inesperada (firmada, pero rara) se ignora: responder 200 evita reintentos inútiles
+      app.log.warn({ err: err instanceof Error ? err.name : "error" }, "whatsapp: webhook ilegible, se ignora");
+    }
+    for (const msg of messages) {
       opts.background.track(
         opts.processor.process(msg).catch((err) => app.log.error({ err, msg: msg.waMessageId }, "inbound falló")),
       );

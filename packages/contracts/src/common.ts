@@ -96,6 +96,7 @@ export const ErrorReason = z.enum([
   "channel_not_supported",
   "reply_window_expired",
   "channel_send_failed",
+  "message_sent_not_saved",
   "reply_in_progress",
   // plataforma
   "plan_limit_staff",

@@ -36,9 +36,10 @@ export function createInstagram(o: InstagramSetupOptions) {
     graphVersion: o.config.graphVersion,
     graphBase: o.config.graphBase,
     fetchImpl: o.fetchImpl,
-    onTokenProblem: async (accountId, status, detail) => {
+    onTokenProblem: async (accountId, status, detail, info) => {
       const changed = await o.connections.markAccountStatus("instagram", accountId, status, detail);
-      if (changed) log.warn(`[instagram] la conexión de la cuenta ${accountId} quedó en ${status}: ${detail}`);
+      // solo estado y códigos de Meta: ni su texto ni tokens
+      if (changed) log.warn(`[instagram] la conexión de la cuenta ${accountId} quedó en ${status} (http ${info.httpStatus}, código ${info.code ?? "-"}/${info.subcode ?? "-"})`);
     },
   });
   const pipeline = new ChannelInbound({
