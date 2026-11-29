@@ -20,6 +20,7 @@ const es = {
     retry: "Reintentar",
     cancel: "Cancelar",
     menu: "Menú",
+    businessType: "Rubro",
     genericError: "No se pudo completar. Intenta de nuevo.",
   },
   nav: {
@@ -190,6 +191,7 @@ const en: Messages = {
     retry: "Try again",
     cancel: "Cancel",
     menu: "Menu",
+    businessType: "Business type",
     genericError: "That didn't work. Please try again.",
   },
   nav: {

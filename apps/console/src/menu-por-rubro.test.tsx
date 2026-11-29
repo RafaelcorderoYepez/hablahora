@@ -73,6 +73,14 @@ describe("menú por rubro", () => {
     expect(has("Agente")).toBe(true);
   });
 
+  it("muestra el rubro del negocio bajo su nombre, solo como texto", async () => {
+    api([]);
+    renderAt("/");
+    const label = await screen.findByTestId("business-type", {}, SLOW);
+    expect(label.textContent).toBe("Rubro: Salón de belleza");
+    expect(label.querySelector("a,button,input,select")).toBeNull();
+  });
+
   it("oculta solo las páginas del rubro; lo esencial siempre está", async () => {
     api(["metrics", "knowledge"]);
     renderAt("/");

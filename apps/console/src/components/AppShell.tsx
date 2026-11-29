@@ -41,7 +41,7 @@ import type { BookingModel, HideablePage, ModuleKey } from "@hablahora/contracts
 import { authClient } from "../auth-client.js";
 import { useBookingModelState, useHiddenPages, useModules } from "../booking-model.js";
 import { useI18n, type Locale, type Messages } from "../i18n.js";
-import { googleStatusQuery, handoffCountQuery, instagramStatusQuery, locationsQuery, messengerStatusQuery, meQuery, orderCountQuery, organizationsQuery, whatsappStatusQuery } from "../queries.js";
+import { businessQuery, googleStatusQuery, handoffCountQuery, instagramStatusQuery, locationsQuery, messengerStatusQuery, meQuery, orderCountQuery, organizationsQuery, whatsappStatusQuery } from "../queries.js";
 import { chooseSite, currentSite, loadSite, siteColor, subscribeSite } from "../site.js";
 
 const NAV = [
@@ -158,6 +158,7 @@ function NavLinks({ variant, onNavigate }: { variant: ShellVariant; onNavigate?:
 export function AppShell({ variant = "business" }: { variant?: ShellVariant }) {
   const { t, locale, setLocale } = useI18n();
   const me = useQuery(meQuery).data!;
+  const businessType = useQuery({ ...businessQuery, enabled: variant === "business" && me.business?.status !== "closed" }).data?.businessType;
   const [open, setOpen] = useState(false);
   // el sitio elegido, antes de que las páginas pidan sus datos
   if (variant === "business") loadSite(me.business?.tenantId ?? null);
@@ -188,7 +189,14 @@ export function AppShell({ variant = "business" }: { variant?: ShellVariant }) {
           <Button variant="ghost" size="icon" className="md:hidden" aria-label={t.common.menu} onClick={() => setOpen(true)}>
             <MenuIcon className="h-5 w-5" aria-hidden="true" />
           </Button>
-          <p className="min-w-0 flex-1 truncate font-semibold">{variant === "platform" ? t.platform.title : me.business?.name}</p>
+          <div className="min-w-0 flex-1">
+            <p className="truncate font-semibold">{variant === "platform" ? t.platform.title : me.business?.name}</p>
+            {variant === "business" && businessType ? (
+              <p className="truncate text-xs text-muted" data-testid="business-type">
+                {t.common.businessType}: {locale === "en" ? businessType.nameEn : businessType.name}
+              </p>
+            ) : null}
+          </div>
           {variant === "business" && me.business && me.business.status !== "closed" ? <SiteSwitcher /> : null}
           <UserMenu locale={locale} variant={variant} />
         </header>
