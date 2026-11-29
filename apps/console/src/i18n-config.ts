@@ -3,6 +3,7 @@
 import { integrationsErrorsEn, integrationsErrorsEs } from "./i18n-integrations.js";
 import { knowledgeErrorsEs, knowledgeErrorsEn } from "./i18n-knowledge.js";
 import { ordersErrorsEn, ordersErrorsEs } from "./i18n-orders.js";
+import { vehiclesErrorsEn, vehiclesErrorsEs } from "./i18n-vehicles.js";
 import { stayErrorsEn, stayErrorsEs } from "./i18n-stay.js";
 
 export const configEs = {
@@ -44,6 +45,7 @@ export const configEs = {
     buffer_too_long: stayErrorsEs.buffer_too_long,
     ...knowledgeErrorsEs,
     ...ordersErrorsEs,
+    ...vehiclesErrorsEs,
     ...integrationsErrorsEs,
   } as Record<string, string>,
   days: ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"],
@@ -335,6 +337,7 @@ export const configEn: ConfigMessages = {
     buffer_too_long: stayErrorsEn.buffer_too_long,
     ...knowledgeErrorsEn,
     ...ordersErrorsEn,
+    ...vehiclesErrorsEn,
     ...integrationsErrorsEn,
   },
   days: ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"],

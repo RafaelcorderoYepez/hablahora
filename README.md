@@ -1158,7 +1158,7 @@ de `docs/ROADMAP.md` por decisión del dueño del producto.
 
 ## Inventario de vehículos (automotora)
 
-Módulo `vehicles` (`tenants.modules`, como Pedidos): lo enciende la plataforma o el rubro **Automotora** (dato de la migración 0030: modelo `staff`, asesores, servicios "Visita con un asesor" y "Prueba de manejo" sin precio, instrucciones del agente que prohíben prometer financiamiento, descuentos o aprobaciones). Sin el módulo todo queda idéntico a hoy. Esta fase cubre datos y motor (`packages/core/src/vehicles`, `VehicleService`); las herramientas del agente y la consola van en las siguientes.
+Módulo `vehicles` (`tenants.modules`, como Pedidos): lo enciende la plataforma o el rubro **Automotora** (dato de la migración 0030: modelo `staff`, asesores, servicios "Visita con un asesor" y "Prueba de manejo" sin precio, instrucciones del agente que prohíben prometer financiamiento, descuentos o aprobaciones). Sin el módulo todo queda idéntico a hoy. Cubre datos y motor (`packages/core/src/vehicles`, `VehicleService`), las herramientas del agente, la API y la consola (secciones siguientes).
 
 **Modelo de datos** (RLS forzado, migración 0030)
 - `vehicles`: una fila por unidad, del negocio completo (todas las sucursales); `location_id` es la sucursal donde está. Código de stock único por negocio sin distinguir mayúsculas. Marca, modelo, versión, año (1950-2100), condición (`new`/`used`), carrocería, combustible, transmisión, kilometraje (obligatorio en un usado), color, precio (entero en la unidad mínima de la moneda; `NULL` = "consultar"), nota de precio, descripción es/en, hasta 10 fotos y estado. `brand_norm`, `model_norm` y `search_norm` (sin acentos, minúsculas) los mantiene el motor para buscar.
@@ -1186,6 +1186,32 @@ A-101;Toyota;Corolla;XLi;2020;usado;sedán;bencina;automática;45.000;Blanco;12.
 **Seguridad**: fotos solo con enlace `https://` (sin usuario ni clave, con dominio; nada de IP, localhost ni dominios internos; hasta 500 caracteres); el servidor nunca las descarga ni las aloja. La descripción es dato del negocio, no instrucción. No se guarda patente ni datos de personas. Las escrituras de un negocio se serializan con un candado de aviso.
 
 **No incluido**: Excel (`.xlsx`, pediría una librería), subida de fotos, historial de precios, reserva de la unidad en una prueba de manejo (una prueba es una cita con un asesor), taller, interesados y financiamiento.
+
+### Consola (página Inventario)
+
+Visible solo con el módulo `vehicles` (`ModuleOnly` en la ruta `/inventario`, entrada del menú por `MODULE_PAGE`); sin él, la dirección lleva al inicio. No es una página ocultable por rubro (no está en `HIDEABLE_PAGES`). El inventario es de todo el negocio: no sigue el sitio elegido arriba; el filtro "Sucursal" aparece con más de un sitio. Todo el texto está en español e inglés (`i18n-vehicles.ts`).
+- **Unidades**: filtros de texto (marca, modelo, código, color, tipo), estado y sucursal; tabla con código, vehículo, año, km, precio (con la moneda del negocio; "Consultar" si no tiene), estado y sitio, paginada de a 50. Cada fila tiene un selector de **estado rápido** con solo las transiciones permitidas (`VEHICLE_TRANSITIONS`). El formulario de unidad (alta y edición) valida con los límites de `contracts`: el precio se escribe como en el resto de la consola (`12.990.000`; vacío = consultar), las fotos son enlaces `https://` (sin descargar nada) y un usado exige kilometraje. Borrar pide confirmación y solo vale para unidades ocultas o vendidas.
+- **Importar y exportar**: se elige un archivo CSV (se lee en el navegador; más de 2 MB se rechaza antes de enviar), se elige el modo ("todo o nada" o "solo las válidas"), **Previsualizar** muestra los conteos y una tabla de errores por fila (los primeros 100 y cuántos hay en total) y **Aplicar** solo se habilita con una vista previa del mismo contenido (y, en "todo o nada", sin errores). También hay una plantilla de ejemplo y **Exportar CSV**.
+- **Ajustes**: ofrecer el inventario en el chat, mostrar precios y el aviso de precios (es/en).
+- **Permisos**: el administrador hace todo; el equipo (`merchant_staff`) ve la lista y los ajustes y solo cambia el **estado** de una unidad; no ve la pestaña de importación. Con el negocio suspendido todo es solo lectura.
+
+### API del inventario (`/api/merchant`)
+
+Lee todo miembro; escribe `merchant_admin` desde un origen de confianza. Errores `{ error, reason, message }` (la consola traduce `reason`). Con el módulo apagado se puede leer, pero toda escritura (y la vista previa del CSV) responde 409 `vehicles_disabled`.
+
+| Ruta | Quién | Qué hace |
+| --- | --- | --- |
+| `GET /vehicles?status&query&locationId&limit&offset` | miembros | lista paginada `{ vehicles, total }` |
+| `GET /vehicles/:id` | miembros | una unidad |
+| `POST /vehicles` · `PATCH /vehicles/:id` · `DELETE /vehicles/:id` | administrador | alta (201), cambio parcial y baja (204; solo oculta o vendida) |
+| `POST /vehicles/:id/status` `{ status }` | administrador y equipo (`staffCanWrite`) | cambia el estado; es lo único que el equipo escribe |
+| `GET /vehicle-settings` | miembros | `{ settings, moduleEnabled, currency }` |
+| `PATCH /vehicle-settings` (también `PUT`) | administrador | ajustes (`enabled`, `showPrices`, aviso es/en) |
+| `POST /vehicles/import/preview` `{ csv }` | administrador | qué haría la importación, sin guardar |
+| `POST /vehicles/import/apply` `{ csv, mode }` | administrador | aplica; el modo es obligatorio (`all_or_nothing` o `valid_only`) |
+| `GET /vehicles/export.csv` | administrador | todo el inventario; `text/csv; charset=utf-8`, `attachment`, `no-store`, con BOM |
+
+Las rutas de importación llevan un tope de cuerpo de 3 MB (413 `csv_too_large`) y corren la guardia (sesión, origen, rol) **antes** de leer el cuerpo; el motor aplica además los límites del CSV (2 MB, 2000 filas: 422 `csv_too_large`, `csv_too_many_rows`, `csv_invalid`). La vista previa y el resultado traen `errors` recortado a los primeros 100 y `errorCount` con el total. Los mensajes de error de cada fila son los del motor (en español).
 
 ### Agente (inventario en el chat)
 

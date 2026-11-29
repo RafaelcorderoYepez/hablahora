@@ -369,3 +369,20 @@ export const VehicleCsvResult = VehicleCsvPreview.extend({
   updated: z.number().int(),
 });
 export type VehicleCsvResult = z.infer<typeof VehicleCsvResult>;
+
+/** Errores de fila que la API devuelve al importar (el resto se cuenta en `errorCount`). */
+export const MAX_CSV_ERRORS_SHOWN = 100;
+
+/** POST /vehicles/import/preview: el motor no necesita el modo para mostrar qué pasaría. */
+export const VehicleCsvPreviewInput = z.object({ csv: z.string(), mode: VehicleCsvMode.optional() }).strict();
+export type VehicleCsvPreviewInput = z.input<typeof VehicleCsvPreviewInput>;
+
+/** POST /vehicles/import/apply: el modo es obligatorio (no se aplica nada "por defecto"). */
+export const VehicleCsvApplyInput = z.object({ csv: z.string(), mode: VehicleCsvMode }).strict();
+export type VehicleCsvApplyInput = z.input<typeof VehicleCsvApplyInput>;
+
+/** Lo que devuelven la vista previa y la aplicación: errores recortados a los primeros 100 y el total. */
+export const VehicleCsvPreviewOut = VehicleCsvPreview.extend({ errorCount: z.number().int() });
+export type VehicleCsvPreviewOut = z.infer<typeof VehicleCsvPreviewOut>;
+export const VehicleCsvResultOut = VehicleCsvResult.extend({ errorCount: z.number().int() });
+export type VehicleCsvResultOut = z.infer<typeof VehicleCsvResultOut>;

@@ -50,6 +50,7 @@ import {
   merchantInbox as inbox,
   merchantLogo as logo,
   OrderService,
+  VehicleService,
   currentLocation,
   withTenant,
   type BookingNoticeKind,
@@ -69,6 +70,7 @@ import { messengerConnectRoutes, type MessengerConnectDeps } from "./messenger-c
 import { whatsappConnectRoutes, type WhatsAppConnectDeps } from "./whatsapp-connect.js";
 import { knowledgeErrorReply, knowledgeRoutes } from "./knowledge.js";
 import { ordersRoutes } from "./orders.js";
+import { vehiclesRoutes } from "./vehicles.js";
 import { parse } from "./validate.js";
 
 export interface MerchantRoutesOptions {
@@ -88,6 +90,8 @@ export interface MerchantRoutesOptions {
   knowledge?: KnowledgeService;
   /** menú y pedidos; si no se indica, se crea uno con `db` y `clock` (sin avisos) */
   orders?: OrderService;
+  /** inventario de vehículos; si no se indica, se crea uno con `db` y `clock` */
+  vehicles?: VehicleService;
   /** trabajo en segundo plano (procesar archivos y enlaces); lo comparte el servidor para el apagado ordenado */
   background?: BackgroundTasks;
   /** Google Calendar; sin él la integración existe solo como "no configurada" */
@@ -141,6 +145,7 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
   const bookings = opts.bookings ?? new BookingService(opts.db, clock);
   const knowledge = opts.knowledge ?? new KnowledgeService({ db: opts.db, clock });
   const orders = opts.orders ?? new OrderService({ db: opts.db, clock });
+  const vehicles = opts.vehicles ?? new VehicleService({ db: opts.db, clock });
   const background = opts.background ?? new BackgroundTasks();
   app.decorateRequest("merchant", null as unknown as Business);
   app.decorateRequest("merchantUserId", "");
@@ -667,6 +672,9 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
     }),
   );
 
+  // ---------- inventario de vehículos ----------
+  app.register(async (scope) => vehiclesRoutes(scope, { vehicles, guard }));
+
   // ---------- errores ----------
   app.setErrorHandler((err, req, reply) => {
     if (knowledgeErrorReply(err, req, reply)) return;
@@ -686,6 +694,9 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
       return reply.code(404).send({ error: "not_found", reason, message: err.message });
     }
     const status = (err as { statusCode?: number }).statusCode;
+    if (status === 413 && req.url.startsWith("/api/merchant/vehicles/import")) {
+      return reply.code(413).send({ error: "too_large", reason: "csv_too_large", message: "El archivo CSV es demasiado grande" });
+    }
     if (status === 413) {
       return reply.code(413).send({ error: "too_large", reason: "logo_too_large", message: "El archivo puede pesar hasta 256 KB" });
     }

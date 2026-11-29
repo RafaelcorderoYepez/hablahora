@@ -1,4 +1,6 @@
 import type {
+  VehicleList,
+  VehicleSettingsInfo,
   BookingList,
   Business,
   ConversationDetail,
@@ -200,6 +202,33 @@ export const knowledgeTextQuery = (id: string) =>
 export const menuQuery = queryOptions({ queryKey: ["menu"], queryFn: () => api<MenuTree>("/api/merchant/menu") });
 
 /** Ajustes de pedidos del sitio, el interruptor "Recibiendo pedidos" y si el negocio tiene el módulo. */
+/** Todo lo del inventario (lista y ajustes) cuelga de esta clave. */
+export const VEHICLES_KEY = ["vehicles"] as const;
+
+/** Filtros del inventario (la API pagina; el inventario es de todo el negocio, no de un sitio). */
+export interface VehicleFilters {
+  query?: string;
+  status?: string;
+  locationId?: string;
+  limit: number;
+  offset: number;
+}
+export const vehiclesQuery = (f: VehicleFilters) =>
+  queryOptions({
+    queryKey: ["vehicles", "list", f],
+    queryFn: () =>
+      api<VehicleList>(
+        `/api/merchant/vehicles?${params({ query: f.query?.trim() || undefined, status: f.status || undefined, locationId: f.locationId || undefined, limit: String(f.limit), offset: String(f.offset) })}`,
+      ),
+    placeholderData: (previous) => previous,
+  });
+
+/** Ajustes del inventario y si el negocio tiene el módulo. */
+export const vehicleSettingsQuery = queryOptions({
+  queryKey: ["vehicles", "settings"],
+  queryFn: () => api<VehicleSettingsInfo>("/api/merchant/vehicle-settings"),
+});
+
 export const orderSettingsQuery = queryOptions({
   queryKey: ["orders", "settings"],
   queryFn: () => api<OrderSettingsInfo>("/api/merchant/orders/settings"),

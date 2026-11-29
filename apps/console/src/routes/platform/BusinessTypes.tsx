@@ -18,6 +18,7 @@ import { Loaded } from "../../components/common.js";
 import { useI18n } from "../../i18n.js";
 import { platformBusinessTypesQuery, write } from "../../queries.js";
 import { usePlatformSave } from "./common.js";
+import { OPTIONAL_MODULES, toggleModule } from "./modules.js";
 
 /** Rubros: lo que recibe un negocio nuevo según su tipo. */
 export function PlatformBusinessTypesPage() {
@@ -418,14 +419,12 @@ function TypeForm({ type, onDone }: { type: BusinessType | null; onDone: () => v
               <input type="checkbox" checked disabled />
               {p.moduleNames.booking}
             </label>
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={f.modules.includes("orders")}
-                onChange={(e) => set({ modules: e.target.checked ? ["booking", "orders"] : ["booking"] })}
-              />
-              {p.moduleNames.orders}
-            </label>
+            {OPTIONAL_MODULES.map((m) => (
+              <label key={m} className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={f.modules.includes(m)} onChange={(e) => set({ modules: toggleModule(f.modules, m, e.target.checked) })} />
+                {p.moduleNames[m]}
+              </label>
+            ))}
           </div>
         </fieldset>
       </Section>

@@ -8,6 +8,7 @@ import { configEn, configEs } from "./i18n-config.js";
 import { integrationsEn, integrationsEs } from "./i18n-integrations.js";
 import { knowledgeEn, knowledgeEs } from "./i18n-knowledge.js";
 import { ordersEn, ordersEs } from "./i18n-orders.js";
+import { vehiclesEn, vehiclesEs } from "./i18n-vehicles.js";
 
 export type Locale = "es" | "en";
 export type Role = "owner" | "admin" | "member";
@@ -27,6 +28,7 @@ const es = {
     bookings: "Reservas",
     orders: "Pedidos",
     menuItems: "Menú",
+    inventory: "Inventario",
     conversations: "Conversaciones",
     metrics: "Métricas",
     business: "Negocio",
@@ -171,6 +173,7 @@ const es = {
   knowledge: knowledgeEs,
   integrations: integrationsEs,
   orders: ordersEs,
+  vehicles: vehiclesEs,
   agenda: agendaEs,
   inbox: inboxEs,
   metrics: metricsEs,
@@ -195,6 +198,7 @@ const en: Messages = {
     bookings: "Bookings",
     orders: "Orders",
     menuItems: "Menu",
+    inventory: "Inventory",
     conversations: "Conversations",
     metrics: "Insights",
     business: "Business",
@@ -339,6 +343,7 @@ const en: Messages = {
   knowledge: knowledgeEn,
   integrations: integrationsEn,
   orders: ordersEn,
+  vehicles: vehiclesEn,
   agenda: agendaEn,
   inbox: inboxEn,
   metrics: metricsEn,

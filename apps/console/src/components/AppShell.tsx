@@ -6,6 +6,7 @@ import {
   BookOpen,
   Bot,
   Building2,
+  Car,
   CalendarClock,
   CalendarDays,
   ClipboardList,
@@ -49,6 +50,7 @@ const NAV = [
   { to: "/reservas", key: "bookings", icon: ListChecks },
   { to: "/pedidos", key: "orders", icon: ClipboardList },
   { to: "/menu", key: "menuItems", icon: UtensilsCrossed },
+  { to: "/inventario", key: "inventory", icon: Car },
   { to: "/conversaciones", key: "conversations", icon: MessagesSquare },
   { to: "/metricas", key: "metrics", icon: ChartColumn },
   { to: "/negocio", key: "business", icon: Building2 },
@@ -76,7 +78,7 @@ const OPTIONAL_PAGE: Record<string, HideablePage> = {
 };
 
 /** Las páginas de un módulo opcional: solo aparecen si el negocio lo tiene (`business.modules`). */
-const MODULE_PAGE: Record<string, ModuleKey> = { "/pedidos": "orders", "/menu": "orders" };
+const MODULE_PAGE: Record<string, ModuleKey> = { "/pedidos": "orders", "/menu": "orders", "/inventario": "vehicles" };
 
 const PLATFORM_NAV = [
   { to: "/plataforma", key: "overview", icon: LayoutDashboard },
@@ -227,6 +229,7 @@ const SITE_INDEPENDENT = new Set([
   "conversations",
   "conversation",
   "handoff-count",
+  "vehicles",
   "knowledge",
   "google",
   "instagram",

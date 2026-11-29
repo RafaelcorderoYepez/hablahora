@@ -8,6 +8,7 @@ import { Loaded } from "../../components/common.js";
 import { formatDate, useI18n } from "../../i18n.js";
 import { platformBusinessesQuery, platformBusinessTypesQuery, platformPlansQuery, platformSettingsQuery, write } from "../../queries.js";
 import { usePlatformSave } from "./common.js";
+import { OPTIONAL_MODULES, toggleModule } from "./modules.js";
 
 const TIME_ZONES: string[] = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
 const STATUS_TONE = { active: "success", suspended: "warning", closed: "neutral" } as const;
@@ -272,14 +273,16 @@ function BusinessDetail({ business: b }: { business: PlatformBusiness }) {
             <input type="checkbox" checked disabled />
             {p.moduleNames.booking}
           </label>
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={b.modules.includes("orders")}
-              onChange={(e) => patch.mutate({ modules: e.target.checked ? ["booking", "orders"] : ["booking"] })}
-            />
-            {p.moduleNames.orders}
-          </label>
+          {OPTIONAL_MODULES.map((m) => (
+            <label key={m} className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={b.modules.includes(m)}
+                onChange={(e) => patch.mutate({ modules: toggleModule(b.modules, m, e.target.checked) })}
+              />
+              {p.moduleNames[m]}
+            </label>
+          ))}
         </div>
       </fieldset>
       <div className="flex flex-wrap gap-2">

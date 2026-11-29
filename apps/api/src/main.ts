@@ -296,6 +296,7 @@ const { app, background } = buildServer({
     serverModel,
     knowledge,
     orders,
+    vehicles,
     google: google?.routes,
     instagramConnect: instagramConnect?.routes,
     messengerConnect: messengerConnect?.routes,

@@ -26,6 +26,7 @@ import { IntegrationsPage } from "./routes/Integrations.js";
 import { KnowledgePage } from "./routes/Knowledge.js";
 import { MenuPage } from "./routes/Menu.js";
 import { OrdersPage } from "./routes/Orders.js";
+import { InventoryPage } from "./routes/Inventory.js";
 import { BookingsPage, type BookingsSearch } from "./routes/Bookings.js";
 import { ConversationPage } from "./routes/Conversation.js";
 import { CONVERSATION_CHANNELS, ConversationsPage, type ConversationChannel } from "./routes/Conversations.js";
@@ -292,6 +293,7 @@ const appRoutes = [
   metricsRoute,
   createRoute({ getParentRoute: parent, path: "/pedidos", component: () => <ModuleOnly module="orders"><OrdersPage /></ModuleOnly> }),
   createRoute({ getParentRoute: parent, path: "/menu", component: () => <ModuleOnly module="orders"><MenuPage /></ModuleOnly> }),
+  createRoute({ getParentRoute: parent, path: "/inventario", component: () => <ModuleOnly module="vehicles"><InventoryPage /></ModuleOnly> }),
   createRoute({ getParentRoute: parent, path: "/usuarios", component: UsersPage }),
   createRoute({ getParentRoute: parent, path: "/negocio", component: BusinessPage }),
   createRoute({ getParentRoute: parent, path: "/servicios", component: ServicesPage }),

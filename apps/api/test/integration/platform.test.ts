@@ -291,6 +291,18 @@ describe("módulos del negocio", () => {
     expect((await valeria.get("/api/merchant/orders/settings")).json().moduleEnabled).toBe(false);
   });
 
+  it("la plataforma enciende el inventario de vehículos junto a pedidos y la consola del negocio lo ve", async () => {
+    const p = await platformAdmin();
+    const both = await patch(p, { modules: ["booking", "orders", "vehicles"] });
+    expect(both.statusCode).toBe(200);
+    expect(PlatformBusiness.parse(both.json()).modules).toEqual(["booking", "orders", "vehicles"]);
+    const valeria = await as("valeria");
+    expect((await valeria.get("/api/merchant/business")).json().modules).toEqual(["booking", "orders", "vehicles"]);
+    expect((await valeria.get("/api/merchant/vehicle-settings")).json()).toMatchObject({ moduleEnabled: true, settings: { enabled: false } });
+    expect((await patch(p, { modules: ["booking"] })).json().modules).toEqual(["booking"]);
+    expect((await valeria.get("/api/merchant/vehicle-settings")).json().moduleEnabled).toBe(false);
+  });
+
   it("validación: debe incluir 'booking', sin repetidos ni módulos desconocidos; negocio inexistente 404", async () => {
     const p = await platformAdmin();
     for (const modules of [[], ["orders"], ["booking", "booking"], ["booking", "pedidos"], "orders", null]) {
@@ -322,6 +334,17 @@ describe("módulos del negocio", () => {
     await removeBusiness(NORTE.name, NORTE.owner.email);
     const salon = await p.write("POST", "/api/platform/businesses", { name: NORTE.name, businessTypeId: await typeId("barberia"), owner: NORTE.owner, planId: await planId("Inicial") });
     expect(PlatformBusiness.parse(salon.json()).modules).toEqual(["booking"]);
+  });
+
+  it("el alta desde el rubro Automotora trae el módulo de inventario y la consola del dueño lo usa", async () => {
+    const p = await platformAdmin();
+    const auto = await p.write("POST", "/api/platform/businesses", { name: NORTE.name, businessTypeId: await typeId("automotora"), owner: NORTE.owner, planId: await planId("Inicial") });
+    expect(auto.statusCode).toBe(201);
+    expect(PlatformBusiness.parse(auto.json()).modules).toEqual(["booking", "vehicles"]);
+    expect((await admin.query("SELECT modules FROM tenants WHERE id = $1", [auto.json().id])).rows[0].modules).toEqual(["booking", "vehicles"]);
+    // sin ajustes: el agente no ofrece el inventario hasta que el dueño lo encienda
+    expect((await admin.query("SELECT 1 FROM vehicle_settings WHERE tenant_id = $1", [auto.json().id])).rowCount).toBe(0);
+    await removeBusiness(NORTE.name, NORTE.owner.email);
   });
 });
 
