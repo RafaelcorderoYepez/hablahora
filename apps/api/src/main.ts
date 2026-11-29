@@ -28,7 +28,7 @@ import { createGoogle } from "./google-setup.js";
 import { handoffNotifier } from "./handoff-notify.js";
 import { startKnowledgeJob } from "./knowledge-jobs.js";
 import { createInstagram, createInstagramConnect } from "./instagram-setup.js";
-import { createMessenger } from "./messenger-setup.js";
+import { createMessenger, createMessengerConnect } from "./messenger-setup.js";
 import { dbChannelDue, startChannelJob } from "./channel-jobs.js";
 import { initMonitoring } from "./monitoring.js";
 import { orderNotifier } from "./order-notify.js";
@@ -236,7 +236,7 @@ const instagramConnect =
     : undefined;
 
 // Messenger: con el mismo juego de variables de Meta que Instagram (secreto, token de verificación e INTEGRATIONS_KEY).
-// Las conexiones por página (token de página) aún no tienen pantalla: se crean con ChannelConnectionService.upsert.
+// Las páginas se conectan desde la consola con Facebook Login (messengerConnect, más abajo) o con ChannelConnectionService.upsert.
 const messenger = config.messenger
   ? createMessenger({
       db,
@@ -247,6 +247,13 @@ const messenger = config.messenger
       onUsageWarning: usageNotifier({ db, authDb, email, consoleURL, log }),
     })
   : undefined;
+
+// Conectar Messenger desde la consola (Facebook Login): además necesita META_APP_ID. Sin él, el webhook y las conexiones
+// hechas a mano siguen funcionando, pero la consola ve "no configurada".
+const messengerConnect =
+  config.messenger?.connectEnabled && config.messenger.appId
+    ? createMessengerConnect({ db, connections, config: { ...config.messenger, appId: config.messenger.appId } })
+    : undefined;
 
 // respuestas del equipo desde la consola por los canales activos (WhatsApp, Instagram y Messenger)
 const activeAdapters = [...(wa ? [wa.processor.adapter] : []), ...(instagram ? [instagram.adapter] : []), ...(messenger ? [messenger.adapter] : [])];
@@ -278,6 +285,7 @@ const { app, background } = buildServer({
     orders,
     google: google?.routes,
     instagramConnect: instagramConnect?.routes,
+    messengerConnect: messengerConnect?.routes,
     channels,
   },
   logger: { level: "info", hooks: monitoring.loggerHooks, serializers: { req: requestSerializer } },
@@ -330,5 +338,5 @@ process.on("SIGINT", shutdown);
 await app.listen({ port: config.port, host: "0.0.0.0" });
 app.log.info(
   `Entorno ${config.env}; correo ${config.email.provider}; monitoreo ${monitoring.enabled ? "activo" : "apagado"}; ` +
-    `apps ${sites.length ? sites.map((s) => s.host).join(" y ") : "servidas por Vite (desarrollo)"}; WhatsApp ${wa ? "activo" : "apagado"}; Messenger ${messenger ? "activo" : "apagado"}; Instagram ${instagram ? (instagramConnect ? "activo, con conexión desde la consola" : "activo") : "apagado"}; Google Calendar ${google ? "activo" : "apagado"}`,
+    `apps ${sites.length ? sites.map((s) => s.host).join(" y ") : "servidas por Vite (desarrollo)"}; WhatsApp ${wa ? "activo" : "apagado"}; Messenger ${messenger ? (messengerConnect ? "activo, con conexión desde la consola" : "activo") : "apagado"}; Instagram ${instagram ? (instagramConnect ? "activo, con conexión desde la consola" : "activo") : "apagado"}; Google Calendar ${google ? "activo" : "apagado"}`,
 );

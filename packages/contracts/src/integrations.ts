@@ -129,3 +129,65 @@ export const INSTAGRAM_CALLBACK_REASONS = [
   "provider_error",
 ] as const;
 export type InstagramCallbackReason = (typeof INSTAGRAM_CALLBACK_REASONS)[number];
+
+// ---------- Integraciones: Messenger (páginas de Facebook) ----------
+// La conexión es de cada sitio (una página de Facebook por sitio). Ni el token de la página ni el del usuario salen del servidor.
+
+export const MessengerSiteStatus = z.object({
+  locationId: z.uuid(),
+  locationName: z.string(),
+  connected: z.boolean(),
+  /** 'expired' lo marca el envío cuando Meta rechaza el token (el token de página no tiene vencimiento conocido) */
+  status: z.enum(["ok", "expired", "error", "disabled"]).nullable(),
+  pageName: z.string().nullable(),
+  lastError: z.string().nullable(),
+});
+export type MessengerSiteStatus = z.infer<typeof MessengerSiteStatus>;
+
+export const MessengerStatus = z.discriminatedUnion("configured", [
+  z.object({ configured: z.literal(false) }),
+  z.object({ configured: z.literal(true), sites: z.array(MessengerSiteStatus) }),
+]);
+export type MessengerStatus = z.infer<typeof MessengerStatus>;
+
+/** Cuerpo de conectar y desconectar: el sitio (debe ser del negocio). */
+export const MessengerSiteBody = z.strictObject({ locationId: z.uuid() });
+export type MessengerSiteBody = z.infer<typeof MessengerSiteBody>;
+
+export const MessengerConnectResult = z.object({ url: z.url() });
+export type MessengerConnectResult = z.infer<typeof MessengerConnectResult>;
+
+/** Forma del identificador de una selección pendiente (aleatorio, base64url). */
+export const MESSENGER_SELECTION_ID = /^[A-Za-z0-9_-]{16,64}$/;
+
+/** Las páginas entre las que elegir (solo ids y nombres, nunca tokens) y el sitio al que se conectará la elegida. */
+export const MessengerSelection = z.object({
+  locationId: z.uuid(),
+  locationName: z.string(),
+  pages: z.array(z.object({ id: z.string(), name: z.string() })),
+});
+export type MessengerSelection = z.infer<typeof MessengerSelection>;
+
+export const MessengerSelectBody = z.strictObject({
+  selectionId: z.string().regex(MESSENGER_SELECTION_ID),
+  pageId: z.string().min(1).max(64),
+});
+export type MessengerSelectBody = z.infer<typeof MessengerSelectBody>;
+
+/** Motivos con los que el callback vuelve a la consola (`?messenger=error&reason=...`): lista cerrada. */
+export const MESSENGER_CALLBACK_REASONS = [
+  "denied",
+  "invalid_state",
+  "expired_state",
+  "no_session",
+  "forbidden",
+  "no_pages",
+  "account_in_use",
+  "location_not_found",
+  "exchange_failed",
+  "subscribe_failed",
+  "selection_expired",
+  "not_configured",
+  "provider_error",
+] as const;
+export type MessengerCallbackReason = (typeof MESSENGER_CALLBACK_REASONS)[number];

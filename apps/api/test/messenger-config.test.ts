@@ -40,7 +40,17 @@ describe("Messenger: configuración", () => {
 
   it("con el juego de Meta queda activo junto con Instagram, con la base y la versión por defecto", () => {
     const cfg = loadConfig({ ...BASE, ...META });
-    expect(cfg.messenger).toEqual({ appSecret: "meta-secreto", verifyToken: "verifica-me", graphVersion: "v23.0", graphBase: "https://graph.facebook.com", key: KEY });
+    expect(cfg.messenger).toEqual({
+      appSecret: "meta-secreto",
+      verifyToken: "verifica-me",
+      graphVersion: "v23.0",
+      graphBase: "https://graph.facebook.com",
+      key: KEY,
+      appId: null,
+      connectEnabled: false,
+      redirectUri: "http://localhost:5174/api/merchant/integrations/messenger/callback",
+      oauthBase: undefined,
+    });
     expect(cfg.instagram).not.toBeNull();
   });
 
@@ -83,6 +93,35 @@ describe("Messenger: configuración", () => {
     it("la base oficial sí vale (con o sin barra final) y es la de por defecto", () => {
       expect(loadConfig({ ...PROD, ...META, META_FB_API_BASE: "https://graph.facebook.com/" }).messenger?.graphBase).toBe("https://graph.facebook.com");
       expect(loadConfig({ ...PROD, ...META }).messenger?.graphBase).toBe("https://graph.facebook.com");
+    });
+  });
+
+  describe("conectar con Facebook Login", () => {
+    it("solo con META_APP_ID: sin él el webhook funciona pero no se puede conectar desde la consola", () => {
+      expect(loadConfig({ ...BASE, ...META }).messenger).toMatchObject({ appId: null, connectEnabled: false });
+      expect(loadConfig({ ...BASE, ...META, META_APP_ID: "123" }).messenger).toMatchObject({ appId: "123", connectEnabled: true });
+      // META_APP_ID solo (sin el resto del juego) sigue siendo un juego parcial
+      expect(problems({ ...BASE, META_APP_ID: "123" })).toEqual([expect.stringMatching(/falta META_APP_SECRET, META_VERIFY_TOKEN, INTEGRATIONS_KEY/)]);
+    });
+
+    it("la URI de redirección sale del origen de la consola (se registra tal cual en Facebook Login)", () => {
+      expect(loadConfig({ ...BASE, ...META, META_APP_ID: "1", CONSOLE_URL: "http://localhost:5174/" }).messenger?.redirectUri).toBe(
+        "http://localhost:5174/api/merchant/integrations/messenger/callback",
+      );
+      expect(loadConfig({ ...PROD, ...META, META_APP_ID: "1" }).messenger?.redirectUri).toBe("https://app.hablahora.test/api/merchant/integrations/messenger/callback");
+    });
+
+    it("META_FB_OAUTH_BASE: fuera de lo desplegado vale una base de prueba (sin barra final) y debe ser una URL", () => {
+      expect(loadConfig({ ...BASE, ...META, META_FB_OAUTH_BASE: "http://127.0.0.1:4322/" }).messenger?.oauthBase).toBe("http://127.0.0.1:4322");
+      expect(problems({ ...BASE, ...META, META_FB_OAUTH_BASE: "no-es-url" })).toEqual([expect.stringContaining("META_FB_OAUTH_BASE")]);
+    });
+
+    it("en un entorno desplegado solo vale la base oficial del diálogo", () => {
+      for (const bad of ["https://facebook.falso.test", "http://127.0.0.1:9999", "https://graph.facebook.com", "https://www.instagram.com"]) {
+        expect(problems({ ...PROD, ...META, META_FB_OAUTH_BASE: bad }), bad).toEqual([expect.stringMatching(/META_FB_OAUTH_BASE no se permite en un entorno desplegado \(NODE_ENV=production\)/)]);
+      }
+      expect(problems({ ...BASE, ...META, SENTRY_ENVIRONMENT: "staging", META_FB_OAUTH_BASE: "http://127.0.0.1:9999" })).toEqual([expect.stringContaining("SENTRY_ENVIRONMENT=staging")]);
+      expect(loadConfig({ ...PROD, ...META, META_FB_OAUTH_BASE: "https://www.facebook.com/" }).messenger?.oauthBase).toBe("https://www.facebook.com");
     });
   });
 });

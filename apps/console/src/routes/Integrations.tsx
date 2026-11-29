@@ -10,20 +10,26 @@ import type {
   BookingModel,
   InstagramConnectResult,
   InstagramSiteStatus,
+  MessengerConnectResult,
+  MessengerSelection,
+  MessengerSiteStatus,
 } from "@hablahora/contracts";
 import { Badge, Button, ConfirmDialog } from "@hablahora/ui";
-import { AlertTriangle, CalendarSync, MessageCircle, X } from "lucide-react";
+import { AlertTriangle, CalendarSync, MessageCircle, MessagesSquare, X } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { toast } from "sonner";
-import { errorText } from "../api.js";
+import { api, ApiError, errorText } from "../api.js";
 import { PageHeader } from "../components/AppShell.js";
 import { Card, Loaded, ReadOnlyNote, useCanEdit } from "../components/common.js";
 import { useBookingModel, useResources, type Resource } from "../booking-model.js";
 import { useI18n, type Locale } from "../i18n.js";
-import { googleCalendarsQuery, googleStatusQuery, instagramStatusQuery, write } from "../queries.js";
+import { googleCalendarsQuery, googleStatusQuery, instagramStatusQuery, messengerStatusQuery, write } from "../queries.js";
 
 const BASE = "/api/merchant/integrations/google";
 const IG_BASE = "/api/merchant/integrations/instagram";
+const MSGR_BASE = "/api/merchant/integrations/messenger";
+/** La forma del id de una selección (la misma que valida la API). El router deja pasar los parámetros que no valida: se comprueba aquí. */
+const SELECTION_ID = /^[A-Za-z0-9_-]{16,64}$/;
 
 const dateTime = (iso: string, locale: Locale) =>
   new Intl.DateTimeFormat(locale === "en" ? "en-US" : "es", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
@@ -33,24 +39,42 @@ const isReadOnly = (c: GoogleCalendarItem | undefined) => c !== undefined && c.a
 
 type Status = Extract<GoogleStatus, { configured: true }>;
 
-export function IntegrationsPage({ returned, instagramReturned, reason }: { returned?: "ok" | "error"; instagramReturned?: "ok" | "error"; reason?: string }) {
+export function IntegrationsPage({
+  returned,
+  instagramReturned,
+  messengerReturned,
+  selection,
+  reason,
+}: {
+  returned?: "ok" | "error";
+  instagramReturned?: "ok" | "error";
+  messengerReturned?: "ok" | "error" | "select";
+  selection?: string;
+  reason?: string;
+}) {
   const { t } = useI18n();
+  const canEdit = useCanEdit();
   const status = useQuery(googleStatusQuery);
-  // Instagram es opcional: sin la función en el servidor (o si la consulta falla) simplemente no hay tarjeta
+  // Instagram y Messenger son opcionales: sin la función en el servidor (o si la consulta falla) simplemente no hay tarjeta
   const instagram = useQuery(instagramStatusQuery);
   const igStatus = instagram.data?.configured ? instagram.data : null;
+  const messenger = useQuery(messengerStatusQuery);
+  const msgrStatus = messenger.data?.configured ? messenger.data : null;
   return (
     <>
       <PageHeader title={t.integrations.title} subtitle={t.integrations.subtitle} />
       <ReturnBanner provider="google" returned={returned} reason={reason} />
       <ReturnBanner provider="instagram" returned={instagramReturned} reason={reason} />
+      <ReturnBanner provider="messenger" returned={messengerReturned === "select" ? undefined : messengerReturned} reason={reason} />
+      {messengerReturned === "select" && selection && SELECTION_ID.test(selection) && canEdit ? <MessengerSelectionPanel id={selection} /> : null}
       <ReadOnlyNote />
       <Loaded query={status}>
         {(s) => (
           <div className="flex flex-col gap-6">
             {s.configured ? <GoogleSection status={s} /> : null}
             {igStatus ? <InstagramSection sites={igStatus.sites} /> : null}
-            {!s.configured && !igStatus && !instagram.isPending ? (
+            {msgrStatus ? <MessengerSection sites={msgrStatus.sites} /> : null}
+            {!s.configured && !igStatus && !msgrStatus && !instagram.isPending && !messenger.isPending ? (
               <p role="status" className="rounded-lg bg-info-bg px-4 py-3 text-sm text-info">
                 {t.integrations.notConfigured}
               </p>
@@ -64,13 +88,13 @@ export function IntegrationsPage({ returned, instagramReturned, reason }: { retu
 
 // ---------- el regreso desde la pantalla de Google ----------
 
-/** Muestra el resultado de `?google=ok|error&reason=` (o `?instagram=...`), limpia la dirección y vuelve a pedir el estado. */
-function ReturnBanner({ provider, returned, reason }: { provider: "google" | "instagram"; returned?: "ok" | "error"; reason?: string }) {
+/** Muestra el resultado de `?google=ok|error&reason=` (o `?instagram=...`, `?messenger=...`), limpia la dirección y vuelve a pedir el estado. */
+function ReturnBanner({ provider, returned, reason }: { provider: "google" | "instagram" | "messenger"; returned?: "ok" | "error"; reason?: string }) {
   const { t } = useI18n();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [banner, setBanner] = useState<{ ok: boolean; reason: string } | null>(null);
-  const texts = provider === "google" ? t.integrations.returned : t.integrations.ig.returned;
+  const texts = provider === "google" ? t.integrations.returned : provider === "instagram" ? t.integrations.ig.returned : t.integrations.msgr.returned;
 
   useEffect(() => {
     if (!returned) return;
@@ -607,6 +631,212 @@ function InstagramRow(props: {
         </div>
       ) : null}
     </li>
+  );
+}
+
+// ---------- tarjeta de Messenger (una página de Facebook por sitio) ----------
+
+function MessengerSection({ sites }: { sites: MessengerSiteStatus[] }) {
+  const { t } = useI18n();
+  const i = t.integrations.msgr;
+  const queryClient = useQueryClient();
+  const canEdit = useCanEdit();
+  const [confirming, setConfirming] = useState<MessengerSiteStatus | null>(null);
+  // el sitio con una acción en curso (para deshabilitar solo sus botones)
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const refresh = () => queryClient.invalidateQueries({ queryKey: messengerStatusQuery.queryKey });
+  const connect = useMutation({
+    mutationFn: (locationId: string) => write<MessengerConnectResult>("POST", `${MSGR_BASE}/connect`, { locationId }),
+    onMutate: (locationId) => setBusy(locationId),
+    onSuccess: ({ url }) => {
+      if (!isSafeAuthUrl(url)) return void toast.error(t.common.genericError);
+      window.location.assign(url);
+    },
+    onError: (err) => toast.error(errorText(err, t.cfg.errors, t.common.genericError)),
+    onSettled: () => setBusy(null),
+  });
+  const disconnect = useMutation({
+    mutationFn: (locationId: string) => write("POST", `${MSGR_BASE}/disconnect`, { locationId }),
+    onMutate: (locationId) => setBusy(locationId),
+    onSuccess: async () => {
+      toast.success(i.disconnected);
+      await refresh();
+    },
+    onError: (err) => {
+      toast.error(errorText(err, t.cfg.errors, t.common.genericError));
+      void refresh();
+    },
+    onSettled: () => setBusy(null),
+  });
+
+  return (
+    <Card title={i.title} hint={i.hint}>
+      <ul className="flex flex-col divide-y divide-line rounded-lg border border-line">
+        {sites.map((site) => (
+          <MessengerRow
+            key={site.locationId}
+            site={site}
+            showName={sites.length > 1}
+            canEdit={canEdit}
+            busy={busy === site.locationId}
+            onConnect={() => connect.mutate(site.locationId)}
+            onDisconnect={() => setConfirming(site)}
+          />
+        ))}
+      </ul>
+      <div className="flex flex-col gap-1 rounded-lg bg-bg px-4 py-3 text-sm">
+        <p className="font-semibold">{i.notesTitle}</p>
+        <ul className="list-disc pl-5 text-muted">
+          {i.notes.map((n) => (
+            <li key={n}>{n}</li>
+          ))}
+        </ul>
+      </div>
+      <ConfirmDialog
+        open={confirming !== null}
+        onOpenChange={(o) => !o && setConfirming(null)}
+        title={i.disconnectTitle(confirming?.pageName ?? confirming?.locationName ?? "")}
+        description={i.disconnectBody}
+        confirmLabel={i.disconnect}
+        cancelLabel={t.common.cancel}
+        onConfirm={() => {
+          if (confirming) disconnect.mutate(confirming.locationId);
+          setConfirming(null);
+        }}
+      />
+    </Card>
+  );
+}
+
+function MessengerRow(props: { site: MessengerSiteStatus; showName: boolean; canEdit: boolean; busy: boolean; onConnect: () => void; onDisconnect: () => void }) {
+  const { t } = useI18n();
+  const i = t.integrations.msgr;
+  const { site, canEdit, busy } = props;
+  const state: "none" | "ok" | "expired" | "error" | "disabled" = !site.connected ? "none" : (site.status ?? "error");
+  const tone = state === "ok" ? "success" : state === "none" || state === "disabled" ? undefined : "danger";
+  // el servidor guarda el texto en español: se traduce el que conocemos y, si no, uno genérico (nunca texto crudo de Meta)
+  const serverError = site.lastError ? (Object.hasOwn(i.serverErrors, site.lastError) ? i.serverErrors[site.lastError] : i.genericError) : null;
+  const needsReconnect = state === "expired" || state === "error" || state === "disabled";
+
+  return (
+    <li className="flex flex-col gap-3 px-4 py-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <MessagesSquare className="h-5 w-5 text-muted" aria-hidden="true" />
+        {props.showName ? <span className="font-semibold">{site.locationName}</span> : null}
+        <Badge tone={tone}>{i.status[state]}</Badge>
+        {site.connected && site.pageName ? <span className="min-w-0 truncate text-sm font-semibold">{i.page(site.pageName)}</span> : null}
+      </div>
+      {needsReconnect ? (
+        <p role="alert" className="rounded-lg bg-danger-bg px-3 py-2 text-sm text-danger">
+          {state === "expired" ? i.expiredBody : (serverError ?? i.genericError)}
+        </p>
+      ) : null}
+      {canEdit ? (
+        <div className="flex flex-wrap gap-3">
+          <Button variant={state === "none" || needsReconnect ? undefined : "outline"} onClick={props.onConnect} disabled={busy}>
+            {busy ? i.connecting : state === "none" ? i.connect : i.reconnect}
+          </Button>
+          {site.connected ? (
+            <Button variant="outline" onClick={props.onDisconnect} disabled={busy}>
+              {i.disconnect}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
+/**
+ * Elegir la página de Facebook cuando la persona autorizó varias (`?messenger=select&selection=<id>`). La lista viene de la
+ * API solo con ids y nombres (los tokens nunca salen del servidor); elegir conecta la página al sitio y cancelar descarta la
+ * selección. Una selección vencida o ajena vuelve a la página con el aviso correspondiente.
+ */
+function MessengerSelectionPanel({ id }: { id: string }) {
+  const { t } = useI18n();
+  const i = t.integrations.msgr;
+  const uid = useId();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const [pageId, setPageId] = useState("");
+  const selection = useQuery({
+    queryKey: ["messenger", "selection", id],
+    queryFn: () => api<MessengerSelection>(`${MSGR_BASE}/selection/${id}`),
+    retry: false,
+    staleTime: Infinity,
+    gcTime: 0,
+  });
+  const leave = (search: { messenger?: "error"; reason?: string } = {}) => navigate({ to: "/integraciones", search, replace: true });
+
+  // la selección ya no existe (venció, la tomó otro o es de otro usuario)
+  useEffect(() => {
+    if (selection.error instanceof ApiError && selection.error.status === 404) void leave({ messenger: "error", reason: "selection_expired" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selection.error]);
+
+  const choose = useMutation({
+    mutationFn: () => write<{ pageName: string }>("POST", `${MSGR_BASE}/select`, { selectionId: id, pageId }),
+    onSuccess: async (r) => {
+      toast.success(i.connected(r.pageName));
+      await queryClient.invalidateQueries({ queryKey: ["messenger"] });
+      void leave();
+    },
+    onError: (err) => {
+      toast.error(errorText(err, t.cfg.errors, t.common.genericError));
+      // sin selección o ya tomada: no hay nada que reintentar; en otro caso se puede volver a elegir
+      if (err instanceof ApiError && (err.reason === "messenger_selection_expired" || err.reason === "messenger_account_in_use" || err.reason === "messenger_subscribe_failed")) {
+        void queryClient.invalidateQueries({ queryKey: ["messenger"] });
+        void leave();
+      }
+    },
+  });
+  const cancel = () => {
+    // best-effort: si falla, la selección vence sola a los 10 minutos
+    void write("DELETE", `${MSGR_BASE}/selection/${id}`).catch(() => undefined);
+    void leave();
+  };
+
+  const data = selection.data;
+  return (
+    <section aria-labelledby={`${uid}-title`} className="mb-6 flex flex-col gap-4 rounded-2xl border border-line bg-surface p-5">
+      <div className="flex flex-col gap-1">
+        <h2 id={`${uid}-title`} className="text-base font-semibold">
+          {i.selectTitle(data?.locationName ?? "")}
+        </h2>
+        <p className="text-sm text-muted">{i.selectBody}</p>
+      </div>
+      {!data ? (
+        <p className="text-sm text-muted" role="status">
+          {i.selectLoading}
+        </p>
+      ) : (
+        <fieldset className="flex flex-col gap-2">
+          <legend className="sr-only">{i.selectLabel}</legend>
+          {data.pages.map((p) => (
+            <label key={p.id} className="flex cursor-pointer items-center gap-3 rounded-lg border border-line px-4 py-3 text-sm has-[:checked]:border-accent">
+              <input
+                type="radio"
+                name={`${uid}-page`}
+                value={p.id}
+                checked={pageId === p.id}
+                onChange={() => setPageId(p.id)}
+                className="h-4 w-4 flex-none accent-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              />
+              <span className="min-w-0 truncate font-semibold">{p.name}</span>
+            </label>
+          ))}
+        </fieldset>
+      )}
+      <div className="flex flex-wrap gap-3">
+        <Button onClick={() => choose.mutate()} disabled={!data || !pageId || choose.isPending}>
+          {choose.isPending ? i.selecting : i.selectConfirm}
+        </Button>
+        <Button variant="outline" onClick={cancel} disabled={choose.isPending}>
+          {i.selectCancel}
+        </Button>
+      </div>
+    </section>
   );
 }
 

@@ -65,6 +65,7 @@ import type { Auth } from "../auth.js";
 import { resolveIdentity, type Identity } from "../identity.js";
 import { googleErrorReply, googleRoutes, type GoogleRoutesDeps } from "./google.js";
 import { instagramConnectRoutes, type InstagramConnectDeps } from "./instagram-connect.js";
+import { messengerConnectRoutes, type MessengerConnectDeps } from "./messenger-connect.js";
 import { knowledgeErrorReply, knowledgeRoutes } from "./knowledge.js";
 import { ordersRoutes } from "./orders.js";
 import { parse } from "./validate.js";
@@ -92,6 +93,8 @@ export interface MerchantRoutesOptions {
   google?: GoogleRoutesDeps;
   /** conexión de Instagram por sitio (inicio de sesión de Instagram); sin ella solo existe como "no configurada" */
   instagramConnect?: InstagramConnectDeps;
+  /** conexión de Messenger por sitio (Facebook Login); sin ella solo existe como "no configurada" */
+  messengerConnect?: MessengerConnectDeps;
   /** consola: a dónde vuelve el callback de Google */
   consoleURL?: string;
   /** entrega de las respuestas del equipo por los canales de mensajería; sin él solo se responde en el chat web */
@@ -625,6 +628,17 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
   app.register(async (scope) =>
     instagramConnectRoutes(scope, {
       instagram: opts.instagramConnect,
+      consoleURL: (opts.consoleURL ?? opts.trustedOrigins[0] ?? "").replace(/\/+$/, ""),
+      trustedOrigins: opts.trustedOrigins,
+      guard,
+      identify: (req) => resolveIdentity(opts, req.headers),
+    }),
+  );
+
+  // ---------- Messenger (conexión por sitio) ----------
+  app.register(async (scope) =>
+    messengerConnectRoutes(scope, {
+      messenger: opts.messengerConnect,
       consoleURL: (opts.consoleURL ?? opts.trustedOrigins[0] ?? "").replace(/\/+$/, ""),
       trustedOrigins: opts.trustedOrigins,
       guard,

@@ -40,7 +40,7 @@ import type { BookingModel, HideablePage, ModuleKey } from "@hablahora/contracts
 import { authClient } from "../auth-client.js";
 import { useBookingModelState, useHiddenPages, useModules } from "../booking-model.js";
 import { useI18n, type Locale, type Messages } from "../i18n.js";
-import { googleStatusQuery, handoffCountQuery, instagramStatusQuery, locationsQuery, meQuery, orderCountQuery, organizationsQuery } from "../queries.js";
+import { googleStatusQuery, handoffCountQuery, instagramStatusQuery, locationsQuery, messengerStatusQuery, meQuery, orderCountQuery, organizationsQuery } from "../queries.js";
 import { chooseSite, currentSite, loadSite, siteColor, subscribeSite } from "../site.js";
 
 const NAV = [
@@ -105,6 +105,7 @@ function NavLinks({ variant, onNavigate }: { variant: ShellVariant; onNavigate?:
   // Integraciones solo aparece si el servidor tiene la función; mientras se averigua (o si falla) no se muestra
   const googleConfigured = useQuery({ ...googleStatusQuery, enabled: variant === "business" }).data?.configured === true;
   const instagramConfigured = useQuery({ ...instagramStatusQuery, enabled: variant === "business" }).data?.configured === true;
+  const messengerConfigured = useQuery({ ...messengerStatusQuery, enabled: variant === "business" }).data?.configured === true;
   const items =
     variant === "platform"
       ? PLATFORM_NAV.map((n) => ({ ...n, label: t.platform.nav[n.key] }))
@@ -113,7 +114,7 @@ function NavLinks({ variant, onNavigate }: { variant: ShellVariant; onNavigate?:
           (n) => (RESOURCE_PAGE[n.to] === undefined || RESOURCE_PAGE[n.to] === model) &&
           !hidden.includes(OPTIONAL_PAGE[n.to] as HideablePage) &&
           (MODULE_PAGE[n.to] === undefined || modules.includes(MODULE_PAGE[n.to]!)) &&
-          (n.to !== "/integraciones" || googleConfigured || instagramConfigured),
+          (n.to !== "/integraciones" || googleConfigured || instagramConfigured || messengerConfigured),
         ).map((n) => ({
           ...n,
           label: t.nav[model === "stay" && n.to === "/agenda" ? "calendar" : model === "stay" && n.to === "/servicios" ? "roomTypes" : n.key],
@@ -228,6 +229,7 @@ const SITE_INDEPENDENT = new Set([
   "knowledge",
   "google",
   "instagram",
+  "messenger",
   "customers",
   "platform",
 ]);

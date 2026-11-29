@@ -21,6 +21,7 @@ import type {
   GoogleCalendars,
   GoogleStatus,
   InstagramStatus,
+  MessengerStatus,
   Hours,
   InvitationInfo,
   KnowledgeDetail,
@@ -138,6 +139,15 @@ export const googleStatusQuery = queryOptions({
 export const instagramStatusQuery = queryOptions({
   queryKey: ["instagram", "status"],
   queryFn: () => api<InstagramStatus>("/api/merchant/integrations/instagram/status"),
+  staleTime: 30_000,
+  retry: false,
+});
+// ---------- integraciones: Messenger (por sitio) ----------
+
+/** Conexión de cada sitio (lo lee todo el equipo; sin la función en el servidor, `configured: false`). El menú usa esta misma consulta. */
+export const messengerStatusQuery = queryOptions({
+  queryKey: ["messenger", "status"],
+  queryFn: () => api<MessengerStatus>("/api/merchant/integrations/messenger/status"),
   staleTime: 30_000,
   retry: false,
 });

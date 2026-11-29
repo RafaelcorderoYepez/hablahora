@@ -228,14 +228,16 @@ const integrationsRoute = createRoute({
   getParentRoute: parent,
   path: "/integraciones",
   // el regreso de Google: `?google=ok` o `?google=error&reason=...` (la página lo muestra y limpia la dirección)
-  validateSearch: (s: Record<string, unknown>): { google?: "ok" | "error"; instagram?: "ok" | "error"; reason?: string } => ({
+  validateSearch: (s: Record<string, unknown>): { google?: "ok" | "error"; instagram?: "ok" | "error"; messenger?: "ok" | "error" | "select"; selection?: string; reason?: string } => ({
     ...(s.google === "ok" || s.google === "error" ? { google: s.google } : {}),
     ...(s.instagram === "ok" || s.instagram === "error" ? { instagram: s.instagram } : {}),
+    ...(s.messenger === "ok" || s.messenger === "error" || s.messenger === "select" ? { messenger: s.messenger } : {}),
+    ...(typeof s.selection === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(s.selection) ? { selection: s.selection } : {}),
     ...(typeof s.reason === "string" && /^[a-z_]{1,40}$/.test(s.reason) ? { reason: s.reason } : {}),
   }),
   component: function Integrations() {
-    const { google, instagram, reason } = integrationsRoute.useSearch();
-    return <IntegrationsPage returned={google} instagramReturned={instagram} reason={reason} />;
+    const { google, instagram, messenger, selection, reason } = integrationsRoute.useSearch();
+    return <IntegrationsPage returned={google} instagramReturned={instagram} messengerReturned={messenger} selection={selection} reason={reason} />;
   },
 });
 

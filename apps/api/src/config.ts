@@ -1,4 +1,4 @@
-import { META_GRAPH_FACEBOOK_BASE, META_OFFICIAL_GRAPH_BASES } from "@hablahora/core";
+import { META_FACEBOOK_WWW_BASE, META_GRAPH_FACEBOOK_BASE, META_OFFICIAL_GRAPH_BASES } from "@hablahora/core";
 import { z } from "zod";
 
 // Configuración de la API desde variables de entorno. Se valida todo al arrancar y,
@@ -97,6 +97,8 @@ const Env = z.object({
   // Messenger: base de la Graph API de Facebook (por defecto graph.facebook.com). Mismas reglas que META_GRAPH_BASE:
   // fuera de un entorno desplegado se puede apuntar a un Meta falso; desplegado solo vale la base oficial
   META_FB_API_BASE: url("META_FB_API_BASE").optional(),
+  // Messenger: base del diálogo de Facebook Login (por defecto www.facebook.com). Mismas reglas: solo la oficial desplegado
+  META_FB_OAUTH_BASE: url("META_FB_OAUTH_BASE").optional(),
 
   WA_APP_SECRET: z.string().optional(),
   WA_VERIFY_TOKEN: z.string().optional(),
@@ -134,6 +136,13 @@ export interface Config {
     graphVersion: string;
     graphBase: string;
     key: string;
+    /** Facebook Login (conectar páginas desde la consola) solo existe con META_APP_ID */
+    appId: string | null;
+    connectEnabled: boolean;
+    /** la que hay que registrar en Facebook Login (URI de redireccionamiento de OAuth válidos): pasa por el origen de la consola */
+    redirectUri: string;
+    /** diálogo de Facebook Login; solo fuera de entornos desplegados */
+    oauthBase?: string;
   } | null;
   /** Instagram: apagado (null) si no hay variables de Meta; la clave es INTEGRATIONS_KEY ya validada */
   instagram: {
@@ -176,6 +185,7 @@ export type GoogleConfig =
 
 export const GOOGLE_CALLBACK_PATH = "/api/merchant/integrations/google/callback";
 export const INSTAGRAM_CALLBACK_PATH = "/api/merchant/integrations/instagram/callback";
+export const MESSENGER_CALLBACK_PATH = "/api/merchant/integrations/messenger/callback";
 
 export class ConfigError extends Error {
   constructor(public problems: string[]) {
@@ -322,6 +332,14 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     );
   }
 
+  const fbOauthBase = e.META_FB_OAUTH_BASE?.replace(/\/+$/, "");
+  if (fbOauthBase && deployed && fbOauthBase !== META_FACEBOOK_WWW_BASE) {
+    // mandaría el código de autorización de Facebook y a la persona a otro servidor
+    problems.push(
+      `META_FB_OAUTH_BASE no se permite en un entorno desplegado (${deployed}) salvo ${META_FACEBOOK_WWW_BASE}: solo sirve para tests con un Facebook falso. Quítala`,
+    );
+  }
+
   const metaOverrides = (
     [
       ["META_OAUTH_BASE", e.META_OAUTH_BASE],
@@ -418,6 +436,10 @@ export function loadConfig(source: Record<string, string | undefined> = process.
             graphVersion: e.META_GRAPH_VERSION,
             graphBase: fbBase,
             key: e.INTEGRATIONS_KEY!.trim(),
+            appId: e.META_APP_ID ?? null,
+            connectEnabled: !!e.META_APP_ID,
+            redirectUri: `${originOf(e.CONSOLE_URL)}${MESSENGER_CALLBACK_PATH}`,
+            oauthBase: fbOauthBase,
           }
         : null,
     instagram:
