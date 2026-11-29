@@ -17,7 +17,7 @@ import { DEV_PASSWORD, seedAuroraUsers } from "../apps/api/dist/seed-users.js";
 import { dbCalendarDue, startCalendarJob } from "../apps/api/dist/calendar-jobs.js";
 import { createGoogle } from "../apps/api/dist/google-setup.js";
 import { createInstagram, createInstagramConnect } from "../apps/api/dist/instagram-setup.js";
-import { createMessenger } from "../apps/api/dist/messenger-setup.js";
+import { createMessenger, createMessengerConnect } from "../apps/api/dist/messenger-setup.js";
 import { buildServer } from "../apps/api/dist/server.js";
 import { startFakeGoogle } from "./fake-google.mjs";
 import { startFakeMeta } from "./fake-meta.mjs";
@@ -252,7 +252,7 @@ const runner = new AgentRunner({ db, bookings: new BookingService(db), knowledge
 // a la API. Como con Google, el e2e arma las piezas directamente (no pasa por loadConfig): las URL del falso solo existen
 // aquí, nunca en un entorno desplegado. La renovación periódica de tokens no corre en el e2e (la cubren los tests de integración).
 const metaBase = `http://127.0.0.1:${E2E_META_PORT}`;
-const fakeMeta = await startFakeMeta({ port: E2E_META_PORT, appSecret: META_APP_SECRET, webhookUrl: `http://127.0.0.1:${E2E_PORT}/api/webhooks/instagram` });
+const fakeMeta = await startFakeMeta({ port: E2E_META_PORT, appSecret: META_APP_SECRET, webhookUrl: `http://127.0.0.1:${E2E_PORT}/api/webhooks/instagram`, messengerWebhookUrl: `http://127.0.0.1:${E2E_PORT}/api/webhooks/messenger` });
 const integrationsKey = Buffer.alloc(32, 7).toString("base64");
 const channelConnections = new ChannelConnectionService(db, integrationsKey);
 const instagram = createInstagram({
@@ -262,7 +262,7 @@ const instagram = createInstagram({
   config: { appSecret: META_APP_SECRET, verifyToken: "e2e-verify-token", graphBase: metaBase },
   log: { info() {}, warn() {}, error: console.error },
 });
-// Messenger: el webhook y el adaptador contra el mismo Meta falso (aún sin flujo de conexión: es de la fase 2)
+// Messenger: el webhook, el adaptador y Facebook Login (con dos páginas) contra el mismo Meta falso
 const messenger = createMessenger({
   db,
   runner,
@@ -283,11 +283,23 @@ const instagramConnect = createInstagramConnect({
   },
   log: { warn() {} },
 });
+const messengerConnect = createMessengerConnect({
+  db,
+  connections: channelConnections,
+  config: {
+    appId: "e2e-meta-app-id",
+    appSecret: META_APP_SECRET,
+    key: integrationsKey,
+    redirectUri: `${consoleURL}/api/merchant/integrations/messenger/callback`,
+    oauthBase: metaBase,
+    graphBase: metaBase,
+  },
+});
 const { app, background } = buildServer({
   instagram,
   messenger,
   webChat: new WebChatProcessor({ db, runner, log: { info() {}, warn() {}, error: console.error } }),
-  auth: { auth, authDb, db, trustedOrigins: [consoleURL], chatPublicURL: `http://${chatHost}`, consoleURL, knowledge, google: google.routes, instagramConnect: instagramConnect.routes, channels: new ChannelDelivery([instagram.adapter, messenger.adapter], integrationsKey) },
+  auth: { auth, authDb, db, trustedOrigins: [consoleURL], chatPublicURL: `http://${chatHost}`, consoleURL, knowledge, google: google.routes, instagramConnect: instagramConnect.routes, messengerConnect: messengerConnect.routes, channels: new ChannelDelivery([instagram.adapter, messenger.adapter], integrationsKey) },
   web: {
     hsts: false,
     connectSrc: [],

@@ -280,7 +280,7 @@ Detalle en el README ("Google Calendar (espejo y bloqueos)"). Se adelantó por d
 
 ## Canales de mensajería (convenciones)
 
-Detalle en el README ("Canales de mensajería (base común)" e "Instagram (mensajes directos)"). Se adelantó por decisión del dueño; lo que
+Detalle en el README ("Canales de mensajería (base común)", "Instagram (mensajes directos)" y "Messenger (páginas de Facebook)"). Se adelantó por decisión del dueño; lo que
 sigue fuera está en `docs/ROADMAP.md`.
 - **Todo canal pasa por `ChannelAdapter` + `ChannelInbound`** (`core/src/channels/`): el adaptador firma, lee y envía; el pipeline común
   resuelve el sitio (`resolve_channel_location`), deduplica por `inbound_events`, aplica las compuertas (estado del negocio, límite del
@@ -301,7 +301,21 @@ sigue fuera está en `docs/ROADMAP.md`.
 - **Nada de Meta se guarda ni se devuelve como texto**: `last_error` son textos fijos (`INSTAGRAM_LAST_ERRORS`); en logs, solo estado y códigos; la
   URL registrada no lleva la cadena de consulta (códigos de OAuth, `hub.verify_token`). Antes de una respuesta del equipo ya enviada, si
   falla guardar: `message_sent_not_saved` (no reenviar). Anti-inundación: tope por conexión y avisos fijos una vez por cliente cada 24 h.
-- Fuera sin acuerdo previo: Messenger, WhatsApp por sitio (Embedded Signup), plantillas fuera de 24 h, comentarios y mensajes privados, publicar contenido.
+- **Messenger** (adaptador sobre la misma base; README "Messenger (páginas de Facebook)"): webhook de objeto `page` (la cuenta es el id de la
+  **página**, el cliente un PSID que nunca llega al modelo); mensajes de menos de 2000 **caracteres**, partidos por caracteres
+  (`splitByChars`, sin cortar un emoji), no por bytes. Misma ventana de 24 h sin etiqueta Human Agent y mismo aviso fijo para lo que no es texto.
+- **Facebook Login con elección de página** (`FacebookPagesClient`, `MessengerConnectService`): el **token de usuario nunca se guarda** (solo
+  sirve para listar `me/accounts`); se guarda el token de la **página**, cifrado, sin vencimiento conocido (`token_expires_at` NULL) y **sin
+  trabajo de renovación** (el de Instagram no toca estas filas). Con varias páginas, la **selección pendiente vive en memoria**
+  (`PendingSelections`: cifrada, 10 min, de un solo uso, ligada a sesión, negocio y sitio; la API nunca devuelve tokens). El `state` de OAuth
+  de cada proveedor tiene **su propio dominio de firma** (uno de Instagram no vale en Messenger ni al revés). Reconectar a otra página
+  da de baja la suscripción de la anterior; desconectar la quita (mejor esfuerzo).
+- **Bases de Meta por proveedor** (`core/src/channels/meta-bases.ts`): cada proveedor tiene su lista de bases oficiales (`META_OFFICIAL_GRAPH_BASES` para
+  Instagram, `META_OFFICIAL_FACEBOOK_BASES` —`graph.facebook.com` y `www.facebook.com`— para Messenger); `META_FB_API_BASE` y
+  `META_FB_OAUTH_BASE` se sobrescriben solo fuera de un entorno desplegado (`deployedReason`), como las de Instagram. El e2e usa el mismo Meta falso para ambos.
+- Fuera sin acuerdo previo: etiqueta Human Agent, nombre y foto del cliente, botones y respuestas rápidas propias, notificaciones de una vez,
+  comentarios de la página, bandeja unificada Instagram + Messenger, WhatsApp por sitio (Embedded Signup), plantillas fuera de 24 h,
+  mensajes privados a comentarios, publicar contenido.
 
 ## Referencia de comportamiento
 

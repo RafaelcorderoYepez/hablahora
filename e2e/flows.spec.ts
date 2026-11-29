@@ -947,3 +947,229 @@ test.describe.serial("Instagram", () => {
     expect((await metaState()).sent).toHaveLength(before);
   });
 });
+
+// Messenger (páginas de Facebook) de punta a punta contra el mismo Meta falso: Facebook Login con DOS páginas (hay que
+// elegir una), el webhook firmado de objeto "page" y los envíos por página con el token de la página elegida. Corre después
+// de Instagram (comparten el Meta falso, que se reinicia) y termina con las dos conectadas al mismo sitio para comprobar que
+// no se cruzan.
+const FB_PAGES = [
+  { id: "100000000000011", name: "Trattoria Centro (página)", token: "e2e-pagetoken-centro" },
+  { id: "100000000000012", name: "Trattoria Norte (página)", token: "e2e-pagetoken-norte" },
+];
+type FakeSent = IgSent & { kind: "instagram" | "messenger" };
+const metaFull = async (): Promise<{ sent: FakeSent[]; subscribed: string[]; fbSubscribed: string[] }> => (await fetch(`${META_FAKE}/__test/state`)).json();
+const sentToPsid = async (psid: string) => (await metaFull()).sent.filter((m) => m.recipient === psid);
+let fbMid = 0;
+/** Un mensaje de un cliente (por su PSID) a una página, por el webhook firmado de objeto "page". */
+async function fbDeliver(pageId: string, psid: string, message: { text?: string; attachments?: { type: string; payload: { url: string } }[] }, signature?: "bad" | "none"): Promise<number> {
+  const payload = {
+    object: "page",
+    entry: [
+      {
+        id: pageId,
+        time: Date.now(),
+        messaging: [{ sender: { id: psid }, recipient: { id: pageId }, timestamp: Date.now(), message: { mid: `m_e2e_${Date.now()}_${++fbMid}`, ...message } }],
+      },
+    ],
+  };
+  const r = await fetch(`${META_FAKE}/__test/webhook`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ payload, signature, target: "messenger" }) });
+  return (await r.json()).status;
+}
+
+test.describe.serial("Messenger", () => {
+  test.setTimeout(90_000);
+  const run = Date.now();
+  const [centro, norte] = FB_PAGES;
+  const customer = `${run}01`;
+  const mediaCustomer = `${run}02`;
+  const forged = `${run}03`;
+  const control = `${run}04`;
+  const norteCustomer = `${run}05`;
+  const igCustomer = `igsid-e2e-${run}-m`;
+  const afterDisconnect = `${run}06`;
+
+  test.beforeAll(async () => {
+    await fetch(`${META_FAKE}/__test/reset`, { method: "POST" });
+  });
+  test.afterAll(async () => {
+    await fetch(`${META_FAKE}/__test/reset`, { method: "POST" });
+  });
+
+  const card = (page: Page, title: string) => page.locator("section").filter({ has: page.getByRole("heading", { name: title, exact: true }) });
+
+  async function openMessengerConversation(page: Page) {
+    await page.goto(`${CONSOLE}/conversaciones`);
+    await page.getByLabel("Canal").selectOption("messenger");
+    const link = page.getByRole("link").filter({ hasText: "Messenger" }).first();
+    await expect(link).toBeVisible();
+    await link.click();
+    await expect(page.getByRole("heading", { name: "Conversación", exact: true })).toBeVisible();
+  }
+
+  /** Facebook Login (falso) hasta la lista de páginas, y elige una. */
+  async function connectPage(page: Page, buttonName: string, pageName: string) {
+    await page.goto(`${CONSOLE}/integraciones`);
+    await card(page, "Messenger").getByRole("button", { name: buttonName }).click();
+    await expect(page.getByRole("heading", { name: /Facebook \(falso\)/ })).toBeVisible();
+    await page.getByRole("link", { name: "Permitir" }).click();
+    await expect(page).toHaveURL(/messenger=select/);
+    // la lista trae las dos páginas (solo nombres: los tokens no salen del servidor)
+    const group = page.getByRole("group", { name: "Páginas de Facebook" });
+    await expect(group.getByText(FB_PAGES[0].name)).toBeVisible();
+    await expect(group.getByText(FB_PAGES[1].name)).toBeVisible();
+    await group.getByLabel(pageName).check();
+    await page.getByRole("button", { name: "Conectar esta página" }).click();
+    await expect(page.getByText(new RegExp(`Messenger conectado a la página ${pageName.replace(/[()]/g, "\\$&")}`))).toBeVisible();
+    await expect(card(page, "Messenger").getByText(`Página: ${pageName}`)).toBeVisible();
+  }
+
+  test("el dueño conecta Messenger: Facebook ofrece dos páginas y elige una", async ({ page }) => {
+    await signIn(page, USERS.marco);
+    await connectPage(page, "Conectar con Facebook", centro.name);
+    await expect(card(page, "Messenger").getByText("Conectado", { exact: true })).toBeVisible();
+    await shot(page, "messenger-conectado");
+    const state = await metaFull();
+    expect(state.fbSubscribed).toEqual([centro.id]);
+    // el panel de selección ya no está
+    await expect(page.getByRole("button", { name: "Conectar esta página" })).toHaveCount(0);
+  });
+
+  test("un mensaje de un cliente: el agente responde por la página con su token y sin datos personales", async () => {
+    expect(await fbDeliver(centro.id, customer, { text: "Hola, ¿cómo están?" })).toBe(200);
+    await expect.poll(async () => (await sentToPsid(customer)).length, { timeout: 20_000 }).toBe(1);
+    const [out] = await sentToPsid(customer);
+    expect(out.kind).toBe("messenger");
+    expect(out.account).toBe(centro.id);
+    expect(out.authorization).toBe(`Bearer ${centro.token}`);
+    expect(out.text.length).toBeGreaterThan(0);
+    expect(out.text).not.toContain(customer);
+    expect(out.text).not.toContain("@");
+    expect(out.text).not.toMatch(/\+?\d{8,}/);
+  });
+
+  test("la conversación aparece en la bandeja con la insignia y el filtro de Messenger", async ({ page }) => {
+    await signIn(page, USERS.marco);
+    await page.goto(`${CONSOLE}/conversaciones`);
+    await page.getByLabel("Canal").selectOption("messenger");
+    const row = page.getByRole("link").filter({ hasText: "Messenger" });
+    await expect(row.first()).toBeVisible();
+    await expect(row).toHaveCount(1);
+    await page.getByLabel("Canal").selectOption("web");
+    await expect(page.getByRole("link").filter({ hasText: "Messenger" })).toHaveCount(0);
+    await shot(page, "messenger-bandeja");
+  });
+
+  test("un audio recibe la petición amable; una firma mala o ausente se rechaza y no envía nada", async () => {
+    expect(await fbDeliver(centro.id, mediaCustomer, { attachments: [{ type: "audio", payload: { url: "https://cdn.example/audio" } }] })).toBe(200);
+    await expect.poll(async () => (await sentToPsid(mediaCustomer)).length, { timeout: 20_000 }).toBe(1);
+    expect((await sentToPsid(mediaCustomer))[0].text).toMatch(/solo puedo leer mensajes de texto/);
+
+    expect(await fbDeliver(centro.id, forged, { text: "Hola" }, "bad")).toBe(401);
+    expect(await fbDeliver(centro.id, forged, { text: "Hola" }, "none")).toBe(401);
+    expect(await fbDeliver(centro.id, control, { text: "Hola" })).toBe(200);
+    await expect.poll(async () => (await sentToPsid(control)).length, { timeout: 20_000 }).toBe(1);
+    expect(await sentToPsid(forged)).toHaveLength(0);
+  });
+
+  test("el agente pasa la conversación al equipo y el dueño responde desde la consola por la página", async ({ page }) => {
+    expect(await fbDeliver(centro.id, customer, { text: "Quiero hablar con una persona" })).toBe(200);
+    await expect.poll(async () => (await sentToPsid(customer)).length, { timeout: 20_000 }).toBe(2);
+
+    await signIn(page, USERS.marco);
+    await openMessengerConversation(page);
+    await expect(page.getByText("Esta conversación espera al equipo")).toBeVisible();
+    await expect(page.getByText(/solo se puede responder durante las 24 horas/)).toBeVisible();
+    await page.getByLabel("Tu respuesta").fill("Hola, soy Marco: te ayudo yo.");
+    await page.getByRole("button", { name: "Enviar" }).click();
+    await expect(page.getByText("Respuesta enviada.")).toBeVisible();
+
+    await expect.poll(async () => (await sentToPsid(customer)).length).toBe(3);
+    const out = (await sentToPsid(customer))[2];
+    expect(out.text).toBe("Hola, soy Marco: te ayudo yo.");
+    expect(out.authorization).toBe(`Bearer ${centro.token}`);
+  });
+
+  test("pasadas las 24 horas del último mensaje del cliente, la respuesta del equipo se rechaza", async ({ page }) => {
+    const db = new pg.Pool({ connectionString: `postgres://postgres:postgres@localhost:${process.env.E2E_PG_PORT ?? 54339}/hablahora_e2e` });
+    try {
+      const r = await db.query(`UPDATE conversations SET last_customer_message_at = now() - interval '25 hours' WHERE channel = 'messenger' AND handoff`);
+      expect(r.rowCount).toBe(1);
+    } finally {
+      await db.end();
+    }
+    const before = (await metaFull()).sent.length;
+    await signIn(page, USERS.marco);
+    await openMessengerConversation(page);
+    await page.getByLabel("Tu respuesta").fill("¿Sigues ahí?");
+    await page.getByRole("button", { name: "Enviar" }).click();
+    await expect(page.getByText(/Pasó el plazo para responder en este canal/)).toBeVisible();
+    expect((await metaFull()).sent).toHaveLength(before);
+    await page.getByRole("button", { name: "Devolver al agente" }).click();
+    await expect(page.getByText("El agente vuelve a atender esta conversación.")).toBeVisible();
+  });
+
+  test("al reconectar el sitio con la OTRA página, la anterior se da de baja y la nueva responde con su token", async ({ page }) => {
+    await signIn(page, USERS.marco);
+    await connectPage(page, "Reconectar", norte.name);
+    await expect.poll(async () => (await metaFull()).fbSubscribed).toEqual([norte.id]);
+
+    expect(await fbDeliver(norte.id, norteCustomer, { text: "Hola" })).toBe(200);
+    await expect.poll(async () => (await sentToPsid(norteCustomer)).length, { timeout: 20_000 }).toBe(1);
+    const [out] = await sentToPsid(norteCustomer);
+    expect(out.account).toBe(norte.id);
+    expect(out.authorization).toBe(`Bearer ${norte.token}`);
+
+    // la página anterior ya no está conectada: sus mensajes no se atienden
+    const before = (await metaFull()).sent.length;
+    expect(await fbDeliver(centro.id, `${run}07`, { text: "Hola" })).toBe(200);
+    expect(await sentToPsid(`${run}07`)).toHaveLength(0);
+    expect((await metaFull()).sent).toHaveLength(before);
+  });
+
+  test("Instagram y Messenger conviven en el mismo sitio sin cruzarse", async ({ page }) => {
+    await signIn(page, USERS.marco);
+    await page.goto(`${CONSOLE}/integraciones`);
+    await card(page, "Instagram").getByRole("button", { name: "Conectar Instagram" }).click();
+    await page.getByRole("link", { name: "Permitir" }).click();
+    await expect(page.getByText(/Instagram conectado\./)).toBeVisible();
+    await expect(card(page, "Messenger").getByText(`Página: ${norte.name}`)).toBeVisible();
+
+    expect(await igDeliver(igCustomer, { text: "Hola por Instagram" })).toBe(200);
+    expect(await fbDeliver(norte.id, norteCustomer, { text: "Hola otra vez" })).toBe(200);
+    await expect.poll(async () => (await sentToPsid(igCustomer)).length, { timeout: 20_000 }).toBe(1);
+    await expect.poll(async () => (await sentToPsid(norteCustomer)).length, { timeout: 20_000 }).toBe(2);
+    const ig = (await sentToPsid(igCustomer))[0];
+    const fb = (await sentToPsid(norteCustomer))[1];
+    expect(ig.kind).toBe("instagram");
+    expect(ig.account).toBe(IG_ACCOUNT);
+    expect(ig.authorization).not.toBe(`Bearer ${norte.token}`);
+    expect(fb.kind).toBe("messenger");
+    expect(fb.account).toBe(norte.id);
+    expect(fb.authorization).toBe(`Bearer ${norte.token}`);
+    const state = await metaFull();
+    expect(state.subscribed).toContain(IG_ACCOUNT);
+    expect(state.fbSubscribed).toEqual([norte.id]);
+    await shot(page, "messenger-e-instagram");
+  });
+
+  test("al desconectar Messenger se da de baja la página y sus mensajes ya no se atienden", async ({ page }) => {
+    await signIn(page, USERS.marco);
+    await page.goto(`${CONSOLE}/integraciones`);
+    await card(page, "Messenger").getByRole("button", { name: "Desconectar" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Desconectar" }).click();
+    await expect(page.getByText("Messenger desconectado.")).toBeVisible();
+    await expect(card(page, "Messenger").getByRole("button", { name: "Conectar con Facebook" })).toBeVisible();
+    await expect(page.getByText(`Página: ${norte.name}`)).toHaveCount(0);
+    await expect.poll(async () => (await metaFull()).fbSubscribed).toEqual([]);
+
+    const before = (await metaFull()).sent.length;
+    expect(await fbDeliver(norte.id, afterDisconnect, { text: "Hola" })).toBe(200);
+    expect(await sentToPsid(afterDisconnect)).toHaveLength(0);
+    expect((await metaFull()).sent).toHaveLength(before);
+    // Instagram sigue conectado
+    await expect(card(page, "Instagram").getByText(`@${IG_USER}`)).toBeVisible();
+    await card(page, "Instagram").getByRole("button", { name: "Desconectar" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Desconectar" }).click();
+    await expect(page.getByText("Instagram desconectado.")).toBeVisible();
+  });
+});
