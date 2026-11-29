@@ -1,5 +1,6 @@
 import { verifySignature } from "../whatsapp/webhook.js";
 import { INSTAGRAM_LAST_ERRORS } from "./instagram-connect.js";
+import { META_GRAPH_INSTAGRAM_BASE } from "./meta-bases.js";
 import { splitByBytes, type ChannelAccount, type ChannelAdapter, type ChannelInboundMessage } from "./adapter.js";
 
 /**
@@ -26,9 +27,7 @@ import { splitByBytes, type ChannelAccount, type ChannelAdapter, type ChannelInb
 
 /** 1000 bytes UTF-8 por mensaje de Instagram. */
 export const INSTAGRAM_MAX_BYTES = 1000;
-export const INSTAGRAM_DEFAULT_BASE = "https://graph.instagram.com";
-/** Las dos bases oficiales: son las únicas que se aceptan en un entorno desplegado (la configuración usa esta misma lista). */
-export const META_OFFICIAL_GRAPH_BASES = ["https://graph.instagram.com", "https://graph.facebook.com"] as const;
+export const INSTAGRAM_DEFAULT_BASE = META_GRAPH_INSTAGRAM_BASE;
 
 /** Tipos de adjunto que se reconocen; cualquier otro se guarda como "archivo" (el valor llega al historial del agente). */
 const ATTACHMENT_TYPES = new Set(["image", "video", "audio", "file", "share", "story_mention", "ig_reel", "reel", "like_heart", "sticker", "location", "fallback", "template"]);
@@ -214,7 +213,12 @@ export class InstagramAdapter implements ChannelAdapter {
  *  - el resto (p. ej. 100 parámetro inválido, 10 con subcódigo 2534022 = fuera de la ventana de 24 h) no
  *    reintenta ni toca la conexión.
  */
-export function classifyError(httpStatus: number, body: string): ChannelApiError {
+export function classifyError(
+  httpStatus: number,
+  body: string,
+  /** nombre del canal en el mensaje de error y subcódigos de "fuera de la ventana" (código 10); por defecto Instagram */
+  channel: { label: string; windowSubcodes: readonly number[] } = { label: "Instagram API", windowSubcodes: [2534022] },
+): ChannelApiError {
   let code: number | undefined;
   let subcode: number | undefined;
   try {
@@ -227,13 +231,13 @@ export function classifyError(httpStatus: number, body: string): ChannelApiError
   } catch {
     // cuerpo que no es JSON: se clasifica solo por el estado HTTP
   }
-  const outsideWindow = code === 10 && subcode === 2534022;
+  const outsideWindow = code === 10 && subcode !== undefined && channel.windowSubcodes.includes(subcode);
   const permission = !outsideWindow && code !== undefined && (code === 10 || (code >= 200 && code <= 299));
   const tokenProblem = httpStatus === 401 || code === 190 || code === 102 || permission;
   const expired = code === 190 && (subcode === undefined || [458, 459, 460, 463, 467].includes(subcode)) ? true : httpStatus === 401 && code === undefined;
   const transient = !tokenProblem && (httpStatus === 429 || httpStatus >= 500 || (code !== undefined && [1, 2, 4, 17, 32, 613].includes(code)));
   // el texto que manda Meta no se conserva (ni en el error ni, por tanto, en la base ni en la consola): solo estado y códigos
-  return new ChannelApiError(`Instagram API ${httpStatus}${code !== undefined ? ` (${code}${subcode ? `/${subcode}` : ""})` : ""}`, {
+  return new ChannelApiError(`${channel.label} ${httpStatus}${code !== undefined ? ` (${code}${subcode ? `/${subcode}` : ""})` : ""}`, {
     httpStatus,
     code,
     subcode,

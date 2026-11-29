@@ -16,6 +16,7 @@ import type { Auth } from "./auth.js";
 import { authRoutes } from "./routes/auth.js";
 import type { GoogleRoutesDeps } from "./routes/google.js";
 import { instagramRoutes } from "./routes/instagram.js";
+import { messengerRoutes } from "./routes/messenger.js";
 import type { InstagramConnectDeps } from "./routes/instagram-connect.js";
 import { merchantRoutes } from "./routes/merchant.js";
 import { platformRoutes } from "./routes/platform.js";
@@ -35,6 +36,12 @@ export interface ServerOptions {
     adapter: ChannelAdapter;
     pipeline: ChannelInbound;
     verifyToken: string; // el que configuras en el panel de Meta al suscribir el webhook
+  };
+  /** Messenger (páginas de Facebook): si no se indica, el webhook /api/webhooks/messenger no existe. */
+  messenger?: {
+    adapter: ChannelAdapter;
+    pipeline: ChannelInbound;
+    verifyToken: string;
   };
   webChat?: WebChatProcessor;
   /** sesiones nuevas del chat por hora por IP */
@@ -103,6 +110,10 @@ export function buildServer(opts: ServerOptions): { app: FastifyInstance; backgr
   if (opts.instagram) {
     const ig = opts.instagram;
     app.register(async (scope) => instagramRoutes(scope, { ...ig, background }));
+  }
+  if (opts.messenger) {
+    const msgr = opts.messenger;
+    app.register(async (scope) => messengerRoutes(scope, { ...msgr, background }));
   }
   if (opts.webChat) {
     const chat = opts.webChat;

@@ -28,6 +28,7 @@ import { createGoogle } from "./google-setup.js";
 import { handoffNotifier } from "./handoff-notify.js";
 import { startKnowledgeJob } from "./knowledge-jobs.js";
 import { createInstagram, createInstagramConnect } from "./instagram-setup.js";
+import { createMessenger } from "./messenger-setup.js";
 import { dbChannelDue, startChannelJob } from "./channel-jobs.js";
 import { initMonitoring } from "./monitoring.js";
 import { orderNotifier } from "./order-notify.js";
@@ -234,12 +235,26 @@ const instagramConnect =
       })
     : undefined;
 
-// respuestas del equipo desde la consola por los canales activos (WhatsApp e Instagram)
-const activeAdapters = [...(wa ? [wa.processor.adapter] : []), ...(instagram ? [instagram.adapter] : [])];
+// Messenger: con el mismo juego de variables de Meta que Instagram (secreto, token de verificación e INTEGRATIONS_KEY).
+// Las conexiones por página (token de página) aún no tienen pantalla: se crean con ChannelConnectionService.upsert.
+const messenger = config.messenger
+  ? createMessenger({
+      db,
+      runner,
+      connections,
+      config: config.messenger,
+      log,
+      onUsageWarning: usageNotifier({ db, authDb, email, consoleURL, log }),
+    })
+  : undefined;
+
+// respuestas del equipo desde la consola por los canales activos (WhatsApp, Instagram y Messenger)
+const activeAdapters = [...(wa ? [wa.processor.adapter] : []), ...(instagram ? [instagram.adapter] : []), ...(messenger ? [messenger.adapter] : [])];
 const channels = activeAdapters.length ? new ChannelDelivery(activeAdapters, config.integrationsKey) : undefined;
 const { app, background } = buildServer({
   whatsapp: wa ? { processor: wa.processor, appSecret: wa.appSecret, verifyToken: wa.verifyToken } : undefined,
   instagram,
+  messenger,
   webChat: new WebChatProcessor({
     db,
     runner,
@@ -315,5 +330,5 @@ process.on("SIGINT", shutdown);
 await app.listen({ port: config.port, host: "0.0.0.0" });
 app.log.info(
   `Entorno ${config.env}; correo ${config.email.provider}; monitoreo ${monitoring.enabled ? "activo" : "apagado"}; ` +
-    `apps ${sites.length ? sites.map((s) => s.host).join(" y ") : "servidas por Vite (desarrollo)"}; WhatsApp ${wa ? "activo" : "apagado"}; Instagram ${instagram ? (instagramConnect ? "activo, con conexión desde la consola" : "activo") : "apagado"}; Google Calendar ${google ? "activo" : "apagado"}`,
+    `apps ${sites.length ? sites.map((s) => s.host).join(" y ") : "servidas por Vite (desarrollo)"}; WhatsApp ${wa ? "activo" : "apagado"}; Messenger ${messenger ? "activo" : "apagado"}; Instagram ${instagram ? (instagramConnect ? "activo, con conexión desde la consola" : "activo") : "apagado"}; Google Calendar ${google ? "activo" : "apagado"}`,
 );

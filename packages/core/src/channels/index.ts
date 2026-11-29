@@ -6,9 +6,10 @@ export {
   classifyError,
   INSTAGRAM_MAX_BYTES,
   INSTAGRAM_DEFAULT_BASE,
-  META_OFFICIAL_GRAPH_BASES,
   type InstagramAdapterOptions,
 } from "./instagram-adapter.js";
+export * from "./meta-bases.js";
+export * from "./messenger-adapter.js";
 export { ChannelInbound, type ChannelInboundOptions } from "./inbound.js";
 export { ChannelDelivery, ChannelSendError, type PreparedSend } from "./delivery.js";
 export {

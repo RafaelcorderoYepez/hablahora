@@ -1,4 +1,4 @@
-import { META_OFFICIAL_GRAPH_BASES } from "@hablahora/core";
+import { META_GRAPH_FACEBOOK_BASE, META_OFFICIAL_GRAPH_BASES } from "@hablahora/core";
 import { z } from "zod";
 
 // Configuración de la API desde variables de entorno. Se valida todo al arrancar y,
@@ -94,6 +94,9 @@ const Env = z.object({
   // (token de larga duración, renovación, /me y suscripción de webhooks)
   META_OAUTH_BASE: url("META_OAUTH_BASE").optional(),
   META_API_BASE: url("META_API_BASE").optional(),
+  // Messenger: base de la Graph API de Facebook (por defecto graph.facebook.com). Mismas reglas que META_GRAPH_BASE:
+  // fuera de un entorno desplegado se puede apuntar a un Meta falso; desplegado solo vale la base oficial
+  META_FB_API_BASE: url("META_FB_API_BASE").optional(),
 
   WA_APP_SECRET: z.string().optional(),
   WA_VERIFY_TOKEN: z.string().optional(),
@@ -124,6 +127,14 @@ export interface Config {
   /** INTEGRATIONS_KEY validada, o null: sin ella no hay tokens por sitio en los canales de mensajería (WhatsApp usa el token global) */
   integrationsKey: string | null;
   whatsapp: { appSecret: string; verifyToken: string; accessToken: string; graphVersion: string } | null;
+  /** Messenger: se enciende junto con Instagram (mismo juego todo-o-nada de variables de Meta); null si no hay variables */
+  messenger: {
+    appSecret: string;
+    verifyToken: string;
+    graphVersion: string;
+    graphBase: string;
+    key: string;
+  } | null;
   /** Instagram: apagado (null) si no hay variables de Meta; la clave es INTEGRATIONS_KEY ya validada */
   instagram: {
     appId: string | null;
@@ -303,6 +314,14 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     );
   }
 
+  const fbBase = (e.META_FB_API_BASE ?? META_GRAPH_FACEBOOK_BASE).replace(/\/+$/, "");
+  if (e.META_FB_API_BASE && deployed && fbBase !== META_GRAPH_FACEBOOK_BASE) {
+    // mandaría el token de la página y los mensajes de los clientes a otro servidor
+    problems.push(
+      `META_FB_API_BASE no se permite en un entorno desplegado (${deployed}) salvo ${META_GRAPH_FACEBOOK_BASE}: solo sirve para tests con un Meta falso. Quítala`,
+    );
+  }
+
   const metaOverrides = (
     [
       ["META_OAUTH_BASE", e.META_OAUTH_BASE],
@@ -391,6 +410,16 @@ export function loadConfig(source: Record<string, string | undefined> = process.
         }
       : { enabled: false },
     integrationsKey: e.INTEGRATIONS_KEY && isValidIntegrationsKey(e.INTEGRATIONS_KEY) ? e.INTEGRATIONS_KEY.trim() : null,
+    messenger:
+      metaIntent && metaMissing.length === 0
+        ? {
+            appSecret: e.META_APP_SECRET!,
+            verifyToken: e.META_VERIFY_TOKEN!,
+            graphVersion: e.META_GRAPH_VERSION,
+            graphBase: fbBase,
+            key: e.INTEGRATIONS_KEY!.trim(),
+          }
+        : null,
     instagram:
       metaIntent && metaMissing.length === 0
         ? {

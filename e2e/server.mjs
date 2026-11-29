@@ -17,6 +17,7 @@ import { DEV_PASSWORD, seedAuroraUsers } from "../apps/api/dist/seed-users.js";
 import { dbCalendarDue, startCalendarJob } from "../apps/api/dist/calendar-jobs.js";
 import { createGoogle } from "../apps/api/dist/google-setup.js";
 import { createInstagram, createInstagramConnect } from "../apps/api/dist/instagram-setup.js";
+import { createMessenger } from "../apps/api/dist/messenger-setup.js";
 import { buildServer } from "../apps/api/dist/server.js";
 import { startFakeGoogle } from "./fake-google.mjs";
 import { startFakeMeta } from "./fake-meta.mjs";
@@ -261,6 +262,14 @@ const instagram = createInstagram({
   config: { appSecret: META_APP_SECRET, verifyToken: "e2e-verify-token", graphBase: metaBase },
   log: { info() {}, warn() {}, error: console.error },
 });
+// Messenger: el webhook y el adaptador contra el mismo Meta falso (aún sin flujo de conexión: es de la fase 2)
+const messenger = createMessenger({
+  db,
+  runner,
+  connections: channelConnections,
+  config: { appSecret: META_APP_SECRET, verifyToken: "e2e-verify-token", graphBase: metaBase },
+  log: { info() {}, warn() {}, error: console.error },
+});
 const instagramConnect = createInstagramConnect({
   db,
   connections: channelConnections,
@@ -276,8 +285,9 @@ const instagramConnect = createInstagramConnect({
 });
 const { app, background } = buildServer({
   instagram,
+  messenger,
   webChat: new WebChatProcessor({ db, runner, log: { info() {}, warn() {}, error: console.error } }),
-  auth: { auth, authDb, db, trustedOrigins: [consoleURL], chatPublicURL: `http://${chatHost}`, consoleURL, knowledge, google: google.routes, instagramConnect: instagramConnect.routes, channels: new ChannelDelivery([instagram.adapter], integrationsKey) },
+  auth: { auth, authDb, db, trustedOrigins: [consoleURL], chatPublicURL: `http://${chatHost}`, consoleURL, knowledge, google: google.routes, instagramConnect: instagramConnect.routes, channels: new ChannelDelivery([instagram.adapter, messenger.adapter], integrationsKey) },
   web: {
     hsts: false,
     connectSrc: [],

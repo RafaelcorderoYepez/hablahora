@@ -344,6 +344,44 @@ suscripción en Meta solo si el token aún sirve (si no, la baja local se hace i
 webhook no lo trae), sin archivos, el límite por cliente es en memoria (un proceso) y los reintentos de Meta se deduplican por
 `mid`.
 
+## Messenger (páginas de Facebook)
+
+Segundo adaptador sobre la base común de canales (ver "Canales de mensajería"): el mismo webhook firmado de Meta, el mismo
+pipeline de entrada con sus compuertas, deduplicación por `mid`, límites, aviso fijo y respuesta del equipo desde la bandeja. El
+cliente se identifica con un id de página (PSID): igual que en Instagram, el agente pide nombre y teléfono o correo y los guarda
+**sin verificar** (`save_customer_contact`); las reservas y pedidos quedan con `source` `messenger`.
+
+> **Estado: fase 1 (adaptador, webhook y configuración).** Todavía no hay conexión desde la consola (Facebook Login y elegir
+> página llegan en la fase 2): mientras tanto una página se conecta con `ChannelConnectionService.upsert` (proveedor
+> `messenger`, `accountId` = id de la página, `token` = token de acceso de la página, sin vencimiento).
+
+**Diferencias con Instagram**
+- Webhook de objeto `page` (no `instagram`): `entry[].id` es el id de la **página** y los mensajes vienen en `messaging[]`.
+- Envío: `POST {META_FB_API_BASE}/{META_GRAPH_VERSION}/{id de la página}/messages` con `Authorization: Bearer <token de la página>`
+  y `{ recipient: { id }, messaging_type: "RESPONSE", message: { text } }`. Base por defecto `https://graph.facebook.com`.
+- El texto es de **menos de 2000 caracteres** (Instagram: 1000 bytes): se parte en trozos de a lo más 1900 caracteres, sin cortar
+  un emoji (`splitByChars`).
+- Se responde dentro de las **24 h** del último mensaje del cliente (la etiqueta Human Agent no está implementada). Si Meta dice
+  que la ventana ya pasó (código 10, subcódigo 2018278) el equipo recibe `reply_window_expired`; no es un fallo de la conexión.
+- Conectar será con **Facebook Login** (fase 2), con permisos `pages_show_list`, `pages_messaging` y `pages_manage_metadata`; no
+  hay renovación: el token de página sacado de uno de usuario de larga duración se trata como **sin vencimiento conocido**
+  (`token_expires_at` NULL). El trabajo de renovación es solo de Instagram y no toca estas filas. Si Meta rechaza el token (HTTP
+  400/401, código 190: subcódigos 458/459/460/463/467) la conexión pasa a "vencida" o "con error" con un texto fijo (nunca el de
+  Meta) y hay que reconectar. Esto es lo menos seguro de verificar sin la app real.
+- Medios sin texto (fotos, audios, ubicación, stickers, archivos) reciben el aviso fijo de "solo texto"; el texto de una respuesta
+  rápida cuenta como texto. Ecos, entregas, lecturas, reacciones, postbacks y referidos se ignoran.
+
+**Webhook.** `POST/GET /api/webhooks/messenger` (firma `X-Hub-Signature-256` con `META_APP_SECRET`; verificación con
+`META_VERIFY_TOKEN`; responde 200 de inmediato y procesa en segundo plano). En el panel de Meta: producto **Messenger** →
+Webhooks → **Página**, con esa URL y el token de verificación, y suscribe el campo **`messages`**.
+
+**Variables.** Las mismas de Meta, todo o nada: `META_APP_SECRET`, `META_VERIFY_TOKEN` e `INTEGRATIONS_KEY` activan Instagram **y**
+Messenger. `META_GRAPH_VERSION` es compartida. Nueva y opcional: `META_FB_API_BASE` (por defecto `https://graph.facebook.com`; en un
+entorno desplegado solo vale esa base oficial, fuera de él se puede apuntar a un Meta falso en tests).
+
+**Límites conocidos**: sin Human Agent, sin nombre ni foto del cliente, sin botones ni respuestas rápidas propias, sin
+comentarios de la página, el límite por cliente es en memoria (un proceso), una página por sitio.
+
 ## Estructura
 
 Monorepo con workspaces de npm.
