@@ -160,6 +160,13 @@ export const ErrorReason = z.enum([
   "instagram_refresh_too_early",
   "instagram_refresh_failed",
   "instagram_unavailable",
+  // Messenger (conexión por sitio)
+  "messenger_not_configured",
+  "messenger_not_connected",
+  "messenger_selection_expired",
+  "messenger_page_not_found",
+  "messenger_account_in_use",
+  "messenger_subscribe_failed",
 ]);
 export type ErrorReason = z.infer<typeof ErrorReason>;
 

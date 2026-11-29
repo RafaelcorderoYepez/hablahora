@@ -1,5 +1,7 @@
 import { verifySignature } from "../whatsapp/webhook.js";
 import { INSTAGRAM_LAST_ERRORS } from "./instagram-connect.js";
+import { META_GRAPH_INSTAGRAM_BASE } from "./meta-bases.js";
+import { asId, asRecord, first, MAX_INBOUND_CHARS, safeAttachmentType, type Headers } from "./meta-parse.js";
 import { splitByBytes, type ChannelAccount, type ChannelAdapter, type ChannelInboundMessage } from "./adapter.js";
 
 /**
@@ -26,21 +28,14 @@ import { splitByBytes, type ChannelAccount, type ChannelAdapter, type ChannelInb
 
 /** 1000 bytes UTF-8 por mensaje de Instagram. */
 export const INSTAGRAM_MAX_BYTES = 1000;
-export const INSTAGRAM_DEFAULT_BASE = "https://graph.instagram.com";
-/** Las dos bases oficiales: son las únicas que se aceptan en un entorno desplegado (la configuración usa esta misma lista). */
-export const META_OFFICIAL_GRAPH_BASES = ["https://graph.instagram.com", "https://graph.facebook.com"] as const;
+export const INSTAGRAM_DEFAULT_BASE = META_GRAPH_INSTAGRAM_BASE;
 
 /** Tipos de adjunto que se reconocen; cualquier otro se guarda como "archivo" (el valor llega al historial del agente). */
 const ATTACHMENT_TYPES = new Set(["image", "video", "audio", "file", "share", "story_mention", "ig_reel", "reel", "like_heart", "sticker", "location", "fallback", "template"]);
-const safeAttachmentType = (v: unknown): string => (typeof v === "string" && v.length <= 32 && ATTACHMENT_TYPES.has(v) ? v : "archivo");
-
-/** Un mensaje de texto de un cliente no pasa de esto (Meta manda ≤ 1000 bytes; es un tope de seguridad). */
-const MAX_INBOUND_CHARS = 2000;
+const attachmentType = (v: unknown): string => safeAttachmentType(v, ATTACHMENT_TYPES);
 
 const STORY_REPLY_NOTE = "[respuesta a una historia] ";
 const STORY_MENTION_NOTE = "[mención en una historia]";
-
-type Headers = Record<string, string | string[] | undefined>;
 
 /** Meta rechazó el envío. `tokenProblem`: el token del sitio ya no sirve; `transient`: reintentar más tarde puede funcionar. */
 export class ChannelApiError extends Error {
@@ -79,14 +74,6 @@ export interface InstagramAdapterOptions {
    */
   onTokenProblem?: (accountId: string, status: "expired" | "error", detail: string, info: ChannelApiError["info"]) => Promise<void> | void;
 }
-
-const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
-const asRecord = (v: unknown): Record<string, any> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, any>) : null);
-const asId = (v: unknown): string | null => {
-  if (typeof v === "string" && v.length > 0 && v.length <= 200) return v;
-  if (typeof v === "number" && Number.isFinite(v)) return String(v);
-  return null;
-};
 
 export class InstagramAdapter implements ChannelAdapter {
   readonly provider = "instagram" as const;
@@ -154,7 +141,7 @@ export class InstagramAdapter implements ChannelAdapter {
     const timestamp = Number.isFinite(ts) && ts > 0 ? new Date(ts) : new Date();
     const typed = typeof message.text === "string" ? message.text.trim().slice(0, MAX_INBOUND_CHARS) : "";
     const attachments = (Array.isArray(message.attachments) ? message.attachments : []).map((a) => asRecord(a)).filter((a) => a);
-    const attachmentTypes = attachments.map((a) => safeAttachmentType(a!.type));
+    const attachmentTypes = attachments.map((a) => attachmentType(a!.type));
     const storyReply = !!asRecord(asRecord(message.reply_to)?.story);
     const storyMention = attachmentTypes.includes("story_mention");
 
@@ -211,10 +198,17 @@ export class InstagramAdapter implements ChannelAdapter {
  *  - token: HTTP 401, código 190 (token inválido o vencido; subcódigos 459/463/467 = vencido o sesión cerrada) o 102;
  *    permisos revocados (10, 200-299) también dejan la conexión en error;
  *  - transitorios: HTTP 429 y 5xx, y los códigos de límite de uso (4, 17, 32, 613) y 1/2 (fallo temporal de Meta);
+ *  - con `permissionIsTokenProblem: false` (Messenger) los permisos (10, 200-299) NO tocan la conexión: un envío rechazado
+ *    no debe dejar de enrutar toda la página; solo 401, 190 y 102 son problema de token;
  *  - el resto (p. ej. 100 parámetro inválido, 10 con subcódigo 2534022 = fuera de la ventana de 24 h) no
  *    reintenta ni toca la conexión.
  */
-export function classifyError(httpStatus: number, body: string): ChannelApiError {
+export function classifyError(
+  httpStatus: number,
+  body: string,
+  /** nombre del canal en el mensaje de error y subcódigos de "fuera de la ventana" (código 10); por defecto Instagram */
+  channel: { label: string; windowSubcodes: readonly number[]; permissionIsTokenProblem?: boolean } = { label: "Instagram API", windowSubcodes: [2534022], permissionIsTokenProblem: true },
+): ChannelApiError {
   let code: number | undefined;
   let subcode: number | undefined;
   try {
@@ -227,13 +221,13 @@ export function classifyError(httpStatus: number, body: string): ChannelApiError
   } catch {
     // cuerpo que no es JSON: se clasifica solo por el estado HTTP
   }
-  const outsideWindow = code === 10 && subcode === 2534022;
-  const permission = !outsideWindow && code !== undefined && (code === 10 || (code >= 200 && code <= 299));
+  const outsideWindow = code === 10 && subcode !== undefined && channel.windowSubcodes.includes(subcode);
+  const permission = (channel.permissionIsTokenProblem ?? true) && !outsideWindow && code !== undefined && (code === 10 || (code >= 200 && code <= 299));
   const tokenProblem = httpStatus === 401 || code === 190 || code === 102 || permission;
   const expired = code === 190 && (subcode === undefined || [458, 459, 460, 463, 467].includes(subcode)) ? true : httpStatus === 401 && code === undefined;
   const transient = !tokenProblem && (httpStatus === 429 || httpStatus >= 500 || (code !== undefined && [1, 2, 4, 17, 32, 613].includes(code)));
   // el texto que manda Meta no se conserva (ni en el error ni, por tanto, en la base ni en la consola): solo estado y códigos
-  return new ChannelApiError(`Instagram API ${httpStatus}${code !== undefined ? ` (${code}${subcode ? `/${subcode}` : ""})` : ""}`, {
+  return new ChannelApiError(`${channel.label} ${httpStatus}${code !== undefined ? ` (${code}${subcode ? `/${subcode}` : ""})` : ""}`, {
     httpStatus,
     code,
     subcode,

@@ -6,9 +6,10 @@ export {
   classifyError,
   INSTAGRAM_MAX_BYTES,
   INSTAGRAM_DEFAULT_BASE,
-  META_OFFICIAL_GRAPH_BASES,
   type InstagramAdapterOptions,
 } from "./instagram-adapter.js";
+export * from "./meta-bases.js";
+export * from "./messenger-adapter.js";
 export { ChannelInbound, type ChannelInboundOptions } from "./inbound.js";
 export { ChannelDelivery, ChannelSendError, type PreparedSend } from "./delivery.js";
 export {
@@ -23,3 +24,5 @@ export { SenderRateLimiter, NoticeThrottle, DEFAULT_SENDER_RATE_LIMIT, DEFAULT_C
 export { CHANNEL_TEXTS, channelText } from "./messages.js";
 export * from "./instagram-account.js";
 export * from "./instagram-connect.js";
+export * from "./messenger-account.js";
+export * from "./messenger-connect.js";

@@ -600,10 +600,12 @@ function socialChannelName(channel: string): string | null {
 /**
  * Estilo en los mensajes directos de Meta: texto corto y sin formato (el canal no muestra Markdown) y la regla de
  * la ventana de 24 h (el agente no escribe primero ni fuera de ella; no se le dice al cliente salvo que pregunte).
- * El límite del canal (1000 bytes en Instagram) lo aplica el envío: partir es la red de seguridad, no el plan.
+ * El límite del canal (1000 bytes en Instagram, 2000 caracteres en Messenger) lo aplica el envío: partir es la red de seguridad, no el plan.
  */
 function socialStyle(name: string): string {
-  return `Mensajes cortos, como un mensaje directo de ${name}: sin encabezados, tablas ni Markdown (no se ven), a lo más algún emoji suave. Cada mensaje de menos de unos 900 bytes (las tildes y los emojis pesan más de un byte): si hace falta más, parte la respuesta en pasos breves. No supongas que un enlace se ve como botón: escribe lo esencial en el texto.
+  // Messenger limita por caracteres (menos de 2000) y no muestra Markdown; Instagram, por bytes (1000)
+  const size = name === "Messenger" ? "Cada mensaje de menos de unos 1500 caracteres" : "Cada mensaje de menos de unos 900 bytes (las tildes y los emojis pesan más de un byte)";
+  return `Mensajes cortos, como un mensaje directo de ${name}: sin encabezados, tablas ni Markdown (no se ven), a lo más algún emoji suave. ${size}: si hace falta más, parte la respuesta en pasos breves. No supongas que un enlace se ve como botón: escribe lo esencial en el texto.
 - Solo puedes responder cuando el cliente te escribe y dentro de las 24 horas siguientes a su último mensaje: no prometas escribirle después ni enviarle recordatorios por aquí (los avisos, si dejó email, van por correo). No menciones esta regla salvo que el cliente pregunte.`;
 }
 

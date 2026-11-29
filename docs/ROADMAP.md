@@ -9,7 +9,7 @@ cliente es un restaurante, las mesas (v3) pasan antes que WhatsApp (v2).**
 ## Base que ya existe
 
 - **Canales:** el agente no sabe por dónde le escriben; cada canal es un adaptador que arma el
-  `ConversationContext`. Hay una base común de canales (`ChannelAdapter`, con Instagram sobre ella). WhatsApp ya tiene código (webhook, deduplicación por `wa_message_id`, una
+  `ConversationContext`. Hay una base común de canales (`ChannelAdapter`, con Instagram y Messenger sobre ella). WhatsApp ya tiene código (webhook, deduplicación por `wa_message_id`, una
   cola por conversación) y está apagado.
 - **Mesas:** el mismo motor que las horas (recurso + horario + capacidad), con la restricción
   `EXCLUDE` contra la doble reserva.
@@ -19,7 +19,7 @@ cliente es un restaurante, las mesas (v3) pasan antes que WhatsApp (v2).**
 
 | Versión | Qué | Notas | Tamaño |
 |---|---|---|---|
-| **v2** | WhatsApp y recordatorios | **Hecho ya (adelantado):** la base común de canales (adaptador y pipeline de entrada, conexiones por sitio con token cifrado) y los **mensajes directos de Instagram** (conexión desde la consola, renovación del token, bandeja con respuesta del equipo; README). **Sigue fuera:** adaptador de Messenger, WhatsApp por sitio con Embedded Signup, etiqueta Human Agent, respuestas a comentarios y mensajes privados, publicar contenido y otras redes. Pendiente de v2: Verificación del negocio en Meta; un número por comercio (Embedded Signup); plantillas aprobadas para recordatorios fuera de la ventana de 24 h; pg-boss para las tareas programadas; versión vigente de la Graph API. | Mediano (mucho es trámite con Meta) |
+| **v2** | WhatsApp y recordatorios | **Hecho ya (adelantado):** la base común de canales (adaptador y pipeline de entrada, conexiones por sitio con token cifrado) y los **mensajes directos de Instagram** (conexión desde la consola, renovación del token, bandeja con respuesta del equipo; README). **Messenger (páginas de Facebook): hecho** (Facebook Login con elección de página, webhook de objeto `page`, bandeja y respuesta del equipo; README). **Sigue fuera:** etiqueta Human Agent, nombre y foto del cliente, botones y respuestas rápidas, notificaciones de una vez, comentarios de la página, bandeja unificada Instagram + Messenger, WhatsApp por sitio con Embedded Signup, plantillas fuera de 24 h, respuestas a comentarios y mensajes privados, publicar contenido y otras redes. Pendiente de v2: Verificación del negocio en Meta; un número por comercio (Embedded Signup); plantillas aprobadas para recordatorios fuera de la ventana de 24 h; pg-boss para las tareas programadas; versión vigente de la Graph API. | Mediano (mucho es trámite con Meta) |
 | **v3** | Reserva de mesas | Mesas con capacidad, combinaciones para grupos grandes, turnos, plano simple en la consola, recursos con cupo compartido. | Mediano |
 | **v4** | Pedidos con menú configurable | **Hecho para restaurantes** (retiro, a la mesa y delivery, sin pago en línea): carta con categorías y grupos de opciones, totales calculados y congelados en el motor, estados del pedido, tablero y avisos (README, "Pedidos"). **Sigue fuera:** pagos en línea, integración con POS, zonas de reparto y geocodificación, canal WhatsApp, pedidos tomados por el equipo desde la consola, impresión de comandas, modificadores avanzados y combos, propinas. | Grande (lo hecho) |
 | **v4+** | Integración con POS | Enviar pedidos (y mesas, si el POS las maneja) al sistema de caja. Una integración por POS. | Mediano por POS |

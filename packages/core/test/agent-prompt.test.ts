@@ -418,3 +418,29 @@ describe("prompt de Instagram y Messenger (mensajes directos sin teléfono)", ()
     expect(web).toContain("Eres el asistente del chat web");
   });
 });
+
+describe("prompt de Messenger", () => {
+  const orders: OrderInfo = {
+    currency: "CLP",
+    settings: { enabled: true, accepting: true, allowedTypes: ["pickup"], prepMinutes: 25, deliveryFee: 0, deliveryMinOrder: 0, deliveryAreas: null, maxOrderTotal: null },
+  };
+
+  it("snapshots: reservas (profesionales) y con pedidos", async () => {
+    await expect(prompt("staff", "messenger")).toMatchFileSnapshot("./__snapshots__/prompt-staff-msgr.txt");
+    await expect(prompt("table", "messenger", false, { orders })).toMatchFileSnapshot("./__snapshots__/prompt-table-msgr-pedidos.txt");
+  });
+
+  it("nombra Messenger, mide en caracteres (no en bytes) y no se parece al de Instagram", () => {
+    const p = prompt("staff", "messenger");
+    expect(p).toContain("Eres el asistente de Messenger de Negocio Prueba");
+    expect(p).toContain("mensaje directo de Messenger");
+    expect(p).toContain("1500 caracteres");
+    expect(p).not.toMatch(/bytes|Instagram|WhatsApp|chat web/);
+    expect(p).toContain("sin encabezados, tablas ni Markdown");
+    expect(p).toContain("24 horas");
+    expect(p).toContain("un teléfono o un email: con uno de los dos basta");
+    expect(p).not.toMatch(/request_email_code|verify_email_code/);
+    expect(p).not.toMatch(/PSID|[0-9a-f]{8}-[0-9a-f]{4}-/i);
+    expect(p).not.toBe(prompt("staff", "instagram"));
+  });
+});

@@ -77,3 +77,29 @@ export function splitByBytes(text: string, maxBytes: number): string[] {
   if (rest) parts.push(rest);
   return parts.filter(Boolean);
 }
+
+/**
+ * Parte por párrafos, líneas o espacios sin pasar de `maxChars` caracteres por trozo (Messenger: menos de 2000).
+ * Cuenta unidades de código UTF-16 (un emoji vale 2): es más estricto que contar caracteres y nunca queda por
+ * encima del límite. Jamás corta un par sustituto; una palabra más larga que el tope se corta en seco.
+ */
+export function splitByChars(text: string, maxChars: number): string[] {
+  if (text.length <= maxChars) return [text];
+  const parts: string[] = [];
+  let rest = text;
+  while (rest.length > maxChars) {
+    let limit = maxChars;
+    const code = rest.charCodeAt(limit - 1);
+    if (code >= 0xd800 && code <= 0xdbff) limit--; // el corte caería en medio de un emoji
+    const head = rest.slice(0, limit);
+    let cut = head.lastIndexOf("\n\n");
+    if (cut < limit / 2) cut = head.lastIndexOf("\n");
+    if (cut < limit / 2) cut = head.lastIndexOf(" ");
+    if (cut <= 0) cut = limit;
+    const part = rest.slice(0, cut).trim();
+    if (part) parts.push(part);
+    rest = rest.slice(cut).trim();
+  }
+  if (rest) parts.push(rest);
+  return parts;
+}

@@ -2,14 +2,19 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { parseKey } from "@hablahora/core";
 
 /**
- * `state` del inicio de sesión de Instagram (Meta): token firmado (HMAC-SHA256) que liga el consentimiento al negocio,
+ * `state` del inicio de sesión de Meta (Instagram y Facebook Login de Messenger, cada uno con su dominio): token firmado (HMAC-SHA256) que liga el consentimiento al negocio,
  * al usuario que lo inició y al SITIO que se está conectando, con un vencimiento corto y un nonce de un solo uso.
  * Misma construcción que el de Google (`google-oauth.ts`), con otra etiqueta de dominio: un `state` de Google no
  * sirve aquí ni al revés. Los nonces usados se recuerdan en memoria hasta que vencen (un proceso, como KeyedQueue).
  */
 
 export const META_STATE_TTL_MS = 10 * 60_000;
-const LABEL = "hablahora:meta-oauth-state:v1";
+/** Una etiqueta de dominio por producto de Meta: un `state` de Instagram no sirve en el callback de Messenger ni al revés. */
+const LABELS = {
+  instagram: "hablahora:meta-oauth-state:v1",
+  messenger: "hablahora:meta-oauth-state:messenger:v1",
+} as const;
+export type MetaStateDomain = keyof typeof LABELS;
 
 export type MetaStateFailure = "invalid_state" | "expired_state";
 
@@ -20,8 +25,9 @@ export class MetaOAuthState {
   constructor(
     integrationsKey: string,
     private readonly clock: () => number = Date.now,
+    domain: MetaStateDomain = "instagram",
   ) {
-    this.signKey = createHmac("sha256", parseKey(integrationsKey)).update(LABEL).digest();
+    this.signKey = createHmac("sha256", parseKey(integrationsKey)).update(LABELS[domain]).digest();
   }
 
   /** Un `state` nuevo para (negocio, usuario, sitio). */

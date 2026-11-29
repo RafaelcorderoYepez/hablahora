@@ -74,4 +74,27 @@ describe("MetaOAuthState", () => {
     const s = new MetaOAuthState(KEY);
     expect(s.issue(T, U, L)).not.toBe(s.issue(T, U, L));
   });
+
+  it("el state de Instagram no sirve en Messenger ni al revés (cada producto firma con su dominio), aunque sea el mismo negocio, usuario y sitio", () => {
+    const ig = new MetaOAuthState(KEY);
+    const msgr = new MetaOAuthState(KEY, undefined, "messenger");
+    expect(msgr.consume(ig.issue(T, U, L), { tenantId: T, userId: U })).toEqual({ ok: false, reason: "invalid_state" });
+    expect(ig.consume(msgr.issue(T, U, L), { tenantId: T, userId: U })).toEqual({ ok: false, reason: "invalid_state" });
+    // y cada uno sí acepta el suyo, una sola vez
+    const own = msgr.issue(T, U, L);
+    expect(msgr.consume(own, { tenantId: T, userId: U })).toEqual({ ok: true, locationId: L });
+    expect(msgr.consume(own, { tenantId: T, userId: U })).toEqual({ ok: false, reason: "invalid_state" });
+  });
+
+  it("el state de Messenger se comporta igual: alterado, de otro usuario, otro negocio, otro sitio y vencido", () => {
+    let now = 5_000_000;
+    const s = new MetaOAuthState(KEY, () => now, "messenger");
+    const st = s.issue(T, U, L);
+    expect(s.consume(st, { tenantId: T, userId: "otro" })).toMatchObject({ ok: false, reason: "invalid_state" });
+    expect(s.consume(st, { tenantId: "otro", userId: U })).toMatchObject({ ok: false, reason: "invalid_state" });
+    expect(s.consume(st, { tenantId: T, userId: U, locationId: "otro-sitio" })).toMatchObject({ ok: false, reason: "invalid_state" });
+    expect(s.consume(st.slice(0, -3) + "AAA", { tenantId: T, userId: U })).toMatchObject({ ok: false, reason: "invalid_state" });
+    now += META_STATE_TTL_MS + 1;
+    expect(s.consume(st, { tenantId: T, userId: U })).toEqual({ ok: false, reason: "expired_state" });
+  });
 });

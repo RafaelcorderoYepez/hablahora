@@ -5,7 +5,7 @@ loop del agente con Claude, servicio transaccional de reservas sobre PostgreSQL 
 
 ```bash
 npm install
-npm test             # 1612 tests: unitarios + integración contra un Postgres real embebido
+npm test             # 1808 tests: unitarios + integración contra un Postgres real embebido
 
 # desarrollo (WSL + Docker)
 cp .env.example .env
@@ -150,7 +150,7 @@ Meta ──POST /webhook──► firma HMAC ──► 200 inmediato
 
 ## Canales de mensajería (base común)
 
-WhatsApp e Instagram (y más adelante Messenger) comparten una base en `packages/core/src/channels/`. Cada canal es un
+WhatsApp, Instagram y Messenger comparten una base en `packages/core/src/channels/`. Cada canal es un
 **adaptador** (`ChannelAdapter`): cómo se firma y se lee su webhook (`verifySignature`, `parseWebhook`), cómo se envía
 (`send`), cómo se parte un texto largo (`split`: WhatsApp 4096 caracteres; `splitByBytes` para los 1000 bytes UTF-8 de
 Instagram), si el cliente trae teléfono (`hasPhone`) y su ventana de respuesta (`replyWindowHours`; WhatsApp 24 h).
@@ -338,11 +338,135 @@ la revisión de Meta (acceso avanzado):
 
 **Límites de la conexión**: una cuenta por sitio y canal; sin renovación manual antes de 24 h; la desconexión quita la
 suscripción en Meta solo si el token aún sirve (si no, la baja local se hace igual); los `state` usados se recuerdan en memoria
-(un proceso); sin Messenger todavía.
+(un proceso).
 
 **Límites conocidos**: sin Human Agent (24 h para todos), sin comentarios ni respuestas privadas, sin nombre de perfil (el
 webhook no lo trae), sin archivos, el límite por cliente es en memoria (un proceso) y los reintentos de Meta se deduplican por
 `mid`.
+
+## Messenger (páginas de Facebook)
+
+Segundo adaptador sobre la base común de canales (ver "Canales de mensajería"): el mismo webhook firmado de Meta, el mismo
+pipeline de entrada con sus compuertas, deduplicación por `mid`, límites, aviso fijo y respuesta del equipo desde la bandeja. El
+cliente se identifica con un id de página (PSID): igual que en Instagram, el agente pide nombre y teléfono o correo y los guarda
+**sin verificar** (`save_customer_contact`); las reservas y pedidos quedan con `source` `messenger`.
+
+> **Estado: completo (webhook, adaptador, conexión desde la consola y e2e).** Las páginas se conectan en Integraciones con Facebook Login (ver "Conectar una
+> página"). Sin `META_APP_ID` el webhook sigue funcionando y una página también se conecta a mano con
+> `ChannelConnectionService.upsert` (proveedor `messenger`, `accountId` = id de la página, `token` = token de la página, sin
+> vencimiento).
+
+**Diferencias con Instagram**
+- Webhook de objeto `page` (no `instagram`): `entry[].id` es el id de la **página** y los mensajes vienen en `messaging[]`.
+- Envío: `POST {META_FB_API_BASE}/{META_GRAPH_VERSION}/{id de la página}/messages` con `Authorization: Bearer <token de la página>`
+  y `{ recipient: { id }, messaging_type: "RESPONSE", message: { text } }`. Base por defecto `https://graph.facebook.com`.
+- El texto es de **menos de 2000 caracteres** (Instagram: 1000 bytes): se parte en trozos de a lo más 1900 caracteres, sin cortar
+  un emoji (`splitByChars`).
+- Se responde dentro de las **24 h** del último mensaje del cliente (la etiqueta Human Agent no está implementada). Si Meta dice
+  que la ventana ya pasó (código 10, subcódigo 2018278) el equipo recibe `reply_window_expired`; no es un fallo de la conexión.
+- Se conecta con **Facebook Login**, con permisos `pages_show_list`, `pages_messaging` y `pages_manage_metadata`; no
+  hay renovación: el token de página sacado de uno de usuario de larga duración se trata como **sin vencimiento conocido**
+  (`token_expires_at` NULL). El trabajo de renovación es solo de Instagram y no toca estas filas. Si Meta rechaza el token (HTTP
+  400/401, código 190: subcódigos 458/459/460/463/467) la conexión pasa a "vencida" o "con error" con un texto fijo (nunca el de
+  Meta) y hay que reconectar. Esto es lo menos seguro de verificar sin la app real.
+- Medios sin texto (fotos, audios, ubicación, stickers, archivos) reciben el aviso fijo de "solo texto"; el texto de una respuesta
+  rápida cuenta como texto. Ecos, entregas, lecturas, reacciones, postbacks y referidos se ignoran.
+
+**Conectar una página (Facebook Login).** En Integraciones → Messenger, el administrador pulsa "Conectar con Facebook" en un sitio:
+1. `POST /api/merchant/integrations/messenger/connect {locationId}` (administrador, origen de confianza, el sitio se valida bajo
+   RLS) devuelve la URL del diálogo `https://www.facebook.com/{version}/dialog/oauth?client_id&redirect_uri&state&response_type=code&
+   scope=pages_show_list,pages_messaging,pages_manage_metadata`. El `state` es un token firmado (HMAC con una clave derivada de
+   `INTEGRATIONS_KEY` y **su propia etiqueta de dominio**: uno de Instagram no vale aquí ni al revés), ligado a negocio, usuario
+   y sitio, de un solo uso y de 10 minutos.
+2. Facebook vuelve a `GET /api/merchant/integrations/messenger/callback` (la única ruta fuera de la guardia: verifica sesión,
+   rol de administrador, negocio activo y `state`). Canjea el código por un token de usuario, lo pasa a larga duración y lista
+   `me/accounts` (hasta 200 páginas, paginando por cursor) con el token de **cada página**. El token de usuario nunca se guarda.
+3. **Ninguna página** → vuelve con `reason=no_pages`. **Una** → se conecta directo. **Varias** → el callback guarda una
+   **selección pendiente** (solo en memoria, cifrada con `INTEGRATIONS_KEY` y el id de la selección como AAD, de 10 minutos, un
+   solo uso, máximo 200 a la vez, ligada a negocio, usuario y sitio) y redirige a `/integraciones?messenger=select&selection=<id>`.
+   La consola pide `GET .../selection/:id` (solo quien inició el flujo; devuelve ids y nombres, nunca tokens) y envía
+   `POST .../select {selectionId, pageId}`; la página debe estar en la lista.
+4. Conectar una página guarda la conexión (cuenta = id de la página, único en todo el sistema: `account_in_use` sin decir de
+   quién), con el token de la **página** cifrado (AES-256-GCM, AAD = id de la conexión) y `token_expires_at` NULL, y la suscribe
+   con `POST /{page-id}/subscribed_apps` (`subscribed_fields=messages`, token de la página). Si la suscripción falla la conexión
+   queda en `error` con un texto fijo (`subscribe_failed`).
+5. Reconectar un sitio a otra página reemplaza la conexión y da de baja la suscripción de la anterior (si su token ya no sirve,
+   el cambio se hace igual). `POST .../disconnect` quita la suscripción (mejor esfuerzo), el token y la fila. `GET .../status` lo lee
+   todo el equipo; el resto es de `merchant_admin`.
+
+Motivos con los que el callback vuelve a la consola (`?messenger=error&reason=`, lista cerrada, con texto es/en): `denied`,
+`invalid_state`, `expired_state`, `no_session`, `forbidden`, `no_pages`, `account_in_use`, `location_not_found`, `exchange_failed`,
+`subscribe_failed`, `selection_expired`, `not_configured`, `provider_error`. Ni códigos ni tokens llegan a logs ni a respuestas.
+
+**Pasos en el panel de Meta, en orden** (la app debe ser de tipo Negocio; verificar los nombres contra el panel vigente):
+1. Añade el producto **Messenger** (su configuración da el webhook) y el producto **Inicio de sesión con Facebook** (o "para
+   empresas").
+2. En Inicio de sesión con Facebook → Configuración → **URI de redireccionamiento de OAuth válidos**, registra **exactamente**
+   `${CONSOLE_URL}/api/merchant/integrations/messenger/callback` (en desarrollo `http://localhost:5174/api/...`; Meta puede exigir
+   `https` fuera de localhost: usa un túnel y pon su URL en `CONSOLE_URL`).
+3. Messenger → Webhooks: objeto **Página**, URL `…/api/webhooks/messenger`, el token de verificación (`META_VERIFY_TOKEN`) y el
+   campo **`messages`**. La suscripción de cada página la hace HablaHora al conectarla.
+4. Permisos: `pages_show_list`, `pages_messaging` y `pages_manage_metadata`. En modo desarrollo valen para los roles de la app
+   (administradores, desarrolladores, probadores); para clientes reales hacen falta **acceso avanzado** y la revisión de Meta.
+5. Roles: quien conecta debe ser administrador de la página de Facebook y tener un rol en la app (desarrollador o probador) mientras
+   esté en modo desarrollo.
+6. Variables: `META_APP_ID`, `META_APP_SECRET`, `META_VERIFY_TOKEN`, `INTEGRATIONS_KEY` (y `META_GRAPH_VERSION`). Sin `META_APP_ID`
+   la consola no ofrece conectar (el estado responde `configured: false` y el menú no aparece si tampoco hay Google ni Instagram).
+
+**Webhook.** `POST/GET /api/webhooks/messenger` (firma `X-Hub-Signature-256` con `META_APP_SECRET`; verificación con
+`META_VERIFY_TOKEN`; responde 200 de inmediato y procesa en segundo plano). En el panel de Meta: producto **Messenger** →
+Webhooks → **Página**, con esa URL y el token de verificación, y suscribe el campo **`messages`**.
+
+**Variables.** Las mismas de Meta, todo o nada: `META_APP_SECRET`, `META_VERIFY_TOKEN` e `INTEGRATIONS_KEY` activan Instagram **y**
+Messenger; `META_APP_ID` habilita conectar desde la consola. `META_GRAPH_VERSION` es compartida. Opcionales y solo para tests con un
+Meta falso: `META_FB_API_BASE` (por defecto `https://graph.facebook.com`) y `META_FB_OAUTH_BASE` (por defecto
+`https://www.facebook.com`, el diálogo de Facebook Login); en un entorno desplegado solo valen esas bases oficiales (si no, la API no
+arranca).
+
+**Pruebas.** Tests de integración con un Facebook falso en memoria (`FakeFacebook` en `test/support/fake-meta.ts`: canje del código,
+token de larga duración, `me/accounts` paginado, suscripción) y de la consola (conexión y selección). La prueba de punta a punta
+(`e2e/flows.spec.ts`, "Messenger") usa el mismo **Meta falso por HTTP** que la de Instagram, ahora también como Facebook: diálogo de
+consentimiento con Permitir/Cancelar, canje del código, `me/accounts` con **dos páginas** (cada una con su token), `subscribed_apps`
+y envío por página, más webhooks firmados de objeto `page` (firma buena, mala o ausente). Recorre en el restaurante: conectar con
+Facebook y elegir una de las dos páginas (la fila muestra `Página: <nombre>` y el falso la ve suscrita); un mensaje del cliente (el
+agente responde al PSID con `Authorization: Bearer <token de la página elegida>` y sin datos personales); la bandeja con la insignia
+y el filtro de Messenger; un audio (aviso fijo); firma mala o ausente (401, nada se envía); pasar al equipo y responder desde la
+consola; la respuesta rechazada pasadas las 24 h; reconectar con la **otra** página (la anterior queda dada de baja y la nueva
+responde con su token); Instagram y Messenger conectados al mismo sitio sin cruzarse (cada respuesta va a su endpoint); y desconectar
+(se da de baja la página y sus mensajes dejan de atenderse).
+
+### Lista para App Review (Messenger)
+
+Con la app en modo de desarrollo basta con los roles de la app (administradores, desarrolladores, probadores). Para atender páginas de
+**otros negocios** hay que pasar la revisión de Meta:
+- **Verificación del negocio** y la app en modo **en vivo**.
+- **Permisos**: `pages_messaging` con **acceso avanzado** (responder los mensajes de la página), `pages_show_list` (listar las páginas
+  que la persona administra para elegir una) y `pages_manage_metadata` (suscribir la página a los webhooks), cada uno con su
+  justificación.
+- **Screencast** por permiso, en inglés o con subtítulos: Facebook Login y la elección de página, un cliente que escribe a la página,
+  la respuesta del agente y la del equipo desde la bandeja; desconectar.
+- **URL de la política de privacidad** pública (texto de los mensajes, PSID, contacto entregado, plazos) y condiciones de servicio.
+- **Eliminación de datos**: URL de instrucciones o *callback* en el panel de la app (hoy no existe el callback: se atiende por correo).
+- **Usuarios de prueba** y una página de ejemplo con credenciales para el revisor, con el paso a paso.
+- Revisar de nuevo contra la documentación vigente: ventana de 24 h, límite de texto, ruta de `subscribed_apps` y vencimiento del token de
+  página.
+
+**Límites conocidos**: sin Human Agent, sin nombre ni foto del cliente, sin botones ni respuestas rápidas propias, sin
+comentarios de la página, el límite por cliente es en memoria (un proceso), una página por sitio. **Sin verificar con la app real**:
+que un token de página derivado de uno de usuario de larga duración no venza (si Meta lo rechaza, la conexión pasa a "vencida" y hay
+que reconectar), la ruta y el campo de `subscribed_apps`, y los nombres exactos de los permisos y pantallas del panel. La
+**selección pendiente vive en memoria** (un proceso, 10 minutos): un reinicio la pierde y la persona vuelve a conectar; con varias
+instancias habría que moverla a la base de datos. Está acotada por negocio (10; crear otra descarta la más antigua de ese negocio) y
+globalmente (200; lleno, el callback vuelve a la consola con "inténtalo de nuevo en unos minutos" en vez de expulsar la de otro
+negocio). Elegir una página la reserva y solo se gasta tras conectar bien: si la página ya es de otro negocio o la suscripción falla, la
+selección sigue hasta su vencimiento para elegir otra o reintentar; dos elecciones simultáneas crean una sola conexión.
+
+**Más límites conocidos (revisión).** Encender `META_*` habilita a la vez los webhooks de Instagram y de Messenger: no hay un
+interruptor por canal. El token de página no tiene vencimiento conocido (no se renueva; solo se detecta cuando Meta lo rechaza).
+**Clasificación de errores de envío:** solo HTTP 401 y el código 190 (y 102, de sesión) cambian el estado de la conexión (190 con
+subcódigos 458/459/460/463/467 o 401 sin código: "vencida"; el resto: "error"). Un error de permisos (código 10 que no es de ventana, o
+200-299) o cualquier otro rechazo solo falla ESE envío (sin reintento) y **no deshabilita la página**; la ventana de 24 h es el código 10
+con subcódigo 2018278. Los textos de Meta nunca se guardan: solo estado y códigos en el log.
 
 ## Estructura
 
@@ -1050,8 +1174,8 @@ Pruebas de punta a punta (Playwright): `npm run build && npm run e2e` levanta su
 (`e2e/server.mjs`: Postgres embebido, datos de prueba y LLM simulado) en `app.localhost` y
 `chat.localhost`. Con el Chrome instalado: `PW_CHANNEL=chrome npm run e2e`. Contra staging solo las
 de humo: `E2E_CONSOLE_URL=… E2E_CHAT_URL=… E2E_EMAIL=… E2E_PASSWORD=… npm run e2e`. El servidor del e2e también levanta un
-Google Calendar falso (`E2E_GOOGLE_PORT`, 4321) para el recorrido de Integraciones y un Meta/Instagram falso
-(`e2e/fake-meta.mjs`, `E2E_META_PORT`, 4322) para el de Instagram.
+Google Calendar falso (`E2E_GOOGLE_PORT`, 4321) para el recorrido de Integraciones y un Meta falso
+(`e2e/fake-meta.mjs`, `E2E_META_PORT`, 4322) que hace de Instagram y de Facebook (Messenger) para sus dos recorridos.
 
 ## Pendiente
 
