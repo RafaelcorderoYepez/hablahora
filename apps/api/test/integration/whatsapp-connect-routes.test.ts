@@ -457,6 +457,21 @@ describe("plantillas", () => {
     expect((await v.put(`${W}/templates/${SITE}`, { event: "booking_reminder", templateName: "recordatorio" })).statusCode).toBe(200);
   });
 
+  it("conectar se limita a 5 intentos por minuto y por negocio (429 con motivo fijo), y la ventana se renueva", async () => {
+    const v = await valeria();
+    const bad = BODY("EAAG-token-equivocado-0000000");
+    for (let i = 0; i < 5; i++) expect((await v.put(`${W}/connection/${SITE}`, bad)).statusCode).toBe(422);
+    const callsBefore = graph.stepCalls("phone").length;
+    const res = await v.put(`${W}/connection/${SITE}`, BODY(token));
+    expect(res.statusCode).toBe(429);
+    expect(res.json()).toMatchObject({ error: "too_many_requests", reason: "whatsapp_connect_rate_limited" });
+    expect(res.headers["retry-after"]).toBe("60");
+    expect(graph.stepCalls("phone")).toHaveLength(callsBefore); // ni siquiera se consultó a Meta
+    expect(await q("SELECT 1 FROM channel_connections")).toHaveLength(0);
+    now = new Date(now.getTime() + 61_000);
+    expect((await v.put(`${W}/connection/${SITE}`, BODY(token))).statusCode).toBe(200);
+  });
+
   it("verificar pregunta a Meta, devuelve los estados y se limita a una vez cada 30 s por sitio", async () => {
     const v = await valeria();
     await connect(v);

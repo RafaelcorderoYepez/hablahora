@@ -368,6 +368,30 @@ describe("revalidación al enviar: consentimiento, teléfono, plantilla y ajuste
     expect(await run()).toMatchObject({ sent: 1 });
   });
 
+  it("el consentimiento preguntado por el agente vence a los 60 días (reloj inyectado); el de escribir por WhatsApp no", async () => {
+    await enable("booking_reminder");
+    const days = (n: number) => new Date(now.getTime() - n * 24 * hours(1));
+    await booking({ startsAt: new Date(now.getTime() + hours(5)), customerId: await customer({ phone: "+13055550020", optin: days(59), source: "agent_asked" }) });
+    await booking({ startsAt: new Date(now.getTime() + hours(6)), customerId: await customer({ phone: "+13055550021", optin: days(61), source: "agent_asked" }) });
+    await booking({ startsAt: new Date(now.getTime() + hours(7)), customerId: await customer({ phone: "+13055550022", optin: days(400), source: "whatsapp_chat" }) });
+    expect(await run()).toMatchObject({ created: 3, sent: 2, skipped: 1 });
+    const byPhone = Object.fromEntries((await q("SELECT c.phone_e164, r.state, r.skip_reason FROM booking_reminders r JOIN bookings b ON b.id = r.booking_id JOIN customers c ON c.id = b.customer_id")).map((r) => [r.phone_e164, r.state + ":" + (r.skip_reason ?? "")]));
+    expect(byPhone).toEqual({ "+13055550020": "sent:", "+13055550021": "skipped:no_consent", "+13055550022": "sent:" });
+  });
+
+  it("un negocio suspendido o dado de baja no envía (se vuelve a comprobar al enviar)", async () => {
+    await enable("booking_reminder");
+    await booking({ startsAt: new Date(now.getTime() + hours(5)) });
+    await q("UPDATE tenants SET status = 'suspended' WHERE id = $1", [IDS.tenantB]);
+    try {
+      expect(await run()).toMatchObject({ sent: 0, skipped: 1 });
+    } finally {
+      await q("UPDATE tenants SET status = 'active' WHERE id = $1", [IDS.tenantB]);
+    }
+    expect((await reminders())[0]).toMatchObject({ state: "skipped", skip_reason: "tenant_inactive" });
+    expect(graph.templateSends).toHaveLength(0);
+  });
+
   it("teléfono ausente o inválido: se omite sin enviar", async () => {
     await enable("booking_reminder");
     await booking({ startsAt: new Date(now.getTime() + hours(5)), customerId: await customer({ phone: null }) });
@@ -580,13 +604,76 @@ describe("errores de envío y reintentos", () => {
     expect(await run(new Date(now.getTime() + 20 * 60_000))).toMatchObject({ sent: 1 });
   });
 
-  it("una fila abandonada en 'sending' vuelve a la cola pasados 10 minutos", async () => {
+  it("una fila abandonada en 'sending' pasa a 'unconfirmed' pasados 10 minutos y NO se reenvía (como mucho una vez)", async () => {
     await setup();
     await run();
     await admin.query("UPDATE booking_reminders SET state = 'sending', wamid = NULL, updated_at = $1", [now]);
+    graph.sends.length = 0;
     expect(await run(new Date(now.getTime() + 5 * 60_000))).toMatchObject({ sent: 0 });
     expect((await reminders())[0].state).toBe("sending");
-    expect(await run(new Date(now.getTime() + 11 * 60_000))).toMatchObject({ sent: 1 });
+    expect(await run(new Date(now.getTime() + 11 * 60_000))).toMatchObject({ sent: 0 });
+    expect((await reminders())[0]).toMatchObject({ state: "unconfirmed", last_error: "uncertain" });
+    expect(await run(new Date(now.getTime() + 3 * hours(1)))).toMatchObject({ sent: 0 });
+    expect(graph.sends).toHaveLength(0);
+  });
+
+  describe("envío incierto: nunca se reenvía", () => {
+    const withFetch = (fetchImpl: typeof fetch, timeoutMs?: number) => {
+      const client = new WhatsAppGraphClient({ fetchImpl: graph.fetch });
+      const sender = new GraphWhatsAppSender({ graphVersion: "v23.0", fetchImpl, timeoutMs, accessToken: async () => { throw new Error("sin token"); } });
+      svc = new WhatsAppReminderService({ db: app, key: KEY, sender, graph: client, clock: () => now, log: { info: (...a: unknown[]) => logs.push(a.join(" ")), warn: (...a: unknown[]) => logs.push(a.join(" ")), error: (...a: unknown[]) => logs.push(a.join(" ")) } });
+    };
+    const expectOnce = async () => {
+      expect((await reminders())[0]).toMatchObject({ state: "unconfirmed", last_error: "uncertain", attempts: 1 });
+      expect(await run(new Date(now.getTime() + 3 * hours(1)))).toMatchObject({ sent: 0 });
+      expect(graph.calls.filter((c) => c.step === "send")).toHaveLength(1);
+    };
+
+    it("tiempo agotado después de enviar la petición", async () => {
+      await setup();
+      withFetch(async (input, init) => {
+        await graph.fetch(input, init); // Meta lo recibió...
+        throw new DOMException("The operation was aborted due to timeout", "TimeoutError"); // ...pero la respuesta no llegó
+      });
+      expect(await run()).toMatchObject({ sent: 0, failed: 1 });
+      await expectOnce();
+    });
+
+    it("200 sin el id del mensaje", async () => {
+      await setup();
+      withFetch(async (input, init) => {
+        await graph.fetch(input, init);
+        return new Response(JSON.stringify({ messaging_product: "whatsapp" }), { status: 200 });
+      });
+      await run();
+      await expectOnce();
+    });
+
+    it("un fallo seguro de antes de enviar (el nombre no resuelve) sí se reintenta", async () => {
+      await setup();
+      withFetch(async () => {
+        throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ENOTFOUND" } });
+      });
+      await run();
+      expect((await reminders())[0]).toMatchObject({ state: "pending", last_error: "transient", attempts: 1 });
+    });
+
+    it("Meta aceptó pero anotar el resultado falla: queda 'unconfirmed' y el log no trae datos de la fila", async () => {
+      await setup();
+      await admin.query(`CREATE OR REPLACE FUNCTION test_block_sent() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.state = 'sent' THEN RAISE EXCEPTION 'no se puede anotar'; END IF; RETURN NEW; END $$`);
+      await admin.query("CREATE TRIGGER test_block_sent BEFORE UPDATE ON booking_reminders FOR EACH ROW EXECUTE FUNCTION test_block_sent()");
+      try {
+        expect(await run()).toMatchObject({ sent: 0, failed: 1 });
+      } finally {
+        await admin.query("DROP TRIGGER test_block_sent ON booking_reminders");
+        await admin.query("DROP FUNCTION test_block_sent()");
+      }
+      expect((await reminders())[0]).toMatchObject({ state: "unconfirmed", last_error: "uncertain" });
+      expect(graph.templateSends).toHaveLength(1);
+      expect(await run(new Date(now.getTime() + 3 * hours(1)))).toMatchObject({ sent: 0 });
+      expect(graph.templateSends).toHaveLength(1);
+      expect(logs.join("\n")).not.toMatch(/3055550002|Pedro|Failing row|no se puede anotar/);
+    });
   });
 
   it("nunca registra teléfonos ni nombres", async () => {

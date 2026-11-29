@@ -204,7 +204,8 @@ export const WHATSAPP_TEMPLATE_STATUSES = ["unchecked", "approved", "pending", "
 export const WhatsAppTemplateStatus = z.enum(WHATSAPP_TEMPLATE_STATUSES);
 export type WhatsAppTemplateStatus = z.infer<typeof WhatsAppTemplateStatus>;
 
-export const WHATSAPP_REMINDER_STATES = ["pending", "sending", "sent", "delivered", "read", "failed", "skipped", "cancelled"] as const;
+/** unconfirmed: el envío pudo haberlo aceptado Meta (tiempo agotado, respuesta sin id, fallo al anotar o proceso caído): NO se reintenta. */
+export const WHATSAPP_REMINDER_STATES = ["pending", "sending", "sent", "delivered", "read", "failed", "skipped", "cancelled", "unconfirmed"] as const;
 export const WhatsAppReminderState = z.enum(WHATSAPP_REMINDER_STATES);
 export type WhatsAppReminderState = z.infer<typeof WhatsAppReminderState>;
 

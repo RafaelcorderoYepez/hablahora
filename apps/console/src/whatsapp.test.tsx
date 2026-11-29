@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { MutationCache } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { json, ME_ADMIN, ME_STAFF, mockApi, renderAt, sent, setupBrowser, type Handler } from "./test-api.js";
 
@@ -152,6 +153,42 @@ describe("WhatsApp: conectar", () => {
     expect(screen.queryByLabelText(/Token de acceso/)).toBeNull();
     expect(document.body.textContent).not.toContain(TOKEN);
     expect(document.body.textContent).not.toContain(SECRET);
+  }, 30_000);
+
+  it.each([["éxito", true], ["error", false]])("tras enviar (%s), la caché de mutaciones no retiene el token ni el App Secret", async (_n, ok) => {
+    // se captura la caché que crea la aplicación: cada mutación nueva pasa por `build`
+    const caches = new Set<MutationCache>();
+    const build = MutationCache.prototype.build;
+    const spy = vi.spyOn(MutationCache.prototype, "build").mockImplementation(function (this: MutationCache, ...a: Parameters<MutationCache["build"]>) {
+      caches.add(this);
+      return build.apply(this, a);
+    });
+    try {
+      api({
+        [`PUT ${WA}/connection/${SITE_A}`]: () => {
+          if (!ok) return json({ error: "x", reason: "whatsapp_invalid_token", message: "x" }, 422);
+          status = { configured: true, sites: [live()] };
+          return { locationId: SITE_A, displayNumber: "+56 9 1111 2222", verifiedName: "Salón Aurora" };
+        },
+        [`GET ${WA}/connection/${SITE_A}/setup`]: () => SETUP,
+      });
+      renderAt("/integraciones");
+      await screen.findByRole("button", { name: "Conectar WhatsApp" }, SLOW);
+      fillForm();
+      fireEvent.click(screen.getByRole("button", { name: "Conectar WhatsApp" }));
+      await waitFor(() => expect(sent("PUT", `${WA}/connection/${SITE_A}`)).toHaveLength(1), SLOW);
+      if (ok) await screen.findByText("Conectado", {}, SLOW);
+      else await screen.findByText(/Meta rechazó el token de acceso/, {}, SLOW);
+      await waitFor(() => expect([...caches].flatMap((c) => c.getAll()).filter((m) => m.options.mutationKey === undefined && m.state.status !== "idle").length).toBe(0), SLOW);
+      const everything = [...caches].flatMap((c) => c.getAll()).map((m) => JSON.stringify({ v: m.state.variables, d: m.state.data, o: m.options.mutationFn?.toString() }));
+      for (const text of everything) {
+        expect(text).not.toContain(TOKEN);
+        expect(text).not.toContain(SECRET);
+      }
+      expect([...caches].flatMap((c) => c.getAll())).toHaveLength(0);
+    } finally {
+      spy.mockRestore();
+    }
   }, 30_000);
 
   it.each([

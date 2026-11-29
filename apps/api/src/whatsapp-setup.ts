@@ -23,6 +23,7 @@ export interface WhatsAppOwnSetupOptions {
   clock?: () => Date;
   onUsageWarning?: ChannelInboundOptions["onUsageWarning"];
   rateLimit?: ChannelInboundOptions["rateLimit"];
+  connectionCap?: ChannelInboundOptions["connectionCap"];
   fetchImpl?: typeof fetch;
 }
 
@@ -62,6 +63,7 @@ export function createWhatsAppOwn(o: WhatsAppOwnSetupOptions) {
     clock: o.clock,
     log,
     rateLimit: o.rateLimit,
+    connectionCap: o.connectionCap,
     onUsageWarning: o.onUsageWarning,
   });
   /** para las respuestas del equipo (`ChannelDelivery`) cuando no hay canal global de WhatsApp */

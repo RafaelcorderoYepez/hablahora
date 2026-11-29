@@ -5,10 +5,11 @@ import type { Tx } from "../db/tenant.js";
  * La política de WhatsApp exige que el cliente los haya aceptado (verificar contra la documentación vigente de Meta).
  *
  * Reglas (en `customers`: whatsapp_optin_at / whatsapp_optin_source / whatsapp_optout_at):
- *  - quien ESCRIBE por WhatsApp da su consentimiento (`whatsapp_chat`), salvo que ya se haya dado de baja;
- *  - en otros canales el agente pregunta una sola vez y solo un "sí" explícito lo registra (`agent_asked`);
+ *  - quien ESCRIBE por WhatsApp da su consentimiento (`whatsapp_chat`), salvo que ese número ya se haya dado de baja;
+ *  - en otros canales el agente pregunta una sola vez y solo un "sí" explícito lo registra (`agent_asked`): no revierte jamás
+ *    una baja y vence a los 60 días (el teléfono no está verificado: es lo que el cliente afirma);
  *  - un mensaje que es exactamente "BAJA" o "STOP" registra la baja; "ALTA" o "START" vuelve a dar el consentimiento;
- *  - se puede enviar solo si hay consentimiento y no hay una baja igual o más nueva (`CONSENT_OK_SQL`).
+ *  - se puede enviar solo si hay consentimiento vigente y no hay una baja igual o más nueva (`consentOkSql`).
  * La baja vale para el NÚMERO: se aplica a todas las fichas del negocio con ese teléfono.
  */
 
@@ -27,22 +28,32 @@ export function whatsappConsentCommand(text: string | undefined | null): "optout
   return null;
 }
 
+/** Un consentimiento preguntado por el agente (otros canales, teléfono sin verificar) vale este tiempo; el de escribir por WhatsApp no vence. */
+export const AGENT_ASKED_TTL_DAYS = 60;
+
 /**
- * Condición SQL sobre un alias `c` de `customers`: hay consentimiento y ninguna ficha con el mismo teléfono
- * (del mismo negocio: RLS) tiene una baja igual o más nueva que ese consentimiento.
+ * Condición SQL sobre un alias `c` de `customers`: hay consentimiento vigente y ninguna ficha con el mismo teléfono
+ * (del mismo negocio: RLS) tiene una baja igual o más nueva que ese consentimiento. `nowParam` es el parámetro SQL con el
+ * instante actual (`"$2"`): el consentimiento `agent_asked` vence a los 60 días, el de `whatsapp_chat` no.
  */
-export const CONSENT_OK_SQL = `(c.whatsapp_optin_at IS NOT NULL AND NOT EXISTS (
-  SELECT 1 FROM customers o
-   WHERE o.phone_e164 = c.phone_e164 AND o.whatsapp_optout_at IS NOT NULL AND o.whatsapp_optout_at >= c.whatsapp_optin_at))`;
+export const consentOkSql = (nowParam: string) => `(c.whatsapp_optin_at IS NOT NULL
+  AND (c.whatsapp_optin_source IS DISTINCT FROM 'agent_asked' OR c.whatsapp_optin_at > ${nowParam}::timestamptz - interval '${AGENT_ASKED_TTL_DAYS} days')
+  AND NOT EXISTS (
+    SELECT 1 FROM customers o
+     WHERE o.phone_e164 = c.phone_e164 AND o.whatsapp_optout_at IS NOT NULL AND o.whatsapp_optout_at >= c.whatsapp_optin_at))`;
+
+/** Alguna ficha de ese teléfono (del negocio de la transacción) tiene una baja registrada. */
+const ANY_OPTOUT_SQL = `EXISTS (SELECT 1 FROM customers o WHERE o.phone_e164 = customers.phone_e164 AND o.whatsapp_optout_at IS NOT NULL)`;
 
 /**
  * El cliente escribió por WhatsApp: consentimiento 'whatsapp_chat' para las fichas con ese teléfono que aún no tienen
- * ni consentimiento ni baja. Una baja anterior NO se revierte por escribir (solo "ALTA" o un "sí" explícito).
+ * consentimiento, siempre que NINGUNA ficha de ese número tenga una baja (una ficha nueva, creada por otro canal después
+ * de la baja, no la esquiva). Una baja anterior NO se revierte por escribir: solo "ALTA" o "START".
  */
 export async function recordChatOptIn(tx: Tx, phone: string, now: Date): Promise<void> {
   await tx.query(
     `UPDATE customers SET whatsapp_optin_at = $2, whatsapp_optin_source = 'whatsapp_chat'
-      WHERE phone_e164 = $1 AND whatsapp_optin_at IS NULL AND whatsapp_optout_at IS NULL`,
+      WHERE phone_e164 = $1 AND whatsapp_optin_at IS NULL AND NOT ${ANY_OPTOUT_SQL}`,
     [phone, now],
   );
 }
@@ -81,32 +92,23 @@ export async function recordReOptIn(tx: Tx, tenantId: string, phone: string, now
 }
 
 /**
- * El cliente dijo "sí" a que el agente le pregunte por recordatorios (otros canales). Solo con teléfono. Una baja anterior
- * del mismo número queda más antigua que este consentimiento nuevo, y por eso este manda.
+ * El cliente dijo "sí" a que el agente le pregunte por recordatorios (otros canales). Solo con un teléfono E.164 válido.
+ * Nunca revierte una baja: si cualquier ficha de ese número tiene una (`whatsapp_optout_at`), se ignora; solo el propio
+ * número, con "ALTA" o "START" por WhatsApp, puede volver a darlo. Vale `AGENT_ASKED_TTL_DAYS` días (ver `consentOkSql`).
+ * Devuelve si el cliente queda con consentimiento vigente.
  */
 export async function recordAskedOptIn(tx: Tx, customerId: string, now: Date): Promise<boolean> {
   const { rows } = await tx.query(
-    `UPDATE customers
-        SET whatsapp_optin_at = greatest($2::timestamptz, coalesce((SELECT max(o.whatsapp_optout_at) FROM customers o WHERE o.phone_e164 = customers.phone_e164), '-infinity'::timestamptz) + interval '1 millisecond'),
-            whatsapp_optin_source = 'agent_asked'
-      WHERE id = $1 AND phone_e164 IS NOT NULL
-      RETURNING id`,
-    [customerId, now],
+    `SELECT phone_e164 ~ '^\\+[1-9][0-9]{7,14}$' AS valid, whatsapp_optin_at, whatsapp_optin_source, ${ANY_OPTOUT_SQL} AS optout
+       FROM customers WHERE id = $1`,
+    [customerId],
   );
-  return rows.length > 0;
-}
-
-/** Consentimiento dado por el equipo del negocio (la consola de la fase siguiente lo usará). */
-export async function recordStaffOptIn(tx: Tx, customerId: string, now: Date): Promise<boolean> {
-  const { rows } = await tx.query(
-    `UPDATE customers
-        SET whatsapp_optin_at = greatest($2::timestamptz, coalesce((SELECT max(o.whatsapp_optout_at) FROM customers o WHERE o.phone_e164 = customers.phone_e164), '-infinity'::timestamptz) + interval '1 millisecond'),
-            whatsapp_optin_source = 'staff'
-      WHERE id = $1 AND phone_e164 IS NOT NULL
-      RETURNING id`,
-    [customerId, now],
-  );
-  return rows.length > 0;
+  const c = rows[0];
+  if (!c || !c.valid || c.optout) return false;
+  // quien ya aceptó escribiendo por WhatsApp (no vence) conserva ese consentimiento
+  if (c.whatsapp_optin_at && c.whatsapp_optin_source === "whatsapp_chat") return true;
+  await tx.query("UPDATE customers SET whatsapp_optin_at = $2, whatsapp_optin_source = 'agent_asked' WHERE id = $1", [customerId, now]);
+  return true;
 }
 
 /**

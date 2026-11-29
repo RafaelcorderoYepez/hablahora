@@ -345,8 +345,10 @@ pipeline nuevo.
   parámetros en orden fijo (cliente, servicio, fecha, hora, sitio), **saneados** (sin saltos de línea ni controles, acotados), sin teléfono ni
   correo. El modelo no interviene: nunca da ni cambia un parámetro.
 - **Consentimiento** (`customers.whatsapp_optin_*`): quien escribe por WhatsApp acepta; en otros canales el agente pregunta **una vez** y solo un
-  "sí" explícito se registra (`whatsapp_reminders` de `save_customer_contact`, que el servidor vuelve a comprobar); el equipo también puede
-  registrarlo. **BAJA/STOP y ALTA/START se resuelven antes del modelo** con un texto fijo, valen para el número y se comprueban en cada envío.
+  "sí" explícito se registra (`whatsapp_reminders` de `save_customer_contact`, que el servidor vuelve a comprobar). **Un `agent_asked` nunca revierte una
+  baja del número** (solo su ALTA/START por WhatsApp), exige un E.164 válido y vence a los 60 días; escribir por WhatsApp tampoco revierte una baja de
+  ninguna ficha del número. **BAJA/STOP y ALTA/START se resuelven antes del modelo y antes de las compuertas** (tope, límite por cliente, negocio
+  suspendido, plan): el estado siempre se registra; solo la respuesta fija queda sujeta al límite de avisos. Valen para el número y se comprueban en cada envío.
 - **El parámetro `whatsapp_reminders` y su regla del prompt existen solo si el sitio ofrece avisos** (conexión propia `ok` y una plantilla
   encendida); sin eso, herramientas y prompt quedan idénticos a los de siempre. Se decide una vez por turno, como las demás herramientas opcionales.
 - **Estados de entrega** (`sent`, `delivered`, `read`, `failed`) por el webhook de la conexión: **solo avanzan** (monótonos), un `failed` solo vale
@@ -356,7 +358,13 @@ pipeline nuevo.
   directamente contra el Meta falso (`e2e/fake-meta.mjs`, que hace de WhatsApp Cloud API) y le da su propio reloj **solo a los recordatorios**.
 - Una sola instancia: el trabajo (`apps/api/src/whatsapp-jobs.ts`), los topes y la verificación de plantillas viven en memoria (con varias, pg-boss).
 - Fuera sin acuerdo previo: Embedded Signup (exige ser Tech Provider), campañas y plantillas de marketing, crear plantillas desde HablaHora,
-  medios, botones y listas, varios números por sitio y envíos "como máximo una vez" (hoy "al menos una vez").
+  medios, botones y listas, varios números por sitio.
+- **Envíos de resultado incierto = `unconfirmed`, nunca se reenvían** (como mucho una vez: un aviso puede perderse, no duplicarse). Los secretos de una
+  conexión propia llevan AAD por columna (`<id>:token|secret|verify`). En logs, solo `err.name` y códigos (los errores de Postgres traen filas).
+- **Límites conocidos:** escribir por WhatsApp da consentimiento para futuras plantillas sin aviso en ese momento (recomendar una frase en la política
+  de privacidad); `agent_asked` descansa en un teléfono sin verificar (mitigado por BAJA, sin revertir bajas, 60 días); prompt y herramientas varían por
+  turno según el sitio (red de seguridad `drop_block`); un negocio suspendido responde el aviso fijo una vez cada 24 h; el trabajo corre cada minuto
+  aunque no se use (una consulta barata); conectar tiene tope de 5 intentos por minuto y negocio.
 
 ## Referencia de comportamiento
 

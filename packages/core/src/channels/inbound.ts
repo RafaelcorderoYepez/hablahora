@@ -6,6 +6,7 @@ import { KeyedQueue } from "../util/keyed-queue.js";
 import type { ChannelAccount, ChannelAdapter, ChannelInboundMessage } from "./adapter.js";
 import type { ChannelConnectionService } from "./connections.js";
 import { channelText, type ChannelTextKey } from "./messages.js";
+import { hasOwnConnection } from "./whatsapp-connection.js";
 import { recordChatOptIn, recordOptOut, recordReOptIn, whatsappConsentCommand } from "./whatsapp-consent.js";
 import { DEFAULT_CONNECTION_CAP, DEFAULT_NOTICE_INTERVAL_MS, DEFAULT_SENDER_RATE_LIMIT, NoticeThrottle, SenderRateLimiter } from "./rate-limit.js";
 
@@ -108,8 +109,7 @@ export class ChannelInbound {
       // una conexión propia de WhatsApp solo recibe por su webhook con SU secreto: el webhook global (firmado con el
       // secreto de la plataforma) no puede inyectar mensajes en ella
       if (!pinned && provider === "whatsapp") {
-        const own = await tx.query("SELECT 1 FROM channel_connections WHERE location_id = $1 AND provider = 'whatsapp' AND mode = 'own'", [locationId]);
-        if (own.rowCount) {
+        if (await hasOwnConnection(tx, locationId)) {
           this.log.warn(`${tag} el sitio tiene conexión propia: el webhook global no la atiende`);
           return { kind: "dropped" };
         }
@@ -121,16 +121,23 @@ export class ChannelInbound {
       );
       if (fresh.rowCount === 0) return { kind: "duplicate" };
 
+      const site = await tx.query("SELECT default_locale, timezone FROM locations WHERE id = $1", [locationId]);
+      const locale: string = site.rows[0]?.default_locale ?? "es";
+      const timezone: string = site.rows[0]?.timezone ?? "UTC";
+
+      // "BAJA" / "STOP" / "ALTA" / "START" (solo WhatsApp): el cambio de estado se registra SIEMPRE, antes de las compuertas
+      // (tope, límite por cliente, negocio suspendido, límite del plan). Retirar o dar el consentimiento no puede depender de
+      // ellas; solo la respuesta de confirmación queda sujeta a los avisos fijos (con su límite, para no inundar).
+      const command = provider === "whatsapp" && msg.kind === "text" ? whatsappConsentCommand(msg.text) : null;
+      if (command === "optout") await recordOptOut(tx, tenantId, msg.senderId, now);
+      else if (command === "optin") await recordReOptIn(tx, tenantId, msg.senderId, now);
+
       // tope por conexión (inundación desde muchas cuentas): se descarta sin modelo, sin aviso y sin gastar envíos de Meta
       const cap = this.connectionCap.hit(`${provider}:${tenantId}:${msg.accountId}`, now.getTime());
       if (cap !== "ok") {
         if (cap === "exceeded_first") this.log.warn(`${tag} tope de mensajes por conexión alcanzado: se descartan los siguientes (negocio ${tenantId}, cuenta ${msg.accountId})`);
         return { kind: "dropped" };
       }
-
-      const site = await tx.query("SELECT default_locale, timezone FROM locations WHERE id = $1", [locationId]);
-      const locale: string = site.rows[0]?.default_locale ?? "es";
-      const timezone: string = site.rows[0]?.timezone ?? "UTC";
 
       // límite de mensajes por cliente (antes que nada más caro)
       const verdict = this.limiter.hit(`${provider}:${locationId}:${msg.senderId}`, now.getTime());
@@ -158,18 +165,15 @@ export class ChannelInbound {
         now,
       });
       // Consentimiento para los avisos por plantilla (solo WhatsApp: el cliente trae su teléfono). Quien escribe acepta recibirlos,
-      // salvo que ya se haya dado de baja; "BAJA"/"STOP" lo retira y "ALTA"/"START" lo devuelve, siempre con un texto fijo.
+      // salvo que ese número ya se haya dado de baja; la baja y el alta ya se registraron arriba, aquí solo su respuesta fija.
       if (provider === "whatsapp") {
-        const command = msg.kind === "text" ? whatsappConsentCommand(msg.text) : null;
-        if (command === "optout") await recordOptOut(tx, tenantId, msg.senderId, now);
-        else if (command === "optin") await recordReOptIn(tx, tenantId, msg.senderId, now);
-        else await recordChatOptIn(tx, msg.senderId, now);
         if (command) {
           const reply = channelText(command, conv.locale ?? locale);
           await appendMessage(tx, conv, { role: "user", content: msg.text! }, "customer", msg.providerMessageId);
           await appendMessage(tx, conv, { role: "assistant", content: reply }, "agent");
           return { kind: "command", conv, reply };
         }
+        await recordChatOptIn(tx, msg.senderId, now);
       }
       const warn =
         !existing && limit != null && used + 1 >= Math.ceil(limit * USAGE_WARNING_RATIO)

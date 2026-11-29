@@ -318,7 +318,8 @@ describe("el agente pregunta por los recordatorios (otros canales)", () => {
 describe("trabajo periódico", () => {
   const log = () => {
     const errors: string[] = [];
-    return { errors, log: { error: (_d: unknown, m: string) => void errors.push(m) } };
+    const details: string[] = [];
+    return { errors, details, log: { error: (d: string, m: string) => (details.push(d), void errors.push(m)) } };
   };
 
   it("pide los sitios con avisos, reconcilia cada uno con su límite y suma lo enviado", async () => {
@@ -351,6 +352,11 @@ describe("trabajo periódico", () => {
     const l2 = log();
     await expect(runWhatsAppTick({ reminders: { reconcile: async () => ({}) } as never, due: async () => Promise.reject(new Error("db caída")), log: l2.log })).resolves.toEqual({ sites: 0, sent: 0, failed: 0 });
     expect(l2.errors).toEqual(["whatsapp_reminders_due falló"]);
+    // un error con una fila de la base en su mensaje: solo se registra el nombre
+    const l3 = log();
+    await runWhatsAppTick({ reminders: { reconcile: async () => Promise.reject(new Error('Failing row contains (Pedro Pérez, +13055550002)')) } as never, due: async () => [{ tenantId: "t", locationId: "l" }], log: l3.log });
+    expect(l3.details).toEqual(["Error"]);
+    expect(JSON.stringify(l3)).not.toMatch(/Pedro|3055550002|Failing row/);
   });
 
   it("una pasada a la vez (sin solaparse) y stop() la detiene", async () => {

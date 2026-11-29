@@ -63,7 +63,7 @@ export function whatsappConnectionWebhookRoutes(app: FastifyInstance, opts: What
     const pinned = { tenantId: conn.tenantId, locationId: conn.locationId, accountId: conn.phoneNumberId };
     for (const msg of adapter.parseWebhook(raw)) {
       opts.background.track(
-        opts.pipeline.process(adapter, msg, pinned).catch((err) => app.log.error({ err, provider: "whatsapp", mid: msg.providerMessageId }, "inbound falló")),
+        opts.pipeline.process(adapter, msg, pinned).catch((err) => app.log.error({ err: err instanceof Error ? err.name : "error", provider: "whatsapp", mid: msg.providerMessageId }, "inbound falló")),
       );
     }
     // estados de entrega (sent, delivered, read, failed) de los avisos por plantilla: no son mensajes del cliente (no crean

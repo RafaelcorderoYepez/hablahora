@@ -1,12 +1,14 @@
 import { DateTime } from "luxon";
+import { WHATSAPP_REMINDER_EVENTS, WHATSAPP_REMINDER_STATES, WHATSAPP_TEMPLATE_STATUSES } from "@hablahora/contracts";
 import { withTenant, type Db, type Tx } from "../db/tenant.js";
 import { decryptSecret } from "../integrations/crypto.js";
 import { normalizePhone } from "../booking/service.js";
-import type { WhatsAppTemplateSender } from "../whatsapp/sender.js";
+import { UncertainSendError, type WhatsAppTemplateSender } from "../whatsapp/sender.js";
 import type { DeliveryStatus } from "../whatsapp/webhook.js";
-import { CONSENT_OK_SQL } from "./whatsapp-consent.js";
+import { consentOkSql } from "./whatsapp-consent.js";
 import { ChannelApiError } from "./instagram-adapter.js";
-import { WHATSAPP_LAST_ERRORS, WhatsAppGraphError, type WhatsAppTemplateGraph } from "./whatsapp-connection.js";
+import { hasOwnConnection, ownConnection, WHATSAPP_LAST_ERRORS, WhatsAppGraphError, type WhatsAppTemplateGraph } from "./whatsapp-connection.js";
+import { ownSecretAad } from "./connections.js";
 import { asRecord } from "./meta-parse.js";
 
 /**
@@ -33,13 +35,14 @@ import { asRecord } from "./meta-parse.js";
  *   4 hora local (HH:mm), 5 nombre público del sitio.
  */
 
-export const REMINDER_EVENTS = ["booking_reminder", "booking_confirmed", "booking_cancelled"] as const;
+/** Las listas viven en `contracts` (una sola fuente); las CHECK de la migración 0029 las repiten a propósito. */
+export const REMINDER_EVENTS = WHATSAPP_REMINDER_EVENTS;
 export type ReminderEvent = (typeof REMINDER_EVENTS)[number];
 
-export const TEMPLATE_STATUSES = ["unchecked", "approved", "pending", "rejected", "paused", "not_found", "error"] as const;
+export const TEMPLATE_STATUSES = WHATSAPP_TEMPLATE_STATUSES;
 export type TemplateStatus = (typeof TEMPLATE_STATUSES)[number];
 
-export const REMINDER_STATES = ["pending", "sending", "sent", "delivered", "read", "failed", "skipped", "cancelled"] as const;
+export const REMINDER_STATES = WHATSAPP_REMINDER_STATES;
 export type ReminderState = (typeof REMINDER_STATES)[number];
 
 /** Horario permitido para escribir al cliente: de 08:00 a 21:00 hora local del sitio (fuera de él, el aviso espera). */
@@ -49,7 +52,7 @@ export const REMINDER_MIN_LEAD_MS = 30 * 60_000;
 /** Las confirmaciones y cancelaciones solo se avisan si ocurrieron hace menos de esto (un aviso viejo ya no sirve). */
 export const NOTICE_WINDOW_MS = 2 * 3600_000;
 export const MAX_ATTEMPTS = 5;
-/** Una fila "sending" que lleva más de esto se considera abandonada (el proceso murió) y vuelve a "pending". */
+/** Una fila "sending" que lleva más de esto se considera abandonada (el proceso murió): pasa a "unconfirmed", no se reenvía. */
 export const STALE_SENDING_MS = 10 * 60_000;
 export const RECHECK_UNAPPROVED_MS = 10 * 60_000;
 export const RECHECK_APPROVED_MS = 6 * 3600_000;
@@ -276,7 +279,7 @@ export class WhatsAppReminderService {
       if (!NAME_RE.test(name)) throw new WhatsAppReminderError("invalid_input", "El nombre de la plantilla solo lleva minúsculas, números y guion bajo");
       if (!LANG_RE.test(language)) throw new WhatsAppReminderError("invalid_input", "Código de idioma no válido (por ejemplo es, es_CL o en_US)");
       if (!Number.isInteger(hours) || hours < 1 || hours > 168) throw new WhatsAppReminderError("invalid_input", "Las horas de anticipación van de 1 a 168");
-      if (enabled && !(await tx.query("SELECT 1 FROM channel_connections WHERE location_id = $1 AND provider = 'whatsapp' AND mode = 'own'", [locationId])).rowCount) {
+      if (enabled && !(await hasOwnConnection(tx, locationId))) {
         throw new WhatsAppReminderError("no_connection", "Conecta primero el WhatsApp propio de este sitio");
       }
       const changed = !ex || ex.template_name !== name || ex.language !== language;
@@ -339,7 +342,7 @@ export class WhatsAppReminderService {
     const key = this.o.key;
     const ctx = await withTenant(this.o.db, tenantId, async (tx) => {
       const rows = (await tx.query("SELECT * FROM whatsapp_template_settings WHERE location_id = $1", [locationId])).rows;
-      const conn = (await tx.query("SELECT id, token_enc, meta FROM channel_connections WHERE location_id = $1 AND provider = 'whatsapp' AND mode = 'own'", [locationId])).rows[0];
+      const conn = await ownConnection(tx, locationId, "id, token_enc, meta");
       return { rows, conn };
     });
     const due = ctx.rows.filter((r) => {
@@ -352,7 +355,7 @@ export class WhatsAppReminderService {
     const waba = asRecord(ctx.conn?.meta)?.waba_id;
     let token: string | null = null;
     try {
-      token = key && ctx.conn?.token_enc ? decryptSecret(ctx.conn.token_enc, key, ctx.conn.id) : null;
+      token = key && ctx.conn?.token_enc ? decryptSecret(ctx.conn.token_enc, key, ownSecretAad(ctx.conn.id, "token")) : null;
     } catch {
       token = null;
     }
@@ -400,16 +403,17 @@ export class WhatsAppReminderService {
 
     const info = await withTenant(this.o.db, tenantId, async (tx) => {
       const settings = (await tx.query("SELECT * FROM whatsapp_template_settings WHERE location_id = $1 AND enabled", [locationId])).rows;
-      const conn = (await tx.query("SELECT id, status, token_enc, external_account_id FROM channel_connections WHERE location_id = $1 AND provider = 'whatsapp' AND mode = 'own'", [locationId])).rows[0];
+      const conn = await ownConnection(tx, locationId, "id, status, token_enc, external_account_id");
       await tx.query("UPDATE whatsapp_template_settings SET last_reconciled_at = $2 WHERE location_id = $1", [locationId, now]);
       return { settings, conn };
     });
     if (!info.settings.length || !info.conn) return result;
 
-    // 1. lo que se quedó "sending" (el proceso murió) vuelve a la cola; las plantillas sin aprobar se vuelven a consultar
+    // 1. lo que se quedó "sending" (el proceso murió con el envío en curso) pasa a "unconfirmed": pudo haberse enviado o no, y
+    //    como mucho una vez es mejor que duplicar un aviso. Las plantillas sin aprobar se vuelven a consultar
     await withTenant(this.o.db, tenantId, (tx) =>
       tx.query(
-        `UPDATE booking_reminders SET state = 'pending', updated_at = $2
+        `UPDATE booking_reminders SET state = 'unconfirmed', last_error = 'uncertain', updated_at = $2
           WHERE location_id = $1 AND state = 'sending' AND updated_at < $2::timestamptz - make_interval(secs => $3::float8)`,
         [locationId, now, STALE_SENDING_MS / 1000],
       ),
@@ -442,7 +446,7 @@ export class WhatsAppReminderService {
         const r = await this.process(tenantId, locationId, d.id, now);
         if (r) result[r]++;
       } catch (err) {
-        // un fallo de infraestructura no corta la pasada; la fila queda "sending" y vuelve a la cola sola
+        // un fallo de infraestructura no corta la pasada; una fila que quedó "sending" pasa a "unconfirmed" (no se reenvía)
         this.log.error(`[whatsapp] el aviso ${d.id} falló`, err instanceof Error ? err.name : "");
         result.failed++;
       }
@@ -530,16 +534,31 @@ export class WhatsAppReminderService {
     } catch (err) {
       failure = err;
     }
-    return withTenant(this.o.db, tenantId, (tx) => this.record(tx, row, verdict.connectionId, locationId, now, wamid, failure));
+    try {
+      return await withTenant(this.o.db, tenantId, (tx) => this.record(tx, row, verdict.connectionId, locationId, now, wamid, failure));
+    } catch (err) {
+      // Anotar el resultado falló (base de datos) con el envío ya intentado: Meta pudo haberlo aceptado. No se reenvía: queda
+      // "unconfirmed" (si ni eso se puede, la fila sigue "sending" y la pasada siguiente la deja "unconfirmed")
+      this.log.error(`[whatsapp] no se pudo anotar el resultado del aviso ${id}`, err instanceof Error ? err.name : "");
+      try {
+        await withTenant(this.o.db, tenantId, (tx) => tx.query("UPDATE booking_reminders SET state = 'unconfirmed', last_error = 'uncertain', updated_at = $2 WHERE id = $1 AND state = 'sending'", [id, now]));
+      } catch (err2) {
+        this.log.error(`[whatsapp] el aviso ${id} quedó sin confirmar y no se pudo marcar`, err2 instanceof Error ? err2.name : "");
+      }
+      return "failed";
+    }
   }
 
   /** Todo lo que tiene que seguir siendo cierto al momento de enviar. */
   private async revalidate(tx: Tx, row: any, now: Date): Promise<Verdict> {
     const key = this.o.key;
     const event: ReminderEvent = row.event;
+    // el negocio suspendido o dado de baja no envía nada (tenants no tiene RLS)
+    const tenant = (await tx.query("SELECT status FROM tenants WHERE id = current_setting('app.tenant_id')::uuid")).rows[0];
+    if (!tenant || tenant.status !== "active") return { kind: "done", state: "skipped", reason: "tenant_inactive" };
     const setting = (await tx.query("SELECT * FROM whatsapp_template_settings WHERE location_id = $1 AND event = $2", [row.location_id, event])).rows[0];
     if (!setting || !setting.enabled) return { kind: "done", state: "skipped", reason: "template_disabled" };
-    const conn = (await tx.query("SELECT id, status, token_enc, external_account_id FROM channel_connections WHERE location_id = $1 AND provider = 'whatsapp' AND mode = 'own'", [row.location_id])).rows[0];
+    const conn = await ownConnection(tx, row.location_id, "id, status, token_enc, external_account_id");
     if (!conn) return { kind: "done", state: "skipped", reason: "no_connection" };
     if (conn.status !== "ok" || !key || !conn.token_enc) return { kind: "wait", until: new Date(now.getTime() + CONNECTION_WAIT_MS), reason: "connection_unavailable" };
 
@@ -568,7 +587,7 @@ export class WhatsAppReminderService {
       }
     }
 
-    const c = (await tx.query(`SELECT c.name, c.phone_e164, ${CONSENT_OK_SQL} AS consent FROM customers c WHERE c.id = $1`, [b.customer_id])).rows[0];
+    const c = (await tx.query(`SELECT c.name, c.phone_e164, ${consentOkSql("$2")} AS consent FROM customers c WHERE c.id = $1`, [b.customer_id, now])).rows[0];
     if (!c || !c.phone_e164) return { kind: "done", state: "skipped", reason: "no_phone" };
     const phone = normalizePhone(c.phone_e164, b.country);
     if (!phone) return { kind: "done", state: "skipped", reason: "invalid_phone" };
@@ -593,7 +612,7 @@ export class WhatsAppReminderService {
       kind: "send",
       to: phone.replace(/^\+/, ""),
       phoneNumberId: conn.external_account_id,
-      token: decryptSecret(conn.token_enc, key, conn.id),
+      token: decryptSecret(conn.token_enc, key, ownSecretAad(conn.id, "token")),
       connectionId: conn.id,
       template: { name: setting.template_name, language: setting.language, bodyParams },
     };
@@ -602,6 +621,12 @@ export class WhatsAppReminderService {
   /** Anota el resultado de un envío (éxito, rechazo permanente, fallo pasajero o token vencido). */
   private async record(tx: Tx, row: any, connectionId: string, locationId: string, now: Date, wamid: string | null, failure: unknown): Promise<"sent" | "failed" | "deferred"> {
     const id: string = row.id;
+    if (failure instanceof UncertainSendError || (!failure && !wamid)) {
+      // sin confirmar: no se reintenta (podría duplicarse); se ve en la lista de avisos recientes
+      await tx.query("UPDATE booking_reminders SET state = 'unconfirmed', attempts = attempts + 1, last_error = 'uncertain', skip_reason = NULL, updated_at = $2 WHERE id = $1", [id, now]);
+      this.log.warn(`[whatsapp] aviso ${id}: el envío no se pudo confirmar; no se reintenta`);
+      return "failed";
+    }
     if (!failure && wamid) {
       await tx.query("UPDATE booking_reminders SET state = 'sent', wamid = $2, attempts = attempts + 1, last_error = NULL, skip_reason = NULL, updated_at = $3 WHERE id = $1", [id, wamid, now]);
       return "sent";
@@ -688,7 +713,7 @@ export class WhatsAppReminderService {
       const { rows } = await this.o.db.query("SELECT * FROM resolve_channel_location('whatsapp', $1)", [accountId]);
       const loc = rows[0];
       if (!loc) continue;
-      const own = await withTenant(this.o.db, loc.tenant_id, async (tx) => (await tx.query("SELECT 1 FROM channel_connections WHERE location_id = $1 AND provider = 'whatsapp' AND mode = 'own'", [loc.location_id])).rowCount);
+      const own = await withTenant(this.o.db, loc.tenant_id, (tx) => hasOwnConnection(tx, loc.location_id));
       if (own) continue;
       changed += await this.applyStatuses(loc.tenant_id, loc.location_id, accountId, statuses);
     }

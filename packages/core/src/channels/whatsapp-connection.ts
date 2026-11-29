@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { withTenant, type Db } from "../db/tenant.js";
+import { withTenant, type Db, type Tx } from "../db/tenant.js";
 import { decryptSecret, encryptSecret } from "../integrations/crypto.js";
-import type { ChannelConnectionStatus } from "./connections.js";
+import { ownSecretAad, type ChannelConnectionStatus } from "./connections.js";
 import { META_GRAPH_FACEBOOK_BASE } from "./meta-bases.js";
 import { asRecord } from "./meta-parse.js";
 
@@ -70,8 +70,11 @@ export interface WhatsAppPhoneInfo {
 /** Lo único que el servicio de conexión necesita de Meta (inyectable en los tests). */
 export interface WhatsAppGraph {
   phoneNumber(phoneNumberId: string, token: string): Promise<WhatsAppPhoneInfo>;
-  /** ¿el número pertenece a esa cuenta de WhatsApp Business? */
-  wabaHasPhone(wabaId: string, phoneNumberId: string, token: string): Promise<boolean>;
+  /**
+   * ¿el número pertenece a esa cuenta de WhatsApp Business? `"unverifiable"`: la lista de la cuenta es más larga de lo que se
+   * recorre (500 números) y el número no apareció; no se puede afirmar que no pertenece.
+   */
+  wabaHasPhone(wabaId: string, phoneNumberId: string, token: string): Promise<boolean | "unverifiable">;
 }
 
 /** Una plantilla de la cuenta de WhatsApp Business tal como la reporta Meta. */
@@ -123,7 +126,7 @@ export class WhatsAppGraphClient implements WhatsAppGraph, WhatsAppTemplateGraph
     return { displayPhoneNumber: str(json?.display_phone_number, 40), verifiedName: str(json?.verified_name, 200), qualityRating: str(json?.quality_rating, 20) };
   }
 
-  async wabaHasPhone(wabaId: string, phoneNumberId: string, token: string): Promise<boolean> {
+  async wabaHasPhone(wabaId: string, phoneNumberId: string, token: string): Promise<boolean | "unverifiable"> {
     let after: string | null = null;
     for (let page = 0; page < 5; page++) {
       const u = new URL(`${this.base}/${this.version}/${encodeURIComponent(wabaId)}/phone_numbers`);
@@ -137,7 +140,8 @@ export class WhatsAppGraphClient implements WhatsAppGraph, WhatsAppTemplateGraph
       if (!asRecord(json?.paging)?.next || typeof next !== "string" || !next) return false;
       after = next;
     }
-    return false;
+    // la cuenta tiene más números de los que se recorren: no se devuelve un "no coincide" falso (ver `connect`)
+    return "unverifiable";
   }
 
   async templates(wabaId: string, name: string, token: string): Promise<WhatsAppTemplateInfo[]> {
@@ -263,7 +267,7 @@ export class WhatsAppConnectionService {
   async status(tenantId: string): Promise<WhatsAppSiteStatus[]> {
     return withTenant(this.o.db, tenantId, async (tx) => {
       const sites = (await tx.query("SELECT id, name FROM locations ORDER BY created_at, id")).rows;
-      const conns = new Map((await tx.query("SELECT * FROM channel_connections WHERE provider = 'whatsapp'")).rows.map((r: any) => [r.location_id, r]));
+      const conns = new Map((await tx.query("SELECT location_id, mode, status, last_error, webhook_key, meta FROM channel_connections WHERE provider = 'whatsapp'")).rows.map((r: any) => [r.location_id, r]));
       return sites.map((s: { id: string; name: string }): WhatsAppSiteStatus => {
         const c: any = conns.get(s.id);
         const meta = asRecord(c?.meta) ?? {};
@@ -309,7 +313,9 @@ export class WhatsAppConnectionService {
       throw mapGraphError(err);
     }
     try {
-      if (!(await this.o.graph.wabaHasPhone(wabaId, phoneNumberId, accessToken))) {
+      // "unverifiable" (cuentas con más de 500 números): el token ya leyó ese número (paso anterior) y la cuenta es legible con
+      // el mismo token; se acepta en vez de dar un "no coincide" falso. Un número de otra cuenta solo se atrapa si la lista cabe.
+      if ((await this.o.graph.wabaHasPhone(wabaId, phoneNumberId, accessToken)) === false) {
         throw new WhatsAppConnectError("waba_mismatch", "El número no pertenece a esa cuenta de WhatsApp Business");
       }
     } catch (err) {
@@ -332,7 +338,7 @@ export class WhatsAppConnectionService {
         const id: string = ex?.id ?? randomUUID();
         const reuse = ex?.mode === "own" && ex.webhook_key && ex.verify_token_enc;
         const webhookKey: string = reuse ? ex.webhook_key : newKey();
-        const verifyToken: string = reuse ? decryptSecret(ex.verify_token_enc, key, id) : newVerifyToken();
+        const verifyToken: string = reuse ? decryptSecret(ex.verify_token_enc, key, ownSecretAad(id, "verify")) : newVerifyToken();
         await tx.query(
           `INSERT INTO channel_connections
              (id, tenant_id, location_id, provider, external_account_id, display_name, token_enc, token_expires_at, token_issued_at,
@@ -349,11 +355,11 @@ export class WhatsAppConnectionService {
             locationId,
             phoneNumberId,
             phone.verifiedName ?? phone.displayPhoneNumber,
-            encryptSecret(accessToken, key, id),
+            encryptSecret(accessToken, key, ownSecretAad(id, "token")),
             this.clock(),
             webhookKey,
-            encryptSecret(appSecret, key, id),
-            reuse ? ex.verify_token_enc : encryptSecret(verifyToken, key, id),
+            encryptSecret(appSecret, key, ownSecretAad(id, "secret")),
+            reuse ? ex.verify_token_enc : encryptSecret(verifyToken, key, ownSecretAad(id, "verify")),
             JSON.stringify(meta),
           ],
         );
@@ -370,7 +376,7 @@ export class WhatsAppConnectionService {
   async readSetup(tenantId: string, locationId: string): Promise<WhatsAppSetup> {
     const key = this.requireKey();
     return withTenant(this.o.db, tenantId, async (tx) => {
-      const c = (await tx.query("SELECT * FROM channel_connections WHERE location_id = $1 AND provider = 'whatsapp' AND mode = 'own'", [locationId])).rows[0];
+      const c = await ownConnection(tx, locationId, "id, external_account_id, webhook_key, verify_token_enc, meta");
       if (!c) throw new WhatsAppConnectError("not_connected", "Este sitio no tiene WhatsApp propio conectado");
       const meta = asRecord(c.meta) ?? {};
       return {
@@ -380,7 +386,7 @@ export class WhatsAppConnectionService {
         displayPhoneNumber: str(meta.display_phone_number, 40),
         verifiedName: str(meta.verified_name, 200),
         webhookPath: webhookPath(c.webhook_key),
-        verifyToken: decryptSecret(c.verify_token_enc, key, c.id),
+        verifyToken: decryptSecret(c.verify_token_enc, key, ownSecretAad(c.id, "verify")),
       };
     });
   }
@@ -393,7 +399,7 @@ export class WhatsAppConnectionService {
     await withTenant(this.o.db, tenantId, async (tx) => {
       const c = (await tx.query("SELECT id FROM channel_connections WHERE location_id = $1 AND provider = 'whatsapp' AND mode = 'own' FOR UPDATE", [locationId])).rows[0];
       if (!c) throw new WhatsAppConnectError("not_connected", "Este sitio no tiene WhatsApp propio conectado");
-      await tx.query("UPDATE channel_connections SET webhook_key = $2, verify_token_enc = $3, updated_at = now() WHERE id = $1", [c.id, keyNew, encryptSecret(verify, key, c.id)]);
+      await tx.query("UPDATE channel_connections SET webhook_key = $2, verify_token_enc = $3, updated_at = now() WHERE id = $1", [c.id, keyNew, encryptSecret(verify, key, ownSecretAad(c.id, "verify"))]);
     });
     return this.readSetup(tenantId, locationId);
   }
@@ -421,7 +427,7 @@ export class WhatsAppConnectionService {
     const key = this.o.key;
     if (!key) return null;
     return withTenant(this.o.db, tenantId, async (tx) => {
-      const c = (await tx.query("SELECT * FROM channel_connections WHERE id = $1 AND provider = 'whatsapp' AND mode = 'own' AND status = 'ok'", [connectionId])).rows[0];
+      const c = (await tx.query("SELECT id, location_id, external_account_id, secret_enc, verify_token_enc FROM channel_connections WHERE id = $1 AND provider = 'whatsapp' AND mode = 'own' AND status = 'ok'", [connectionId])).rows[0];
       if (!c) return null;
       try {
         return {
@@ -429,8 +435,8 @@ export class WhatsAppConnectionService {
           connectionId,
           locationId: c.location_id,
           phoneNumberId: c.external_account_id,
-          appSecret: decryptSecret(c.secret_enc, key, c.id),
-          verifyToken: decryptSecret(c.verify_token_enc, key, c.id),
+          appSecret: decryptSecret(c.secret_enc, key, ownSecretAad(c.id, "secret")),
+          verifyToken: decryptSecret(c.verify_token_enc, key, ownSecretAad(c.id, "verify")),
         };
       } catch {
         return null;
@@ -442,6 +448,19 @@ export class WhatsAppConnectionService {
     if (!this.o.key) throw new WhatsAppConnectError("encryption_unavailable", "Falta INTEGRATIONS_KEY: no se pueden leer credenciales por sitio");
     return this.o.key;
   }
+}
+
+/**
+ * La conexión propia de WhatsApp de un sitio (una consulta con las columnas pedidas; nunca `SELECT *`: así los secretos no se
+ * cargan en memoria si no hacen falta). `columns` es siempre texto fijo del código, nunca entrada de usuario.
+ */
+export async function ownConnection(tx: Tx, locationId: string, columns: string): Promise<any | undefined> {
+  return (await tx.query(`SELECT ${columns} FROM channel_connections WHERE location_id = $1 AND provider = 'whatsapp' AND mode = 'own'`, [locationId])).rows[0];
+}
+
+/** ¿El sitio tiene conexión propia de WhatsApp? */
+export async function hasOwnConnection(tx: Tx, locationId: string): Promise<boolean> {
+  return !!(await ownConnection(tx, locationId, "1"));
 }
 
 /** Error de Meta o del servicio → motivo fijo (nunca el texto de Meta). */

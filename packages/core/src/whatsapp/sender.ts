@@ -45,6 +45,24 @@ export interface GraphSenderOptions {
 /** "Fuera de la ventana de 24 h" en WhatsApp: código 131047 (reenganche), solo se responde con plantilla. */
 const WHATSAPP_ERROR = { label: "WhatsApp API", windowSubcodes: [], windowCodes: [131047], permissionIsTokenProblem: false } as const;
 
+/** Fallos de red en los que la petición no llegó a salir (nombre o puerto inalcanzable): reintentar no puede duplicar. */
+const NEVER_SENT_CODES = new Set(["ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "ERR_INVALID_URL"]);
+function neverSent(err: unknown): boolean {
+  const code = (err as { cause?: { code?: unknown }; code?: unknown } | null)?.cause?.code ?? (err as { code?: unknown } | null)?.code;
+  return typeof code === "string" && NEVER_SENT_CODES.has(code);
+}
+
+/**
+ * Envío de resultado incierto: puede que Meta ya lo haya aceptado (tiempo agotado o conexión cortada después de enviar la
+ * petición, o una respuesta 200 sin el id del mensaje). Reintentarlo podría duplicar el aviso: quien lo recibe NO reintenta.
+ */
+export class UncertainSendError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "UncertainSendError";
+  }
+}
+
 /** Envío por la WhatsApp Cloud API (graph.facebook.com). */
 export class GraphWhatsAppSender implements WhatsAppSender, WhatsAppTemplateSender {
   constructor(private opts: GraphSenderOptions) {}
@@ -99,23 +117,32 @@ export class GraphWhatsAppSender implements WhatsAppSender, WhatsAppTemplateSend
         },
       },
       token,
+      true,
     );
     const first = Array.isArray((json as any)?.messages) ? (json as any).messages[0] : null;
     const wamid = typeof first?.id === "string" ? first.id.slice(0, 200) : "";
-    if (!wamid) throw new Error("WhatsApp no devolvió el id del mensaje");
+    if (!wamid) throw new UncertainSendError("WhatsApp respondió sin el id del mensaje");
     return { wamid };
   }
 
-  private async post(phoneNumberId: string, payload: unknown, token?: string | null): Promise<unknown> {
+  private async post(phoneNumberId: string, payload: unknown, token?: string | null, uncertainOnNetworkError = false): Promise<unknown> {
     const bearer = token || (await this.opts.accessToken(phoneNumberId));
     const base = (this.opts.graphBase ?? META_GRAPH_FACEBOOK_BASE).replace(/\/+$/, "");
-    const res = await (this.opts.fetchImpl ?? fetch)(`${base}/${this.opts.graphVersion}/${encodeURIComponent(phoneNumberId)}/messages`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${bearer}`, "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(this.opts.timeoutMs ?? 10_000),
-      redirect: "error", // la petición lleva el token: jamás se sigue una redirección
-    });
+    let res: Response;
+    try {
+      res = await (this.opts.fetchImpl ?? fetch)(`${base}/${this.opts.graphVersion}/${encodeURIComponent(phoneNumberId)}/messages`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${bearer}`, "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(this.opts.timeoutMs ?? 10_000),
+        redirect: "error", // la petición lleva el token: jamás se sigue una redirección
+      });
+    } catch (err) {
+      // tiempo agotado o conexión cortada: Meta pudo haber recibido el mensaje. Solo un fallo seguro de ANTES de enviar
+      // (no se pudo resolver o conectar) se puede reintentar
+      if (uncertainOnNetworkError && !neverSent(err)) throw new UncertainSendError("El envío no se pudo confirmar");
+      throw err;
+    }
     if (!res.ok) {
       const detail = await res.text().catch(() => "");
       // el texto de Meta no se conserva: solo el estado HTTP y los códigos

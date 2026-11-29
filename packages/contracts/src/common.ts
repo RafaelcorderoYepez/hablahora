@@ -177,6 +177,7 @@ export const ErrorReason = z.enum([
   "whatsapp_account_in_use",
   "whatsapp_encryption_unavailable",
   "whatsapp_check_rate_limited",
+  "whatsapp_connect_rate_limited",
 ]);
 export type ErrorReason = z.infer<typeof ErrorReason>;
 

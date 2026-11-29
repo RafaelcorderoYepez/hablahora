@@ -36,6 +36,8 @@ import { parse } from "./validate.js";
 
 const PREFIX = "/api/merchant/integrations/whatsapp";
 const CHECK_EVERY_MS = 30_000;
+/** Intentos de conectar (cada uno pega a Meta con credenciales ajenas): 5 por minuto y por negocio. */
+const CONNECT_MAX_PER_MINUTE = 5;
 
 export interface WhatsAppConnectDeps {
   connections: WhatsAppConnectionService;
@@ -53,10 +55,9 @@ export interface WhatsAppConnectRoutesOptions {
 
 const send = (reply: FastifyReply, status: number, error: string, reason: ErrorReason, message: string) => reply.code(status).send({ error, reason, message });
 
-const CONNECT_STATUS: Record<WhatsAppConnectError["reason"], [number, string, ErrorReason]> = {
+const CONNECT_STATUS: Record<Exclude<WhatsAppConnectError["reason"], "invalid_input">, [number, string, ErrorReason]> = {
   location_not_found: [404, "not_found", "location_not_found"],
   encryption_unavailable: [409, "conflict", "whatsapp_encryption_unavailable"],
-  invalid_input: [400, "invalid_input", "whatsapp_invalid_token"], // no se usa: Zod ya filtra; ver `connectFail`
   invalid_token: [422, "unprocessable", "whatsapp_invalid_token"],
   number_not_found: [422, "unprocessable", "whatsapp_number_not_found"],
   waba_mismatch: [422, "unprocessable", "whatsapp_waba_mismatch"],
@@ -81,6 +82,7 @@ export function whatsappConnectRoutes(app: FastifyInstance, o: WhatsAppConnectRo
   const clock = o.clock ?? (() => new Date());
   // una comprobación de plantillas cada 30 s por sitio (en memoria: un proceso)
   const checkLimiter = new FixedWindowLimiter(1, CHECK_EVERY_MS, () => clock().getTime());
+  const connectLimiter = new FixedWindowLimiter(CONNECT_MAX_PER_MINUTE, 60_000, () => clock().getTime());
   const base = wa?.webhookBase ?? o.consoleURL;
 
   app.register(async (inner) => {
@@ -94,8 +96,9 @@ export function whatsappConnectRoutes(app: FastifyInstance, o: WhatsAppConnectRo
     };
     const fail = (err: unknown, reply: FastifyReply) => {
       if (err instanceof WhatsAppConnectError) {
+        // Zod ya filtra la forma de los datos: este motivo solo sale si el motor se llama sin pasar por la ruta
+        if (err.reason === "invalid_input") return reply.code(400).send({ error: "invalid_input", message: "Revisa los datos enviados" });
         const [status, error, reason] = CONNECT_STATUS[err.reason];
-        if (err.reason === "invalid_input") return reply.code(400).send({ error, message: "Revisa los datos enviados" });
         // el mensaje del motor es fijo; account_in_use no dice de quién es el número
         return send(reply, status, error, reason, err.message);
       }
@@ -168,6 +171,11 @@ export function whatsappConnectRoutes(app: FastifyInstance, o: WhatsAppConnectRo
       if (!locationId) return;
       const body = parse(WhatsAppConnectBody, req.body, reply);
       if (!body) return;
+      // cada intento consulta a Meta con credenciales que el cliente escribe: se limita por negocio
+      if (!connectLimiter.take(req.merchant.tenantId)) {
+        reply.header("retry-after", "60");
+        return send(reply, 429, "too_many_requests", "whatsapp_connect_rate_limited", "Demasiados intentos de conexión: espera un minuto");
+      }
       try {
         const s = await wa.connections.connect(req.merchant.tenantId, locationId, body);
         reply.header("cache-control", "no-store");

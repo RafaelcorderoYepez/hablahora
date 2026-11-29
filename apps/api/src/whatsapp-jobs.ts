@@ -7,8 +7,11 @@ export const WHATSAPP_SITES_PER_TICK = 20;
 /** Reservas que se revisan por sitio en cada pasada. */
 export const WHATSAPP_BOOKINGS_PER_SITE = 25;
 
+const errName = (err: unknown): string => (err instanceof Error ? err.name : "error");
+
 export interface WhatsAppJobLog {
-  error(detail: unknown, message: string): void;
+  /** `errorName` es solo el nombre del error: el objeto puede traer filas de la base (datos de clientes) */
+  error(errorName: string, message: string): void;
 }
 
 export interface WhatsAppJobDeps {
@@ -41,7 +44,7 @@ export async function runWhatsAppTick(deps: WhatsAppJobDeps): Promise<WhatsAppTi
   try {
     due = await deps.due(now, WHATSAPP_SITES_PER_TICK);
   } catch (err) {
-    deps.log.error(err, "whatsapp_reminders_due falló");
+    deps.log.error(errName(err), "whatsapp_reminders_due falló");
   }
   for (const d of due.slice(0, WHATSAPP_SITES_PER_TICK)) {
     try {
@@ -51,7 +54,7 @@ export async function runWhatsAppTick(deps: WhatsAppJobDeps): Promise<WhatsAppTi
       result.failed += r.failed;
     } catch (err) {
       result.failed++;
-      deps.log.error(err, `los avisos de WhatsApp del sitio ${d.locationId} fallaron`);
+      deps.log.error(errName(err), `los avisos de WhatsApp del sitio ${d.locationId} fallaron`);
     }
   }
   return result;
@@ -65,7 +68,7 @@ export function startWhatsAppJob(o: WhatsAppJobDeps & { background?: BackgroundT
     if (running || stopped) return;
     running = true;
     const p = runWhatsAppTick(o)
-      .catch((err) => o.log.error(err, "la pasada de avisos de WhatsApp falló"))
+      .catch((err) => o.log.error(errName(err), "la pasada de avisos de WhatsApp falló"))
       .finally(() => {
         running = false;
       });

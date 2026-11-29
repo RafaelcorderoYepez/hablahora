@@ -17,7 +17,7 @@ export const hmac = (raw: string | Buffer, secret: string) => "sha256=" + create
 
 export const silent = { info() {}, warn() {}, error() {} };
 
-export function makeOwn(o: { app: pg.Pool; runner: AgentRunner; key: string; graph: FakeWhatsAppGraph; clock?: () => Date; rateLimit?: { max: number; windowMs: number }; logger?: Parameters<typeof buildServer>[0]["logger"] }) {
+export function makeOwn(o: { app: pg.Pool; runner: AgentRunner; key: string; graph: FakeWhatsAppGraph; clock?: () => Date; rateLimit?: { max: number; windowMs: number }; connectionCap?: { max: number; windowMs: number }; logger?: Parameters<typeof buildServer>[0]["logger"] }) {
   const own = createWhatsAppOwn({
     db: o.app,
     runner: o.runner,
@@ -26,6 +26,7 @@ export function makeOwn(o: { app: pg.Pool; runner: AgentRunner; key: string; gra
     clock: o.clock,
     log: silent,
     rateLimit: o.rateLimit,
+    connectionCap: o.connectionCap,
     fetchImpl: o.graph.fetch,
   });
   const server = buildServer({ whatsappOwn: { connections: own.service, pipeline: own.pipeline, sender: own.sender, reminders: own.reminders }, logger: o.logger });

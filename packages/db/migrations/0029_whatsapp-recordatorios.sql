@@ -28,7 +28,8 @@ CREATE TABLE whatsapp_template_settings (
 -- 2. Un aviso por reserva y evento (único): el reconciliador deriva las filas del estado de las reservas.
 --    state: pending (por enviar o esperando), sending (reclamada por un trabajo), sent / delivered / read (los estados de
 --    entrega que Meta manda al webhook; solo avanzan), failed, skipped (no corresponde: sin consentimiento, teléfono
---    inválido...), cancelled (la reserva cambió y el aviso ya no aplica).
+--    inválido...), cancelled (la reserva cambió y el aviso ya no aplica), unconfirmed (el envío pudo haberlo aceptado Meta:
+--    tiempo agotado, respuesta sin id, fallo al anotar el resultado o proceso caído; NO se reenvía: como mucho una vez).
 --    last_error y skip_reason son códigos FIJOS (nunca texto de Meta ni datos del cliente).
 CREATE TABLE booking_reminders (
   id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -37,7 +38,7 @@ CREATE TABLE booking_reminders (
   location_id     uuid NOT NULL REFERENCES locations(id) ON DELETE CASCADE,
   event           text NOT NULL CHECK (event IN ('booking_reminder', 'booking_confirmed', 'booking_cancelled')),
   state           text NOT NULL DEFAULT 'pending'
-                    CHECK (state IN ('pending', 'sending', 'sent', 'delivered', 'read', 'failed', 'skipped', 'cancelled')),
+                    CHECK (state IN ('pending', 'sending', 'sent', 'delivered', 'read', 'failed', 'skipped', 'cancelled', 'unconfirmed')),
   attempts        integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
   next_attempt_at timestamptz NOT NULL DEFAULT now(),
   wamid           text CHECK (char_length(wamid) <= 200),

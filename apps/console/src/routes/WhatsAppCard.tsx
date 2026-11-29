@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type UseMutationResult } from "@tanstack/react-query";
 import type { WhatsAppConnectResult, WhatsAppReminderItem, WhatsAppSetupInfo, WhatsAppSiteStatus, WhatsAppTemplateSetting } from "@hablahora/contracts";
 import { Badge, Button, ConfirmDialog, Field, Input, Select, SwitchField } from "@hablahora/ui";
 import { AlertTriangle, Copy, MessageSquareText } from "lucide-react";
@@ -24,6 +24,7 @@ const STATE_TONE: Record<string, "success" | "warning" | "danger" | "info" | und
   failed: "danger",
   pending: "warning",
   sending: "warning",
+  unconfirmed: "warning",
 };
 const TEMPLATE_TONE: Record<string, "success" | "warning" | "danger" | undefined> = { approved: "success", pending: "warning", rejected: "danger", paused: "warning", not_found: "danger", error: "danger" };
 
@@ -180,7 +181,10 @@ function ConnectForm({ site, reconnect, onConnected }: { site: WhatsAppSiteStatu
     appSecret: !SECRET_RE.test(v.appSecret.trim()) ? w.secretInvalid : undefined,
   };
   const valid = !Object.values(problems).some(Boolean);
-  const connect = useMutation({
+  const connect: UseMutationResult<WhatsAppConnectResult, unknown, void> = useMutation({
+    // el token y el App Secret no deben quedarse en la caché de mutaciones (su opción gcTime los retiene unos 5 minutos):
+    // se descarta apenas termina y, además, se reinicia en onSettled
+    gcTime: 0,
     mutationFn: () => write<WhatsAppConnectResult>("PUT", `${BASE}/connection/${site.locationId}`, { phoneNumberId: v.phoneNumberId.trim(), wabaId: v.wabaId.trim(), accessToken: v.accessToken.trim(), appSecret: v.appSecret.trim() }),
     onSuccess: async () => {
       setV({ phoneNumberId: "", wabaId: "", accessToken: "", appSecret: "" }); // los secretos no se quedan en la pantalla
@@ -191,6 +195,7 @@ function ConnectForm({ site, reconnect, onConnected }: { site: WhatsAppSiteStatu
       onConnected();
     },
     onError: (err) => setServerError(errorText(err, t.cfg.errors, t.common.genericError)),
+    onSettled: () => connect.reset(),
   });
   const field = (k: keyof typeof v, label: string, hint: string, secret = false) => (
     <Field id={id(k)} label={label} hint={hint} error={tried ? problems[k] : undefined}>
@@ -469,7 +474,7 @@ function RecentList({ sites }: { sites: WhatsAppSiteStatus[] }) {
               <Badge tone={STATE_TONE[r.state]}>{w.states[r.state]}</Badge>
               {r.bookingStart ? <span className="text-muted">{w.recentFor(localWhen(r.bookingStart, locale))}</span> : null}
               <span className="text-muted">{createdOn(r.createdAt, locale)}</span>
-              {r.reason && (r.state === "failed" || r.state === "skipped" || r.state === "pending") ? (
+              {r.reason && (r.state === "failed" || r.state === "skipped" || r.state === "pending" || r.state === "unconfirmed") ? (
                 <span className="text-muted">{Object.hasOwn(w.reasons, r.reason) ? w.reasons[r.reason] : w.genericReason}</span>
               ) : null}
             </li>

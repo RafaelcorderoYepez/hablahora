@@ -69,7 +69,7 @@ export { getConversationTrace, SUBSCRIPTION_BILLING, type ConversationTrace, typ
 export { estimateCostUsd } from "./agent/pricing.js";
 export { WebChatProcessor, type WebChatSession } from "./web/chat.js";
 export { InboundProcessor } from "./whatsapp/inbound.js";
-export { GraphWhatsAppSender, type WhatsAppSender, type WhatsAppTemplateSender, type TemplateMessage } from "./whatsapp/sender.js";
+export { GraphWhatsAppSender, UncertainSendError, type WhatsAppSender, type WhatsAppTemplateSender, type TemplateMessage } from "./whatsapp/sender.js";
 export { parseWebhook, parseStatuses, verifySignature, splitForWhatsApp, type InboundMessage, type DeliveryStatus, type DeliveryStatusKind } from "./whatsapp/webhook.js";
 export { KeyedQueue, BackgroundTasks } from "./util/keyed-queue.js";
 export { LogEmailSender, MemoryEmailSender, type EmailSender, type EmailMessage } from "./email/sender.js";

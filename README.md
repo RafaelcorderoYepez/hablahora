@@ -162,7 +162,7 @@ verificación, así que una URL única no sirve. Cada conexión tiene una clave 
 
 ```
 POST /api/webhooks/whatsapp/<clave> ──► channel_connection_by_webhook_key(clave)  (SECURITY DEFINER: solo ids; solo 'own' y 'ok')
-                                        └► withTenant: lee la conexión y descifra su App Secret (AAD = id de la conexión)
+                                        └► withTenant: lee la conexión y descifra su App Secret (AAD = '<id>:secret')
                                         └► firma X-Hub-Signature-256 sobre el cuerpo crudo con ESE secreto (tiempo constante) → 401 si falla
                                         └► 200 inmediato; en segundo plano, el pipeline común FIJADO a esa conexión
                                            (el mensaje solo vale si su phone_number_id es el de la conexión: un cuerpo bien firmado
@@ -171,7 +171,7 @@ POST /api/webhooks/whatsapp/<clave> ──► channel_connection_by_webhook_key(
 
 - **Qué guarda la conexión** (`channel_connections`, migración 0028): `mode = 'own'`, `webhook_key` (único), `secret_enc` (App Secret),
   `verify_token_enc` (token de verificación del GET, también secreto), `token_enc` (token del usuario del sistema) y `meta`
-  (`waba_id`, número visible, nombre verificado). Los tres secretos van con AES-256-GCM y **AAD = id de la conexión**: un blob
+  (`waba_id`, número visible, nombre verificado). Los tres secretos van con AES-256-GCM y **AAD propio por columna** (`<id>:token`, `<id>:secret`, `<id>:verify`; Instagram, Messenger y el WhatsApp de la plataforma conservan AAD = id): un blob
   copiado a otra fila no se descifra. Un CHECK exige todo eso en una conexión propia y nada de eso en las demás. Un sitio, una conexión
   de WhatsApp; un número, un sitio en el mundo (`account_in_use`, sin decir de quién es).
 - **Conectar** (`WhatsAppConnectionService.connect`): el negocio da el id del número, el id de su cuenta de WhatsApp Business, el token y el
@@ -276,7 +276,7 @@ Cada plantilla se crea en Meta con categoría *Utilidad*, el mismo idioma que se
 
 **Costos.** Los mensajes por plantilla los factura **Meta al negocio**, con su propio medio de pago (por mensaje, categoría y país; Meta revisa sus tarifas). HablaHora no cobra ni promete ningún precio.
 
-**Límites conocidos.** Una sola instancia del trabajo (con varias, pasar a pg-boss; el reclamo de filas evita duplicados, pero un proceso que muere justo entre enviar y anotar el resultado puede repetir un aviso al recuperarse la fila a los 10 min); el consentimiento preguntado por el agente se guarda sobre un teléfono **sin verificar** (como todo el contacto del chat web, Instagram y Messenger); no se crean plantillas desde HablaHora; sin campañas ni plantillas de marketing; un solo idioma por evento y sitio; los avisos de confirmación y cancelación también salen aunque el cliente esté conversando dentro de las 24 h.
+**Límites conocidos.** **Como mucho una vez:** si Meta pudo haber aceptado el envío y no hay certeza (tiempo agotado tras enviar la petición, respuesta 200 sin id, fallo al anotar el resultado o un proceso que murió con la fila en `sending` más de 10 min), el aviso queda en `unconfirmed` y NO se reenvía: un recordatorio puede perderse, pero no se duplica (solo se reintenta un fallo seguro de antes de enviar). **Consentir escribiendo** por WhatsApp vale también para futuras plantillas sin un aviso en ese momento (conviene una frase en la política de privacidad o en el primer mensaje del negocio). El consentimiento preguntado por el agente (`agent_asked`) descansa en un teléfono no verificado; se mitiga con BAJA, no revierte jamás una baja del número (solo su propio ALTA/START por WhatsApp) y **vence a los 60 días**. Un negocio suspendido responde el aviso fijo "no disponible" una vez cada 24 h (y la baja se registra igual), no envía plantillas, y el trabajo de avisos corre cada minuto aunque nadie lo use (una consulta barata). El prompt y las herramientas varían por turno según la configuración del sitio (mismo patrón que la base de conocimiento; la red de seguridad es `drop_block`). `wabaHasPhone` recorre hasta 500 números: en cuentas más grandes un número que no aparece es "no verificable" y se acepta si el token lo lee, en lugar de un falso "no coincide". Conectar se limita a 5 intentos por minuto y negocio. Una sola instancia del trabajo (con varias, pasar a pg-boss; el reclamo de filas evita duplicados); el consentimiento preguntado por el agente se guarda sobre un teléfono **sin verificar** (como todo el contacto del chat web, Instagram y Messenger); no se crean plantillas desde HablaHora; sin campañas ni plantillas de marketing; un solo idioma por evento y sitio; los avisos de confirmación y cancelación también salen aunque el cliente esté conversando dentro de las 24 h.
 
 ### Lista para producción de WhatsApp
 
@@ -1352,8 +1352,8 @@ existe en `apps/api/src/main.ts` (solo el servidor del e2e lo conecta).
 ## Pendiente
 
 - WhatsApp: Embedded Signup (exige ser Tech Provider de Meta; hoy cada negocio pega los datos de su propia cuenta), campañas y
-  plantillas de marketing, crear plantillas desde HablaHora, medios, botones y listas, varios números por sitio y envíos
-  "como máximo una vez" (hoy "al menos una vez", ver los límites de los recordatorios).
+  plantillas de marketing, crear plantillas desde HablaHora, medios, botones y listas, varios números por sitio y reintentar
+  los avisos `unconfirmed` (hoy son "como máximo una vez": no se reenvían).
 - Recursos con cupo compartido, última hora de ingreso.
 
 ## Fuera de alcance

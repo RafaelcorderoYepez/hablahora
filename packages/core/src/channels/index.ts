@@ -16,6 +16,8 @@ export {
   ChannelConnectionService,
   ChannelConnectionError,
   readConnectionToken,
+  ownSecretAad,
+  tokenAad,
   whatsappAccessToken,
   type ChannelConnection,
   type ChannelConnectionStatus,

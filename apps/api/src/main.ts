@@ -327,7 +327,7 @@ const calendarJob = google
 
 // WhatsApp por sitio: cada minuto reconcilia los recordatorios y avisos por plantilla (solo si el WhatsApp propio está habilitado).
 const whatsappJob = whatsappOwn
-  ? startWhatsAppJob({ intervalMs: config.whatsappOwn?.tickMs, reminders: whatsappOwn.reminders, ...dbWhatsAppDue(db), log: { error: (err, message) => app.log.error({ err }, message) }, background })
+  ? startWhatsAppJob({ intervalMs: config.whatsappOwn?.tickMs, reminders: whatsappOwn.reminders, ...dbWhatsAppDue(db), log: { error: (errorName, message) => app.log.error({ err: errorName }, message) }, background })
   : null;
 
 // Instagram: cada pocas horas renueva los tokens que vencen pronto (solo si se puede conectar desde la consola).

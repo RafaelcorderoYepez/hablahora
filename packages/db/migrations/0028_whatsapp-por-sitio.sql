@@ -6,8 +6,8 @@
 --                     'own'      = conexión propia del sitio (solo WhatsApp): clave de webhook, App Secret y token de
 --                                  verificación propios
 --   webhook_key       256 bits aleatorios en base64url; único; va en la URL del webhook
---   secret_enc        App Secret de la app de Meta del negocio (AES-256-GCM, AAD = id de esta fila)
---   verify_token_enc  token de verificación del webhook (GET de Meta; también es un secreto), mismo esquema
+--   secret_enc        App Secret de la app de Meta del negocio (AES-256-GCM, AAD = '<id de esta fila>:secret')
+--   verify_token_enc  token de verificación del webhook (GET de Meta; también es un secreto), mismo esquema (AAD '<id>:verify'); el token de acceso de una conexión propia usa AAD '<id>:token'
 --   meta              datos públicos de la cuenta: waba_id, display_phone_number, verified_name, quality_rating
 ALTER TABLE channel_connections
   ADD COLUMN mode             text  NOT NULL DEFAULT 'platform' CHECK (mode IN ('platform', 'own')),

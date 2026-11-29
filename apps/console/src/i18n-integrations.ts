@@ -285,7 +285,7 @@ export const integrationsEs = {
     recentTitle: "Avisos recientes",
     recentEmpty: "Aún no hay avisos.",
     recentFor: (when: string) => `Cita: ${when}`,
-    states: { pending: "Pendiente", sending: "Enviando", sent: "Enviado", delivered: "Entregado", read: "Leído", failed: "Falló", skipped: "Omitido", cancelled: "Cancelado" } as Record<string, string>,
+    states: { pending: "Pendiente", sending: "Enviando", sent: "Enviado", delivered: "Entregado", read: "Leído", failed: "Falló", skipped: "Omitido", cancelled: "Cancelado", unconfirmed: "Sin confirmar" } as Record<string, string>,
     reasons: {
       no_consent: "El cliente no aceptó recibir mensajes",
       no_phone: "La reserva no tiene teléfono",
@@ -303,6 +303,8 @@ export const integrationsEs = {
       delivery_failed: "No se pudo entregar",
       unavailable: "Meta no respondió",
       transient: "Se reintentará",
+      uncertain: "No se pudo confirmar si salió; no se reenvía para no duplicarlo",
+      tenant_inactive: "El negocio está suspendido",
     } as Record<string, string>,
     genericReason: "No se pudo enviar",
     events_short: { booking_reminder: "Recordatorio", booking_confirmed: "Confirmación", booking_cancelled: "Cancelación" } as Record<string, string>,
@@ -583,7 +585,7 @@ export const integrationsEn: typeof integrationsEs = {
     recentTitle: "Recent notices",
     recentEmpty: "No notices yet.",
     recentFor: (when) => `Appointment: ${when}`,
-    states: { pending: "Pending", sending: "Sending", sent: "Sent", delivered: "Delivered", read: "Read", failed: "Failed", skipped: "Skipped", cancelled: "Cancelled" },
+    states: { pending: "Pending", sending: "Sending", sent: "Sent", delivered: "Delivered", read: "Read", failed: "Failed", skipped: "Skipped", cancelled: "Cancelled", unconfirmed: "Unconfirmed" },
     reasons: {
       no_consent: "The customer didn't agree to receive messages",
       no_phone: "The booking has no phone number",
@@ -601,6 +603,8 @@ export const integrationsEn: typeof integrationsEs = {
       delivery_failed: "It couldn't be delivered",
       unavailable: "Meta didn't respond",
       transient: "It will be retried",
+      uncertain: "We couldn't confirm whether it went out; it isn't resent to avoid duplicates",
+      tenant_inactive: "The business is suspended",
     },
     genericReason: "It couldn't be sent",
     events_short: { booking_reminder: "Reminder", booking_confirmed: "Confirmation", booking_cancelled: "Cancellation" },
@@ -636,6 +640,7 @@ export const integrationsErrorsEs = {
   whatsapp_account_in_use: "Ese número ya está conectado. Desconéctalo donde esté conectado primero.",
   whatsapp_encryption_unavailable: "El servidor no puede guardar credenciales (falta su clave de cifrado).",
   whatsapp_check_rate_limited: "Ya se verificó hace poco. Espera unos 30 segundos antes de volver a intentarlo.",
+  whatsapp_connect_rate_limited: "Demasiados intentos de conexión. Espera un minuto antes de volver a intentarlo.",
 };
 
 export const integrationsErrorsEn: typeof integrationsErrorsEs = {
@@ -667,4 +672,5 @@ export const integrationsErrorsEn: typeof integrationsErrorsEs = {
   whatsapp_account_in_use: "That number is already connected. Disconnect it where it is connected first.",
   whatsapp_encryption_unavailable: "The server can't store credentials (its encryption key is missing).",
   whatsapp_check_rate_limited: "Checked a moment ago. Wait about 30 seconds before trying again.",
+  whatsapp_connect_rate_limited: "Too many connection attempts. Wait a minute before trying again.",
 };

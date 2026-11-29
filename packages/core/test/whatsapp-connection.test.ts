@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   ChannelConnectionService,
   decryptSecret,
+  ownSecretAad,
   encryptSecret,
   WhatsAppConnectError,
   WhatsAppConnectionService,
@@ -111,6 +112,16 @@ describe("conectar: se valida contra Meta antes de guardar", () => {
     expect(graph.stepCalls("waba").length).toBeGreaterThan(1);
   });
 
+  it("una cuenta con más de 500 números: si el número no aparece en lo recorrido no es un 'no coincide' falso", async () => {
+    graph.pageSize = 100;
+    for (let i = 0; i < 520; i++) graph.add(`7${String(i).padStart(11, "0")}`, { waba: "900000000000001" });
+    // el 444... es el último de la cuenta: queda fuera de las 5 páginas de 100
+    graph.add("444444444444", { waba: "900000000000001" });
+    expect(await reasonOf(svc.connect(IDS.tenantA, IDS.locA, input("444444444444")))).toBe("no-error");
+    // y una cuenta chica sigue diciendo que no coincide
+    expect(await reasonOf(svc.connect(IDS.tenantB, IDS.locB, input("222222222222", { wabaId: "900000000000001" })))).toBe("waba_mismatch");
+  });
+
   it("Meta caído o lento: unavailable, y no se guarda nada", async () => {
     graph.fail("phone", 500);
     expect(await reasonOf(svc.connect(IDS.tenantA, IDS.locA, input("111111111111")))).toBe("unavailable");
@@ -162,13 +173,33 @@ describe("secretos cifrados", () => {
     // cada uno se lee bien en su fila
     const wa = await svc.readWebhookConnection(IDS.tenantA, a.id);
     expect(wa).toMatchObject({ appSecret: APP_SECRET, locationId: IDS.locA, phoneNumberId: "111111111111" });
-    expect(decryptSecret(a.secret_enc, KEY, a.id)).toBe(APP_SECRET);
-    expect(() => decryptSecret(a.secret_enc, KEY, b.id)).toThrow();
+    expect(decryptSecret(a.secret_enc, KEY, ownSecretAad(a.id, "secret"))).toBe(APP_SECRET);
+    expect(() => decryptSecret(a.secret_enc, KEY, ownSecretAad(b.id, "secret"))).toThrow();
     // copiar los blobs de A a B (por el superusuario)
     await admin.query("UPDATE channel_connections SET secret_enc = $2, verify_token_enc = $3, token_enc = $4 WHERE id = $1", [b.id, a.secret_enc, a.verify_token_enc, a.token_enc]);
     expect(await svc.readWebhookConnection(IDS.tenantB, b.id)).toBeNull();
     await expect(connections().readTokenById(IDS.tenantB, b.id)).rejects.toThrow();
     await expect(svc.readSetup(IDS.tenantB, IDS.locB)).rejects.toThrow();
+  });
+
+  it("cada secreto lleva su propio AAD: los blobs no se pueden cambiar de columna dentro de la misma fila", async () => {
+    await svc.connect(IDS.tenantA, IDS.locA, input("111111111111"));
+    const [a] = await rows();
+    expect(() => decryptSecret(a.token_enc, KEY, a.id)).toThrow(); // ni siquiera con el id a secas
+    expect(() => decryptSecret(a.secret_enc, KEY, ownSecretAad(a.id, "token"))).toThrow();
+    expect(() => decryptSecret(a.verify_token_enc, KEY, ownSecretAad(a.id, "secret"))).toThrow();
+    expect(() => decryptSecret(a.token_enc, KEY, ownSecretAad(a.id, "verify"))).toThrow();
+    // intercambiar token y secreto en la misma fila: ni el webhook ni el token se leen
+    await admin.query("UPDATE channel_connections SET token_enc = secret_enc, secret_enc = token_enc WHERE id = $1", [a.id]);
+    expect(await svc.readWebhookConnection(IDS.tenantA, a.id)).toBeNull();
+    await expect(connections().readToken(IDS.tenantA, IDS.locA, "whatsapp")).rejects.toThrow();
+    // las filas del camino de siempre conservan su AAD (el id a secas)
+    await admin.query("TRUNCATE channel_connections CASCADE");
+    await connections().upsert(IDS.tenantA, { locationId: IDS.locA, provider: "whatsapp", accountId: "111111111111", token: "EAAG-token-plataforma-1" });
+    const [p] = await rows();
+    expect(p.mode).toBe("platform");
+    expect(decryptSecret(p.token_enc, KEY, p.id)).toBe("EAAG-token-plataforma-1");
+    expect(await connections().readToken(IDS.tenantA, IDS.locA, "whatsapp")).toBe("EAAG-token-plataforma-1");
   });
 
   it("sin la clave correcta no hay secretos", async () => {
@@ -335,7 +366,7 @@ describe("el cifrado comparte formato con el resto de los canales", () => {
   it("un blob hecho con encryptSecret y el id de la fila se lee con la clave", async () => {
     await svc.connect(IDS.tenantA, IDS.locA, input("111111111111"));
     const [a] = await rows();
-    expect(decryptSecret(a.token_enc, KEY, a.id)).toBe("EAAG-token-111111111111");
-    expect(decryptSecret(encryptSecret("x", KEY, a.id), KEY, a.id)).toBe("x");
+    expect(decryptSecret(a.token_enc, KEY, ownSecretAad(a.id, "token"))).toBe("EAAG-token-111111111111");
+    expect(decryptSecret(encryptSecret("x", KEY, ownSecretAad(a.id, "token")), KEY, ownSecretAad(a.id, "token"))).toBe("x");
   });
 });

@@ -48,7 +48,7 @@ export function whatsappRoutes(app: FastifyInstance, opts: WhatsAppRoutesOptions
     }
     for (const msg of messages) {
       opts.background.track(
-        opts.processor.process(msg).catch((err) => app.log.error({ err, msg: msg.waMessageId }, "inbound falló")),
+        opts.processor.process(msg).catch((err) => app.log.error({ err: err instanceof Error ? err.name : "error", msg: msg.waMessageId }, "inbound falló")),
       );
     }
     // estados de entrega (sent, delivered, read, failed) de los avisos por plantilla: no son mensajes del cliente

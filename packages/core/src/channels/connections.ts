@@ -6,6 +6,16 @@ import type { ChannelProvider } from "./adapter.js";
 export type ChannelConnectionStatus = "ok" | "expired" | "error" | "disabled";
 
 /** Lo que se sabe de una conexión; el token nunca sale de aquí salvo por `readToken`. */
+/**
+ * AAD de lo cifrado en `channel_connections`. Las conexiones propias de WhatsApp guardan tres secretos en la misma fila y
+ * cada uno lleva su propio AAD (`<id>:token`, `:secret`, `:verify`): un blob copiado de una columna a otra no se descifra.
+ * Las filas del camino de siempre (Instagram, Messenger, WhatsApp de plataforma) conservan el AAD = id.
+ */
+export type OwnSecretKind = "token" | "secret" | "verify";
+export const ownSecretAad = (id: string, kind: OwnSecretKind) => `${id}:${kind}`;
+/** AAD del token de una fila según su modo. */
+export const tokenAad = (id: string, mode: string) => (mode === "own" ? ownSecretAad(id, "token") : id);
+
 export interface ChannelConnection {
   id: string;
   locationId: string;
@@ -149,8 +159,8 @@ export class ChannelConnectionService {
   async readTokenById(tenantId: string, id: string): Promise<string | null> {
     if (!this.key) return null;
     return withTenant(this.db, tenantId, async (tx) => {
-      const { rows } = await tx.query("SELECT id, token_enc FROM channel_connections WHERE id = $1", [id]);
-      return rows[0]?.token_enc ? decryptSecret(rows[0].token_enc, this.key!, rows[0].id) : null;
+      const { rows } = await tx.query("SELECT id, mode, token_enc FROM channel_connections WHERE id = $1", [id]);
+      return rows[0]?.token_enc ? decryptSecret(rows[0].token_enc, this.key!, tokenAad(rows[0].id, rows[0].mode)) : null;
     });
   }
 
@@ -160,7 +170,8 @@ export class ChannelConnectionService {
     const blob = encryptSecret(token, this.key, id);
     const { rowCount } = await withTenant(this.db, tenantId, (tx) =>
       tx.query(
-        "UPDATE channel_connections SET token_enc = $2, token_expires_at = $3, token_issued_at = $4, status = 'ok', last_error = NULL, updated_at = now() WHERE id = $1",
+        // solo filas del camino de siempre (AAD = id): una conexión propia de WhatsApp no se renueva por aquí
+        "UPDATE channel_connections SET token_enc = $2, token_expires_at = $3, token_issued_at = $4, status = 'ok', last_error = NULL, updated_at = now() WHERE id = $1 AND mode = 'platform'",
         [id, blob, expiresAt, issuedAt],
       ),
     );
@@ -220,10 +231,10 @@ export class ChannelConnectionService {
     if (!loc) return null;
     return withTenant(this.db, loc.tenant_id, async (tx) => {
       const r = await tx.query(
-        "SELECT id, token_enc FROM channel_connections WHERE provider = $1 AND external_account_id = $2 AND location_id = $3",
+        "SELECT id, mode, token_enc FROM channel_connections WHERE provider = $1 AND external_account_id = $2 AND location_id = $3",
         [provider, accountId, loc.location_id],
       );
-      return r.rows[0]?.token_enc ? decryptSecret(r.rows[0].token_enc, this.key!, r.rows[0].id) : null;
+      return r.rows[0]?.token_enc ? decryptSecret(r.rows[0].token_enc, this.key!, tokenAad(r.rows[0].id, r.rows[0].mode)) : null;
     });
   }
 }
@@ -236,11 +247,11 @@ export async function readConnectionToken(
   key?: string | Buffer | null,
 ): Promise<string | null> {
   if (!key) return null;
-  const { rows } = await tx.query("SELECT id, token_enc FROM channel_connections WHERE location_id = $1 AND provider = $2", [
+  const { rows } = await tx.query("SELECT id, mode, token_enc FROM channel_connections WHERE location_id = $1 AND provider = $2", [
     locationId,
     provider,
   ]);
-  return rows[0]?.token_enc ? decryptSecret(rows[0].token_enc, key, rows[0].id) : null;
+  return rows[0]?.token_enc ? decryptSecret(rows[0].token_enc, key, tokenAad(rows[0].id, rows[0].mode)) : null;
 }
 
 /**
