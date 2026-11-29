@@ -422,7 +422,7 @@ export async function listStaff(tx: Tx): Promise<Staff[]> {
   await assertNotStay(tx);
   const loc = await currentLocation(tx);
   const { rows } = await tx.query(
-    `SELECT r.id, r.name, r.is_active,
+    `SELECT r.id, r.name, r.is_active, r.capacity_max,
             (SELECT coalesce(array_agg(sr.service_id ORDER BY sr.service_id), '{}')
                FROM service_resources sr JOIN services s ON s.id = sr.service_id
               WHERE sr.resource_id = r.id AND s.location_id = $1) AS service_ids,
@@ -446,6 +446,7 @@ export async function listStaff(tx: Tx): Promise<Staff[]> {
       serviceIds: r.service_ids,
       locationIds: r.location_ids,
       schedule: own.length ? toSchedule(own) : null,
+      capacityMax: r.capacity_max,
     };
   });
 }
@@ -480,11 +481,11 @@ export async function createStaff(tx: Tx, input: StaffCreate): Promise<Staff> {
   // el sitio de origen: el elegido si atiende en él, si no el primero de su lista
   const home = locationIds.includes(loc.id) ? loc.id : locationIds[0];
   const { rows } = await tx.query(
-    `INSERT INTO resources (tenant_id, location_id, kind, name, is_active, sort_order)
-     VALUES (${CURRENT_TENANT}, $1, 'staff', $2, $3,
+    `INSERT INTO resources (tenant_id, location_id, kind, name, is_active, capacity_min, capacity_max, sort_order)
+     VALUES (${CURRENT_TENANT}, $1, 'staff', $2, $3, 1, $4,
              (SELECT coalesce(max(sort_order), 0) + 1 FROM resources WHERE kind = 'staff'))
      RETURNING id`,
-    [home, input.name, input.active],
+    [home, input.name, input.active, input.capacityMax],
   );
   await setStaffLocations(tx, rows[0].id, locationIds);
   await setStaffServices(tx, rows[0].id, loc.id, input.serviceIds);
@@ -497,6 +498,7 @@ export async function createStaff(tx: Tx, input: StaffCreate): Promise<Staff> {
  */
 export async function updateStaff(tx: Tx, id: string, patch: StaffPatch, now: Date): Promise<StaffPatchResult> {
   await assertNotStay(tx);
+  if (patch.capacityMax !== undefined) await assertBookingModel(tx, "staff");
   const loc = await currentLocation(tx);
   const current = await getStaff(tx, id);
   if (patch.locationIds) await checkLocations(tx, patch.locationIds);
@@ -508,12 +510,12 @@ export async function updateStaff(tx: Tx, id: string, patch: StaffPatch, now: Da
     }
   }
   if (patch.active === true && !current.active) await assertStaffLimit(tx);
-  if (patch.name !== undefined || patch.active !== undefined) {
-    await tx.query("UPDATE resources SET name = coalesce($2, name), is_active = coalesce($3, is_active) WHERE id = $1", [
-      id,
-      patch.name ?? null,
-      patch.active ?? null,
-    ]);
+  if (patch.name !== undefined || patch.active !== undefined || patch.capacityMax !== undefined) {
+    // capacity_max solo afecta a las citas nuevas: las reservas ya hechas no se revisan (la EXCLUDE no mira personas)
+    await tx.query(
+      "UPDATE resources SET name = coalesce($2, name), is_active = coalesce($3, is_active), capacity_max = coalesce($4, capacity_max) WHERE id = $1",
+      [id, patch.name ?? null, patch.active ?? null, patch.capacityMax ?? null],
+    );
   }
   if (patch.locationIds) await setStaffLocations(tx, id, patch.locationIds);
   if (patch.serviceIds) await setStaffServices(tx, id, loc.id, patch.serviceIds);

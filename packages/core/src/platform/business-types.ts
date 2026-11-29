@@ -195,8 +195,9 @@ export async function applyBusinessType(
   const resourceIds: string[] = [];
   if (kind === "staff") {
     const staff = await tx.query(
-      `INSERT INTO resources (tenant_id, location_id, kind, name, sort_order) VALUES ($1, $2, 'staff', $3, 1) RETURNING id`,
-      [tenantId, locationId, a.ownerName],
+      `INSERT INTO resources (tenant_id, location_id, kind, name, capacity_min, capacity_max, sort_order)
+       VALUES ($1, $2, 'staff', $3, 1, $4, 1) RETURNING id`,
+      [tenantId, locationId, a.ownerName, d.staffCapacityMax ?? 1],
     );
     resourceIds.push(staff.rows[0].id);
   } else {

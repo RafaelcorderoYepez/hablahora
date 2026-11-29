@@ -123,6 +123,7 @@ interface Draft {
   cancelCutoffMin: string;
   autoConfirm: boolean;
   maxPartySize: string;
+  staffCapacityMax: string;
   pacingMaxCovers: string;
   palette: string;
   agentEs: string;
@@ -187,6 +188,7 @@ function toDraft(bt: BusinessType | null): Draft {
     cancelCutoffMin: String(d?.policies.cancelCutoffMin ?? 120),
     autoConfirm: d?.policies.autoConfirm ?? true,
     maxPartySize: d?.policies.maxPartySize?.toString() ?? "",
+    staffCapacityMax: String(d?.staffCapacityMax ?? 1),
     pacingMaxCovers: d?.policies.pacingMaxCovers?.toString() ?? "",
     palette: d?.chat.palette ?? "pacifico",
     agentEs: bt?.agentInstructionsEs ?? "",
@@ -269,6 +271,8 @@ function toInput(f: Draft): unknown {
         hours: { weekdays: f.weekdays, start: f.start, end: f.end },
         policies,
         chat: { palette: f.palette },
+        // 1 es el valor por defecto: no se manda (un rubro sin el campo crea profesionales de a uno)
+        ...(model === "staff" && f.staffCapacityMax.trim() !== "1" ? { staffCapacityMax: int(f.staffCapacityMax) ?? Number.NaN } : {}),
         services: f.services.map((s) => ({
           name: s.name,
           nameEn: s.nameEn,
@@ -658,6 +662,11 @@ function TypeForm({ type, onDone }: { type: BusinessType | null; onDone: () => v
           <Field id="bt-cutoff" label={p.cancelCutoff}>
             <Input id="bt-cutoff" inputMode="numeric" value={f.cancelCutoffMin} onChange={(e) => set({ cancelCutoffMin: e.target.value })} />
           </Field>
+          {f.bookingModel === "staff" ? (
+            <Field id="bt-staffcap" label={p.staffCapacity} hint={p.staffCapacityHint}>
+              <Input id="bt-staffcap" inputMode="numeric" value={f.staffCapacityMax} onChange={(e) => set({ staffCapacityMax: e.target.value })} />
+            </Field>
+          ) : null}
           {table || stay ? (
             <>
               <Field id="bt-party" label={p.maxPartySize} hint={p.optionalHint}>

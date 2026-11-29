@@ -142,6 +142,10 @@ export const configEs = {
     notAtSite: (site: string) => `No atiende en ${site}. Marca ese sitio para darle servicios de ahí.`,
     sameAsSites: "El horario de cada sitio",
     ownScheduleHintSites: "Si no, trabaja el horario de cada sitio donde atiende. En cada sitio, nunca va más allá de su horario.",
+    capacity: "Personas que atiende a la vez",
+    capacityHint: "Cuántas personas caben en una misma cita con él o ella (por ejemplo, una pareja o una familia). Vale para las citas nuevas; las ya reservadas no cambian.",
+    capacityRange: "Entre 1 y 20 personas.",
+    capacityBadge: (n: number) => `Hasta ${n} personas`,
   },
   tables: {
     subtitle: "Las mesas del local, cuántas personas caben y qué servicios atienden.",
@@ -433,6 +437,10 @@ export const configEn: ConfigMessages = {
     notAtSite: (site: string) => `They don't work at ${site}. Tick that location to give them services there.`,
     sameAsSites: "Each location's hours",
     ownScheduleHintSites: "Otherwise they work each location's hours. At each location, never beyond its hours.",
+    capacity: "People per appointment",
+    capacityHint: "How many people fit in one appointment with them (for example, a couple or a family). It applies to new appointments; existing bookings don't change.",
+    capacityRange: "Between 1 and 20 people.",
+    capacityBadge: (n: number) => `Up to ${n} people`,
   },
   tables: {
     subtitle: "Your tables, how many people they seat and which services they take.",

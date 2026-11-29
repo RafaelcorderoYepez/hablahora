@@ -223,6 +223,8 @@ export const Staff = z.object({
   locationIds: z.array(Id),
   /** horario semanal propio, el mismo en todos sus sitios; null = el de cada sitio */
   schedule: WeeklySchedule.nullable(),
+  /** personas que atiende a la vez en una misma cita (1..20); el mínimo siempre es 1 */
+  capacityMax: z.number().int().min(1).max(20),
 });
 export type Staff = z.infer<typeof Staff>;
 
@@ -236,6 +238,8 @@ export const StaffCreate = z
     serviceIds: z.array(Id).max(200).default([]),
     /** sin indicar: el sitio elegido */
     locationIds: LocationIds.optional(),
+    /** personas por cita (solo con profesionales); 1 por defecto */
+    capacityMax: z.number().int().min(1).max(20).default(1),
   })
   .strict();
 export type StaffCreate = z.infer<typeof StaffCreate>;
@@ -247,6 +251,8 @@ export const StaffPatch = z
     /** reemplaza los servicios del sitio elegido (los de otros sitios no cambian) */
     serviceIds: z.array(Id).max(200),
     locationIds: LocationIds,
+    /** cambia solo las citas nuevas: las reservas ya hechas no se revisan */
+    capacityMax: z.number().int().min(1).max(20),
   })
   .partial()
   .strict();

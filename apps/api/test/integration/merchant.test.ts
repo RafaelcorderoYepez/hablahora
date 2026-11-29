@@ -341,6 +341,49 @@ describe("equipo", () => {
   });
 });
 
+describe("capacidad por profesional", () => {
+  it("el administrador fija cuántas personas atiende a la vez al crear y al editar; por defecto 1", async () => {
+    const v = await valeria();
+    const made = await send(v, "POST", "/api/merchant/staff", { name: "Grupo", capacityMax: 4 });
+    expect(made.statusCode).toBe(201);
+    const grupo = Staff.parse(made.json());
+    expect(grupo.capacityMax).toBe(4);
+    const row = await admin.query("SELECT capacity_min, capacity_max FROM resources WHERE id = $1", [grupo.id]);
+    expect(row.rows[0]).toEqual({ capacity_min: 1, capacity_max: 4 });
+    expect(Staff.parse((await send(v, "POST", "/api/merchant/staff", { name: "Solo" })).json()).capacityMax).toBe(1);
+
+    const edited = await send(v, "PATCH", `/api/merchant/staff/${grupo.id}`, { capacityMax: 6 });
+    expect(StaffPatchResult.parse(edited.json()).capacityMax).toBe(6);
+    // un cambio que no toca la capacidad la conserva
+    expect(StaffPatchResult.parse((await send(v, "PATCH", `/api/merchant/staff/${grupo.id}`, { name: "Grupo 2" })).json()).capacityMax).toBe(6);
+    const listed = Staff.array().parse((await v.get("/api/merchant/staff")).json());
+    expect(listed.find((m) => m.id === grupo.id)?.capacityMax).toBe(6);
+    expect(listed.find((m) => m.id === AURORA.staff.camila)?.capacityMax).toBe(1);
+  });
+
+  it("valida el rango (1 a 20), no deja cambiar el mínimo y solo escribe el administrador", async () => {
+    const v = await valeria();
+    for (const n of [0, 21, 2.5]) {
+      expect((await send(v, "POST", "/api/merchant/staff", { name: "X", capacityMax: n })).statusCode).toBe(400);
+      expect((await send(v, "PATCH", `/api/merchant/staff/${AURORA.staff.camila}`, { capacityMax: n })).statusCode).toBe(400);
+    }
+    expect((await send(v, "PATCH", `/api/merchant/staff/${AURORA.staff.camila}`, { capacityMin: 2 })).statusCode).toBe(400);
+    const camila = await as(AURORA_USERS.camila.email);
+    expect((await send(camila, "PATCH", `/api/merchant/staff/${AURORA.staff.camila}`, { capacityMax: 4 })).statusCode).toBe(403);
+    expect((await admin.query("SELECT capacity_max FROM resources WHERE id = $1", [AURORA.staff.camila])).rows[0].capacity_max).toBe(1);
+  });
+
+  it("bajar la capacidad no toca las reservas ya hechas", async () => {
+    const v = await valeria();
+    await send(v, "PATCH", `/api/merchant/staff/${AURORA.staff.camila}`, { capacityMax: 4 });
+    await book(AURORA.services.manicure, WED, "10:00");
+    const res = await send(v, "PATCH", `/api/merchant/staff/${AURORA.staff.camila}`, { capacityMax: 1 });
+    expect(res.statusCode).toBe(200);
+    const status = await admin.query("SELECT status FROM bookings WHERE tenant_id = $1", [AURORA.tenant]);
+    expect(status.rows).toEqual([{ status: "confirmed" }]);
+  });
+});
+
 describe("horario, cierres y políticas", () => {
   it("el horario del local se reemplaza entero y limita a todos", async () => {
     const v = await valeria();

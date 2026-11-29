@@ -272,8 +272,51 @@ describe("equipo", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
     expect(await screen.findByText("Tiene 2 reservas futuras: siguen en pie.")).toBeTruthy();
     expect(screen.getByText("Estos servicios quedaron sin nadie que los haga: Corte de hombre.")).toBeTruthy();
-    expect(sent("PATCH", "/api/merchant/staff/s-diego")[0].body).toEqual({ name: "Diego", active: false, serviceIds: ["svc-hombre"] });
+    expect(sent("PATCH", "/api/merchant/staff/s-diego")[0].body).toEqual({ name: "Diego", active: false, serviceIds: ["svc-hombre"], capacityMax: 1 });
     expect(sent("PUT", "/api/merchant/staff/s-diego/schedule")[0].body).toEqual({ schedule: null });
+  });
+});
+
+describe("equipo: personas por cita", () => {
+  it("el administrador fija cuántas personas atiende a la vez al editar y al crear; valida 1 a 20", async () => {
+    api({
+      "PATCH /api/merchant/staff/s-diego": (b) => ({ ...STAFF[1], ...b, futureBookings: 0, servicesWithoutStaff: [] }),
+      "PUT /api/merchant/staff/s-diego/schedule": (b) => ({ ...STAFF[1], schedule: b.schedule }),
+      "POST /api/merchant/staff": (b) => json({ ...STAFF[0], ...b, id: "s-nuevo" }, 201),
+      "PUT /api/merchant/staff/s-nuevo/schedule": (b) => ({ ...STAFF[0], schedule: b.schedule }),
+    });
+    renderAt("/equipo");
+    const diego = (await screen.findByText("Diego")).closest("li")!;
+    expect(within(diego).queryByText(/Hasta \d+ personas/)).toBeNull();
+    fireEvent.click(within(diego).getByRole("button", { name: "Editar" }));
+    let dialog = await screen.findByRole("dialog");
+    const field = within(dialog).getByLabelText("Personas que atiende a la vez") as HTMLInputElement;
+    expect(field.value).toBe("1");
+    fireEvent.change(field, { target: { value: "21" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    expect(await within(dialog).findByText("Entre 1 y 20 personas.")).toBeTruthy();
+    expect(sent("PATCH", "/api/merchant/staff/s-diego")).toHaveLength(0);
+    fireEvent.change(field, { target: { value: "4" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(sent("PATCH", "/api/merchant/staff/s-diego")).toHaveLength(1));
+    expect(sent("PATCH", "/api/merchant/staff/s-diego")[0].body).toMatchObject({ capacityMax: 4 });
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Nuevo profesional" }));
+    dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Nombre"), { target: { value: "Rosa" } });
+    fireEvent.change(within(dialog).getByLabelText("Personas que atiende a la vez"), { target: { value: "3" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(sent("POST", "/api/merchant/staff")).toHaveLength(1));
+    expect(sent("POST", "/api/merchant/staff")[0].body).toMatchObject({ name: "Rosa", capacityMax: 3 });
+  });
+
+  it("el staff ve el campo bloqueado", async () => {
+    api({}, ME_STAFF);
+    renderAt("/equipo");
+    fireEvent.click(within((await screen.findByText("Diego")).closest("li")!).getByRole("button", { name: "Abrir" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByLabelText("Personas que atiende a la vez").matches(":disabled")).toBe(true);
   });
 });
 

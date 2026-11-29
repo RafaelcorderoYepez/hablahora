@@ -58,6 +58,7 @@ export function StaffPage() {
                         </p>
                       ) : null}
                       <p className="text-sm text-muted">{names.length ? names.join(", ") : c.noServices}</p>
+                      {m.capacityMax > 1 ? <p className="text-sm text-muted">{c.capacityBadge(m.capacityMax)}</p> : null}
                       <p className="text-sm text-muted">
                         {m.schedule ? summarize(m.schedule, t.cfg.daysShort) : multi ? c.sameAsSites : c.sameAsBusiness}
                       </p>
@@ -103,11 +104,13 @@ function StaffForm({ member, services, onDone }: { member: Staff | null; service
   // horario propio: el que tenía, o arranca desde el del local
   const [days, setDays] = useState<DayHours[]>(toDays(member?.schedule ?? businessHours));
   const [nameError, setNameError] = useState<string | null>(null);
+  const [capacity, setCapacity] = useState(String(member?.capacityMax ?? 1));
+  const [capacityError, setCapacityError] = useState<string | null>(null);
 
   const save = useSave({
     mutation: async () => {
       // fuera del sitio elegido no hace servicios de él
-      const body = { name: name.trim(), active, serviceIds: atCurrent ? serviceIds : [], ...(multi ? { locationIds } : {}) };
+      const body = { name: name.trim(), active, serviceIds: atCurrent ? serviceIds : [], capacityMax: Number(capacity), ...(multi ? { locationIds } : {}) };
       const saved = member
         ? await write<StaffPatchResult>("PATCH", `/api/merchant/staff/${member.id}`, body)
         : await write<Staff>("POST", "/api/merchant/staff", body);
@@ -123,6 +126,8 @@ function StaffForm({ member, services, onDone }: { member: Staff | null; service
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return setNameError(c.nameRequired);
+    if (!/^\d{1,2}$/.test(capacity.trim()) || Number(capacity) < 1 || Number(capacity) > 20) return setCapacityError(c.capacityRange);
+    setCapacityError(null);
     if (multi && locationIds.length === 0) return toast.error(c.sitesRequired);
     if (own && scheduleHasErrors(days)) return;
     setNameError(null);
@@ -145,6 +150,9 @@ function StaffForm({ member, services, onDone }: { member: Staff | null; service
       <fieldset disabled={!canEdit} className="flex flex-col gap-5">
         <Field id="staff-name" label={c.name} error={nameError ?? undefined}>
           <Input id="staff-name" value={name} aria-invalid={!!nameError} onChange={(e) => setName(e.target.value)} />
+        </Field>
+        <Field id="staff-capacity" label={c.capacity} hint={c.capacityHint} error={capacityError ?? undefined}>
+          <Input id="staff-capacity" inputMode="numeric" value={capacity} aria-invalid={!!capacityError} onChange={(e) => setCapacity(e.target.value)} />
         </Field>
         {multi ? (
           <fieldset className="flex flex-col gap-2">

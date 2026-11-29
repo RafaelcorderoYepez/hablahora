@@ -123,6 +123,36 @@ describe("plataforma: módulo Inventario de vehículos", () => {
     expect(sent("PUT", `/api/platform/business-types/${AUTO_T}`)[0]!.body.modules).toEqual(["booking", "vehicles"]);
   }, 30_000);
 
+  it("el rubro con profesionales edita la capacidad por profesional; en inglés y sin ese dato manda 1 como ausente", async () => {
+    const { staff: _junk, ...cleanDefaults } = TYPE.defaults;
+    const withCap = { ...TYPE, defaults: { ...cleanDefaults, staffCapacityMax: 4 } };
+    api({
+      "GET /api/platform/business-types": () => [withCap],
+      [`PUT /api/platform/business-types/${AUTO_T}`]: (body) => json({ ...withCap, ...body }),
+    });
+    renderAt("/plataforma/rubros");
+    fireEvent.click(await screen.findByRole("button", { name: "Editar" }, SLOW));
+    const dialog = await screen.findByRole("dialog", {}, SLOW);
+    const field = within(dialog).getByLabelText("Capacidad por profesional") as HTMLInputElement;
+    expect(field.value).toBe("4");
+    // con otro modelo el campo no existe
+    fireEvent.change(within(dialog).getByLabelText("Modelo de reserva"), { target: { value: "table" } });
+    expect(within(dialog).queryByLabelText("Capacidad por profesional")).toBeNull();
+    fireEvent.change(within(dialog).getByLabelText("Modelo de reserva"), { target: { value: "staff" } });
+    fireEvent.change(within(dialog).getByLabelText("Capacidad por profesional"), { target: { value: "6" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    expect(await screen.findByText("Rubro guardado.", {}, SLOW)).toBeTruthy();
+    expect(sent("PUT", `/api/platform/business-types/${AUTO_T}`)[0]!.body.defaults.staffCapacityMax).toBe(6);
+  }, 30_000);
+
+  it("la capacidad por profesional en inglés", async () => {
+    api({}, { ...ME_PLATFORM, user: { ...ME_PLATFORM.user, locale: "en" } });
+    renderAt("/plataforma/rubros");
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }, SLOW));
+    const dialog = await screen.findByRole("dialog", {}, SLOW);
+    expect((within(dialog).getByLabelText("Capacity per professional") as HTMLInputElement).value).toBe("1");
+  }, 30_000);
+
   it("en inglés se llama Vehicle inventory", async () => {
     api({}, { ...ME_PLATFORM, user: { ...ME_PLATFORM.user, locale: "en" } });
     renderAt("/plataforma/negocios");

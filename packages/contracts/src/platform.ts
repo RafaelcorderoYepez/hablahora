@@ -132,6 +132,8 @@ export const BusinessTypeDefaults = z
       pacingMaxCovers: PoliciesBase.shape.pacingMaxCovers.optional(),
     }),
     chat: z.object({ palette: PaletteId.exclude(["custom"]) }).strict(),
+    /** solo profesionales: cuántas personas atiende a la vez cada profesional (por defecto 1) */
+    staffCapacityMax: z.number().int().min(1).max(20).optional(),
     /** staff y mesas */
     services: z.array(TypeService).max(30).optional(),
     tables: z.array(TypeTable).max(100).optional(),
@@ -166,6 +168,9 @@ export function validateDefaultsForModel(
   const issues: { path: (string | number)[]; message: string }[] = [];
   const bad = (key: keyof BusinessTypeDefaults, message: string) => issues.push({ path: ["defaults", key], message });
   const tables = d.tables ?? [];
+  if (d.staffCapacityMax !== undefined && model !== "staff") {
+    bad("staffCapacityMax", "Solo los rubros con profesionales llevan capacidad por profesional");
+  }
   if (model === "stay") {
     if (!d.stay) bad("stay", "Indica las horas de entrada y salida");
     if (!d.roomTypes?.length) bad("roomTypes", "Agrega al menos un tipo de habitación");

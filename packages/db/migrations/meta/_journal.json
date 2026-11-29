@@ -218,6 +218,13 @@
       "when": 1795968584980,
       "tag": "0030_automotora",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1795980377214,
+      "tag": "0031_capacidad-asesor",
+      "breakpoints": true
     }
   ]
 }

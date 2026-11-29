@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_CSV_ROWS, MAX_VEHICLES_PER_TENANT, VEHICLE_TRANSITIONS, VEHICLE_STATUSES, BusinessTypeInput, PlatformModules, type VehicleInput } from "@hablahora/contracts";
-import { createBusinessRecords, MerchantError, platform, VehicleService, withPlatformWrite } from "../../src/index.js";
+import { BookingService, createBusinessRecords, MerchantError, platform, VehicleService, withPlatformWrite } from "../../src/index.js";
 import { CsvError } from "../../src/vehicles/index.js";
 import { ADMIN_URL, APP_URL } from "../../../../test/support/global-setup.js";
 
@@ -98,6 +98,34 @@ describe("rubro y módulo", () => {
     const type = (await platform.listBusinessTypes(admin)).find((x) => x.key === "automotora")!;
     expect(type.agentInstructionsEs).toMatch(/financiamiento/);
     expect(type.agentInstructionsEn).toMatch(/financing/);
+  });
+
+  it("el asesor del rubro automotora atiende grupos (capacidad 4); un rubro sin capacidad queda en 1", async () => {
+    const biz = await newBusiness({ vehicles: false, enabled: false });
+    const [r] = await q("SELECT capacity_min, capacity_max FROM resources WHERE tenant_id = $1 AND kind = 'staff'", [biz.tenantId]);
+    expect(r).toEqual({ capacity_min: 1, capacity_max: 4 });
+    const [{ defaults }] = await q("SELECT defaults FROM business_types WHERE key = 'automotora'");
+    expect(defaults.staffCapacityMax).toBe(4);
+    // un rubro con profesionales que no define capacidad sigue creando asesores de a uno
+    const salon = await q("SELECT id FROM business_types WHERE booking_model = 'staff' AND NOT (defaults ? 'staffCapacityMax') LIMIT 1");
+    const other = await createBusinessRecords(admin, {
+      name: "Sin cap", country: "CL", timezone: "America/Santiago", locale: "es",
+      slug: `sc-${randomUUID().slice(0, 8)}`, organizationId: randomUUID(), businessTypeId: salon[0].id,
+    });
+    tenants.push(other.tenantId);
+    expect((await q("SELECT capacity_max FROM resources WHERE tenant_id = $1 AND kind = 'staff'", [other.tenantId]))[0].capacity_max).toBe(1);
+  });
+
+  it("con capacidad 4 una pareja ve horarios para la visita; con capacidad 1 el motor responde party_too_large", async () => {
+    const biz = await newBusiness({ vehicles: false, enabled: false });
+    const bookings = new BookingService(app, () => now);
+    const [{ id: serviceId }] = await q("SELECT id FROM services WHERE tenant_id = $1 AND name = 'Visita con un asesor'", [biz.tenantId]);
+    const ctx = { tenantId: biz.tenantId, locationId: biz.locationId, verifiedPhone: "+56911112222", channel: "whatsapp" as const };
+    const date = "2026-11-27";
+    const withGroup = await bookings.checkAvailability(ctx, { serviceId, date, partySize: 2 });
+    expect(withGroup.slots.length).toBeGreaterThan(0);
+    await admin.query("UPDATE resources SET capacity_max = 1 WHERE tenant_id = $1 AND kind = 'staff'", [biz.tenantId]);
+    expect(await bookings.checkAvailability(ctx, { serviceId, date, partySize: 2 })).toMatchObject({ slots: [], reason: "party_too_large" });
   });
 
   it("la plataforma acepta 'vehicles' en rubros y negocios; la base lo exige", async () => {
