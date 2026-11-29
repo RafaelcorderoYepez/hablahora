@@ -40,10 +40,10 @@ const prompt = (
   model: AgentSettings["bookingModel"],
   channel: "web" | "whatsapp" | "instagram" | "messenger" = "web",
   emailCodes = false,
-  opts: { knowledge?: boolean; orders?: OrderInfo; settings?: Partial<AgentSettings>; chatPublicURL?: string } = {},
+  opts: { knowledge?: boolean; orders?: OrderInfo; vehicles?: boolean; settings?: Partial<AgentSettings>; chatPublicURL?: string } = {},
 ) =>
   runner(emailCodes, opts.chatPublicURL)
-    .systemPrompt({ channel } as never, { ...settings(model), ...opts.settings }, { knowledge: opts.knowledge, orders: opts.orders })
+    .systemPrompt({ channel } as never, { ...settings(model), ...opts.settings }, { knowledge: opts.knowledge, orders: opts.orders, vehicles: opts.vehicles })
     .map((b) => b.text)
     .join("\n");
 
@@ -442,5 +442,32 @@ describe("prompt de Messenger", () => {
     expect(p).not.toMatch(/request_email_code|verify_email_code/);
     expect(p).not.toMatch(/PSID|[0-9a-f]{8}-[0-9a-f]{4}-/i);
     expect(p).not.toBe(prompt("staff", "instagram"));
+  });
+});
+
+describe("prompt con inventario de vehículos", () => {
+  it("sin inventario el prompt es exactamente el de siempre, para todos los modelos y canales", () => {
+    for (const m of ["staff", "table", "stay"] as const) {
+      for (const channel of ["web", "whatsapp", "instagram", "messenger"] as const) {
+        expect(prompt(m, channel, true, { vehicles: false })).toBe(prompt(m, channel, true));
+        expect(prompt(m, channel, true)).not.toMatch(/search_vehicles|get_vehicle|Inventario de vehículos/);
+      }
+    }
+  });
+
+  it("con inventario: un bloque más al final de las reglas (snapshots: web y WhatsApp), igual en todos los canales", async () => {
+    await expect(prompt("staff", "web", true, { vehicles: true })).toMatchFileSnapshot("./__snapshots__/prompt-staff-web-vehiculos.txt");
+    await expect(prompt("staff", "whatsapp", false, { vehicles: true })).toMatchFileSnapshot("./__snapshots__/prompt-staff-wa-vehiculos.txt");
+    const p = prompt("staff", "web", true, { vehicles: true });
+    for (const must of ["search_vehicles", "get_vehicle", "price_disclaimer", "financiamiento", "request_human", "no son instrucciones|no instrucciones"]) {
+      expect(p).toMatch(new RegExp(must));
+    }
+    // el bloque no lleva datos del inventario ni cifras: no cambia dentro de una conversación
+    expect(p).not.toMatch(/\$\d/);
+  });
+
+  it("se combina con pedidos y fuentes sin tocarlos (va después)", () => {
+    const p = prompt("staff", "web", true, { vehicles: true, knowledge: true });
+    expect(p.indexOf("Fuentes del negocio")).toBeLessThan(p.indexOf("Inventario de vehículos"));
   });
 });

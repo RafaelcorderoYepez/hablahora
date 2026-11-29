@@ -13,6 +13,7 @@ import {
   KnowledgeService,
   LogEmailSender,
   OrderService,
+  VehicleService,
   organizationLocale,
   PostmarkEmailSender,
   whatsappAccessToken,
@@ -91,6 +92,8 @@ const notifyHandoff = handoffNotifier({ db, authDb, email, consoleURL, log });
 const bookings = new BookingService(db, undefined, bookingNotifier({ db, authDb, email, consoleURL, log }));
 // pedidos: aviso por correo a los administradores (pedido nuevo) y al cliente (listo o cancelado)
 const orders = new OrderService({ db, onChange: orderNotifier({ db, authDb, email, consoleURL, log }) });
+// inventario de vehículos (automotora): lo consulta el agente
+const vehicles = new VehicleService({ db });
 // Google Calendar: solo existe con las tres variables (config.ts); el secreto y la clave nunca van al log
 const google = config.google.enabled
   ? createGoogle({
@@ -168,6 +171,7 @@ const runner = new AgentRunner({
   llm,
   knowledge,
   orders,
+  vehicles,
   chatPublicURL,
   // el de la plataforma o el del negocio, si los fijaron desde la consola del owner, tienen prioridad
   model: serverModel,
