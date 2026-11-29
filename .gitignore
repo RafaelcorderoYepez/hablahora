@@ -11,3 +11,6 @@ playwright-report/
 
 # configuración local del editor
 .vscode/
+
+# credenciales de usuarios de prueba (solo locales)
+credenciales-prueba.local.md
