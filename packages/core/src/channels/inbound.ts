@@ -6,6 +6,7 @@ import { KeyedQueue } from "../util/keyed-queue.js";
 import type { ChannelAccount, ChannelAdapter, ChannelInboundMessage } from "./adapter.js";
 import type { ChannelConnectionService } from "./connections.js";
 import { channelText, type ChannelTextKey } from "./messages.js";
+import { recordChatOptIn, recordOptOut, recordReOptIn, whatsappConsentCommand } from "./whatsapp-consent.js";
 import { DEFAULT_CONNECTION_CAP, DEFAULT_NOTICE_INTERVAL_MS, DEFAULT_SENDER_RATE_LIMIT, NoticeThrottle, SenderRateLimiter } from "./rate-limit.js";
 
 /**
@@ -40,7 +41,9 @@ type Outcome =
   | { kind: "duplicate" }
   | { kind: "dropped" }
   | { kind: "blocked"; text: ChannelTextKey; locale: string; notify: boolean }
-  | { kind: "ok"; conv: ConversationRow; locale: string; warn?: { month: string; used: number; limit: number } };
+  | { kind: "ok"; conv: ConversationRow; locale: string; warn?: { month: string; used: number; limit: number } }
+  // "BAJA" / "STOP" / "ALTA" / "START" por WhatsApp: se resuelve aquí, con un texto fijo y sin pasar por el modelo
+  | { kind: "command"; conv: ConversationRow; reply: string };
 
 /**
  * Pipeline de entrada común a todos los canales de mensajería:
@@ -154,6 +157,20 @@ export class ChannelInbound {
         profileName: msg.senderName,
         now,
       });
+      // Consentimiento para los avisos por plantilla (solo WhatsApp: el cliente trae su teléfono). Quien escribe acepta recibirlos,
+      // salvo que ya se haya dado de baja; "BAJA"/"STOP" lo retira y "ALTA"/"START" lo devuelve, siempre con un texto fijo.
+      if (provider === "whatsapp") {
+        const command = msg.kind === "text" ? whatsappConsentCommand(msg.text) : null;
+        if (command === "optout") await recordOptOut(tx, tenantId, msg.senderId, now);
+        else if (command === "optin") await recordReOptIn(tx, tenantId, msg.senderId, now);
+        else await recordChatOptIn(tx, msg.senderId, now);
+        if (command) {
+          const reply = channelText(command, conv.locale ?? locale);
+          await appendMessage(tx, conv, { role: "user", content: msg.text! }, "customer", msg.providerMessageId);
+          await appendMessage(tx, conv, { role: "assistant", content: reply }, "agent");
+          return { kind: "command", conv, reply };
+        }
+      }
       const warn =
         !existing && limit != null && used + 1 >= Math.ceil(limit * USAGE_WARNING_RATIO)
           ? { month: monthKey(now, timezone), used: used + 1, limit }
@@ -166,6 +183,11 @@ export class ChannelInbound {
       // los avisos fijos de límite y de no disponible, una vez por cliente cada 24 h (el aviso de "rate" ya sale una vez por exceso)
       const once = outcome.text === "rate" || this.notices.shouldSend(`${provider}:${locationId}:${msg.senderId}:${outcome.text}`, now.getTime());
       if (outcome.notify && once) await this.sendParts(adapter, await account(), msg.senderId, channelText(outcome.text, outcome.locale));
+      return;
+    }
+    if (outcome.kind === "command") {
+      const { conv, reply } = outcome;
+      await this.queue.run(conv.id, async () => this.sendParts(adapter, await account(), msg.senderId, reply));
       return;
     }
     const { conv, locale } = outcome;

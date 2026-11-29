@@ -289,11 +289,16 @@ export async function upsertVerifiedCustomer(
   name?: string,
 ): Promise<string> {
   const { rows } = await tx.query(
-    `INSERT INTO customers (tenant_id, phone_e164, name, verified_via)
-     VALUES ($1, $2, $3, $4)
+    `INSERT INTO customers (tenant_id, phone_e164, name, verified_via, whatsapp_optin_at, whatsapp_optin_source)
+     VALUES ($1, $2, $3, $4, CASE WHEN $4 = 'whatsapp' THEN now() END, CASE WHEN $4 = 'whatsapp' THEN 'whatsapp_chat' END)
      ON CONFLICT (tenant_id, phone_e164) WHERE verified_via IS NOT NULL
-       -- el nombre solo completa un cliente sin nombre: uno distinto es de otra persona (la reserva lo guarda)
-       DO UPDATE SET name = coalesce(customers.name, EXCLUDED.name)
+       -- el nombre solo completa un cliente sin nombre: uno distinto es de otra persona (la reserva lo guarda).
+       -- Quien escribe por WhatsApp acepta los avisos por ese canal, salvo que ya se haya dado de baja (solo "ALTA" lo revierte)
+       DO UPDATE SET name = coalesce(customers.name, EXCLUDED.name),
+                     whatsapp_optin_at = CASE WHEN customers.whatsapp_optin_at IS NULL AND customers.whatsapp_optout_at IS NULL
+                                              THEN EXCLUDED.whatsapp_optin_at ELSE customers.whatsapp_optin_at END,
+                     whatsapp_optin_source = CASE WHEN customers.whatsapp_optin_at IS NULL AND customers.whatsapp_optout_at IS NULL
+                                                  THEN EXCLUDED.whatsapp_optin_source ELSE customers.whatsapp_optin_source END
      RETURNING id`,
     [tenantId, phone, name ?? null, verifiedVia],
   );

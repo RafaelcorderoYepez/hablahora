@@ -2,6 +2,8 @@ import type { FastifyInstance } from "fastify";
 import {
   WHATSAPP_WEBHOOK_PATH,
   WhatsAppAdapter,
+  parseStatuses,
+  type WhatsAppReminderService,
   type BackgroundTasks,
   type ChannelInbound,
   type WhatsAppConnectionService,
@@ -17,6 +19,8 @@ export interface WhatsAppConnectionWebhookOptions {
   /** emisor de la Graph API (envía con el token de la conexión que le pasa el pipeline) */
   sender: WhatsAppSender;
   background: BackgroundTasks;
+  /** estados de entrega de los avisos por plantilla de esta conexión; sin él, los estados se ignoran */
+  reminders?: Pick<WhatsAppReminderService, "applyStatuses">;
   log?: { warn(message: string): void };
 }
 
@@ -61,6 +65,23 @@ export function whatsappConnectionWebhookRoutes(app: FastifyInstance, opts: What
       opts.background.track(
         opts.pipeline.process(adapter, msg, pinned).catch((err) => app.log.error({ err, provider: "whatsapp", mid: msg.providerMessageId }, "inbound falló")),
       );
+    }
+    // estados de entrega (sent, delivered, read, failed) de los avisos por plantilla: no son mensajes del cliente (no crean
+    // conversaciones ni cuentan para ninguna compuerta) y solo se toman los del número de ESTA conexión
+    if (opts.reminders) {
+      let statuses: ReturnType<typeof parseStatuses> = [];
+      try {
+        statuses = parseStatuses(JSON.parse(raw.toString("utf8")));
+      } catch {
+        // cuerpo firmado pero ilegible: se ignora
+      }
+      if (statuses.length) {
+        opts.background.track(
+          opts.reminders
+            .applyStatuses(conn.tenantId, conn.locationId, conn.phoneNumberId, statuses)
+            .catch((err) => app.log.error({ err: err instanceof Error ? err.name : "error", provider: "whatsapp" }, "estados de entrega fallaron")),
+        );
+      }
     }
     return reply.code(200).send();
   });

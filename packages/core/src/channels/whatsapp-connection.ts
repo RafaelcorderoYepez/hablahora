@@ -74,6 +74,25 @@ export interface WhatsAppGraph {
   wabaHasPhone(wabaId: string, phoneNumberId: string, token: string): Promise<boolean>;
 }
 
+/** Una plantilla de la cuenta de WhatsApp Business tal como la reporta Meta. */
+export interface WhatsAppTemplateInfo {
+  name: string;
+  /** código de idioma (es, es_CL, en_US...) */
+  language: string;
+  /** APPROVED, PENDING, REJECTED, PAUSED, DISABLED... (en mayúsculas, tal como lo manda Meta) */
+  status: string;
+  category: string | null;
+}
+
+/** Lo que el servicio de recordatorios necesita de Meta para comprobar plantillas (inyectable en los tests). */
+export interface WhatsAppTemplateGraph {
+  /**
+   * `GET {base}/{versión}/{waba-id}/message_templates?name=<nombre>&fields=name,status,language,category`
+   * (verificar contra la documentación vigente de Meta). Devuelve todas las versiones por idioma del nombre pedido.
+   */
+  templates(wabaId: string, name: string, token: string): Promise<WhatsAppTemplateInfo[]>;
+}
+
 export interface WhatsAppGraphClientOptions {
   graphVersion?: string;
   /** por defecto graph.facebook.com; solo se cambia en tests (config.ts lo bloquea en un entorno desplegado) */
@@ -84,7 +103,7 @@ export interface WhatsAppGraphClientOptions {
 
 const str = (v: unknown, max: number): string | null => (typeof v === "string" && v ? v.slice(0, max) : null);
 
-export class WhatsAppGraphClient implements WhatsAppGraph {
+export class WhatsAppGraphClient implements WhatsAppGraph, WhatsAppTemplateGraph {
   private version: string;
   private base: string;
   private timeoutMs: number;
@@ -119,6 +138,22 @@ export class WhatsAppGraphClient implements WhatsAppGraph {
       after = next;
     }
     return false;
+  }
+
+  async templates(wabaId: string, name: string, token: string): Promise<WhatsAppTemplateInfo[]> {
+    const u = new URL(`${this.base}/${this.version}/${encodeURIComponent(wabaId)}/message_templates`);
+    u.searchParams.set("name", name);
+    u.searchParams.set("fields", "name,status,language,category");
+    u.searchParams.set("limit", "50");
+    const json = asRecord(await this.get(u.toString(), token));
+    const data = Array.isArray(json?.data) ? json!.data : [];
+    const out: WhatsAppTemplateInfo[] = [];
+    for (const d of data) {
+      const t = asRecord(d);
+      if (!t || typeof t.name !== "string" || typeof t.status !== "string" || typeof t.language !== "string") continue;
+      out.push({ name: t.name.slice(0, 512), status: t.status.toUpperCase().slice(0, 40), language: t.language.slice(0, 20), category: str(t.category, 40) });
+    }
+    return out;
   }
 
   private async get(url: string, token: string): Promise<unknown> {

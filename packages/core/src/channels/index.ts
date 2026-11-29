@@ -27,3 +27,5 @@ export * from "./instagram-connect.js";
 export * from "./messenger-account.js";
 export * from "./messenger-connect.js";
 export * from "./whatsapp-connection.js";
+export * from "./whatsapp-reminders.js";
+export * from "./whatsapp-consent.js";

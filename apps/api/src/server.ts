@@ -11,6 +11,7 @@ import {
   type OrderService,
   type WebChatProcessor,
   type WhatsAppConnectionService,
+  type WhatsAppReminderService,
   type WhatsAppSender,
 } from "@hablahora/core";
 import type pg from "pg";
@@ -34,6 +35,8 @@ export interface ServerOptions {
     processor: InboundProcessor;
     appSecret: string; // App Secret de la app de Meta (firma de webhooks)
     verifyToken: string; // el que configuras en el panel de Meta al suscribir el webhook
+    /** estados de entrega de los avisos por plantilla (solo sitios sin conexión propia); sin él, los estados se ignoran */
+    reminders?: Pick<WhatsAppReminderService, "applyStatusesForAccount">;
   };
   /**
    * WhatsApp por sitio (cuenta propia de cada negocio): si no se indica, el webhook /api/webhooks/whatsapp/:clave no existe.
@@ -43,6 +46,8 @@ export interface ServerOptions {
     connections: WhatsAppConnectionService;
     pipeline: ChannelInbound;
     sender: WhatsAppSender;
+    /** estados de entrega de los avisos por plantilla de esta conexión; sin él, los estados se ignoran */
+    reminders?: Pick<WhatsAppReminderService, "applyStatuses">;
   };
   /** Instagram (mensajes directos): si no se indica, el webhook /api/webhooks/instagram no existe. */
   instagram?: {

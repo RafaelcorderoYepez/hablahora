@@ -30,6 +30,7 @@ import { startKnowledgeJob } from "./knowledge-jobs.js";
 import { createInstagram, createInstagramConnect } from "./instagram-setup.js";
 import { createMessenger, createMessengerConnect } from "./messenger-setup.js";
 import { createWhatsAppOwn } from "./whatsapp-setup.js";
+import { dbWhatsAppDue, startWhatsAppJob } from "./whatsapp-jobs.js";
 import { dbChannelDue, startChannelJob } from "./channel-jobs.js";
 import { initMonitoring } from "./monitoring.js";
 import { orderNotifier } from "./order-notify.js";
@@ -266,8 +267,8 @@ const messengerConnect =
 const activeAdapters = [...(wa ? [wa.processor.adapter] : whatsappOwn ? [whatsappOwn.adapter] : []), ...(instagram ? [instagram.adapter] : []), ...(messenger ? [messenger.adapter] : [])];
 const channels = activeAdapters.length ? new ChannelDelivery(activeAdapters, config.integrationsKey) : undefined;
 const { app, background } = buildServer({
-  whatsapp: wa ? { processor: wa.processor, appSecret: wa.appSecret, verifyToken: wa.verifyToken } : undefined,
-  whatsappOwn: whatsappOwn ? { connections: whatsappOwn.service, pipeline: whatsappOwn.pipeline, sender: whatsappOwn.sender } : undefined,
+  whatsapp: wa ? { processor: wa.processor, appSecret: wa.appSecret, verifyToken: wa.verifyToken, reminders: whatsappOwn?.reminders } : undefined,
+  whatsappOwn: whatsappOwn ? { connections: whatsappOwn.service, pipeline: whatsappOwn.pipeline, sender: whatsappOwn.sender, reminders: whatsappOwn.reminders } : undefined,
   instagram,
   messenger,
   webChat: new WebChatProcessor({
@@ -323,6 +324,11 @@ const calendarJob = google
   ? startCalendarJob({ intervalMs: config.google.enabled ? config.google.tickMs : undefined, sync: google.sync, ...dbCalendarDue(db), log: { error: (err, message) => app.log.error({ err }, message) }, background })
   : null;
 
+// WhatsApp por sitio: cada minuto reconcilia los recordatorios y avisos por plantilla (solo si el WhatsApp propio está habilitado).
+const whatsappJob = whatsappOwn
+  ? startWhatsAppJob({ intervalMs: config.whatsappOwn?.tickMs, reminders: whatsappOwn.reminders, ...dbWhatsAppDue(db), log: { error: (err, message) => app.log.error({ err }, message) }, background })
+  : null;
+
 // Instagram: cada pocas horas renueva los tokens que vencen pronto (solo si se puede conectar desde la consola).
 const channelJob = instagramConnect
   ? startChannelJob({ instagram: instagramConnect.service, ...dbChannelDue(db), log: { error: (err, message) => app.log.error({ err }, message) }, background })
@@ -330,6 +336,7 @@ const channelJob = instagramConnect
 
 const shutdown = async () => {
   channelJob?.stop();
+  whatsappJob?.stop();
   clearInterval(expiry);
   calendarJob?.stop();
   orderJob.stop();

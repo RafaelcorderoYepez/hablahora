@@ -74,4 +74,13 @@ describe("WhatsApp por sitio: configuración", () => {
     expect(loadConfig({ ...PROD, INTEGRATIONS_KEY: KEY, META_WA_API_BASE: "https://graph.facebook.com/" }).whatsappOwn?.graphBase).toBe("https://graph.facebook.com");
     expect(loadConfig({ ...PROD, INTEGRATIONS_KEY: KEY }).whatsappOwn?.graphBase).toBe("https://graph.facebook.com");
   });
+
+  it("WHATSAPP_TICK_MS: entre 500 y 600000 y solo fuera de un entorno desplegado", () => {
+    expect(loadConfig({ ...BASE, INTEGRATIONS_KEY: KEY, WHATSAPP_TICK_MS: "2000" }).whatsappOwn?.tickMs).toBe(2000);
+    expect(loadConfig({ ...BASE, INTEGRATIONS_KEY: KEY }).whatsappOwn?.tickMs).toBeUndefined();
+    expect(problems({ ...BASE, WHATSAPP_TICK_MS: "100" }).length).toBeGreaterThan(0);
+    expect(problems({ ...BASE, WHATSAPP_TICK_MS: "700000" }).length).toBeGreaterThan(0);
+    expect(problems({ ...PROD, INTEGRATIONS_KEY: KEY, WHATSAPP_TICK_MS: "2000" })).toEqual([expect.stringContaining("WHATSAPP_TICK_MS no se permite")]);
+    expect(problems({ ...PROD, INTEGRATIONS_KEY: KEY })).toEqual([]);
+  });
 });

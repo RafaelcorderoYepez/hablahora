@@ -16,6 +16,15 @@ export const CHANNEL_TEXTS = {
     es: "Me estás escribiendo muy rápido y no alcanzo a responder todo. Espera unos minutos y sigo contigo.",
     en: "You're writing faster than I can answer. Please wait a few minutes and I'll pick this up with you.",
   },
+  // "BAJA" / "STOP" y "ALTA" / "START" por WhatsApp (avisos por plantilla); no pasan por el modelo
+  optout: {
+    es: 'Listo, no te enviaremos más avisos por WhatsApp. Si cambias de idea, escríbenos "ALTA".',
+    en: 'Done, we won\'t send you any more WhatsApp notices. If you change your mind, write "START".',
+  },
+  optin: {
+    es: 'Listo, volverás a recibir avisos por WhatsApp. Si quieres dejar de recibirlos, escríbenos "BAJA".',
+    en: 'Done, you\'ll receive WhatsApp notices again. To stop them, write "STOP".',
+  },
 } as const;
 
 export type ChannelTextKey = keyof typeof CHANNEL_TEXTS;

@@ -70,6 +70,8 @@ export interface AgentSettings extends SiteProfile {
   /** otros sitios de la misma empresa con el chat activo (no incluye este) */
   siblings?: SiblingSite[];
   defaultLocale: string;
+  /** el sitio ofrece recordatorios por WhatsApp (conexión propia y plantillas encendidas); ausente = no: el prompt y las herramientas no cambian */
+  whatsappReminders?: boolean;
   /** modelo del negocio o, si no tiene, el de la plataforma; null = el del servidor (CLAUDE_MODEL) */
   model: string | null;
 }
@@ -187,7 +189,10 @@ export async function getAgentSettings(tx: Tx, locationId: string): Promise<Agen
             l.default_locale, l.web_chat_slug,
             l.address, l.phone, l.directions, l.parking, l.public_hours, l.website, l.social,
             t.agent_instructions AS company_instructions, t.agent_instructions_en AS company_instructions_en,
-            coalesce(t.agent_model, (SELECT default_model FROM platform_settings)) AS model
+            coalesce(t.agent_model, (SELECT default_model FROM platform_settings)) AS model,
+            EXISTS (SELECT 1 FROM whatsapp_template_settings w
+                      JOIN channel_connections c ON c.location_id = w.location_id AND c.provider = 'whatsapp' AND c.mode = 'own' AND c.status = 'ok'
+                     WHERE w.location_id = l.id AND w.enabled) AS whatsapp_reminders
        FROM locations l JOIN tenants t ON t.id = l.tenant_id JOIN business_types bt ON bt.id = t.business_type_id
       WHERE l.id = $1`,
     [locationId],
@@ -224,6 +229,7 @@ export async function getAgentSettings(tx: Tx, locationId: string): Promise<Agen
     siteSlug: r.web_chat_slug ?? null,
     siblings: await listSiblingSites(tx, locationId),
     defaultLocale: r.default_locale,
+    ...(r.whatsapp_reminders === true ? { whatsappReminders: true } : {}),
     model: r.model,
   };
 }

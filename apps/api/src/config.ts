@@ -78,6 +78,8 @@ const Env = z.object({
   GOOGLE_REVOKE_URL: url("GOOGLE_REVOKE_URL").optional(),
   // cada cuántos ms corre el trabajo de Google Calendar (por defecto 60000); cambiarlo solo fuera de un entorno desplegado (e2e)
   CALENDAR_TICK_MS: z.coerce.number().int().min(500).max(600_000).optional(),
+  // cada cuántos ms corre el trabajo de recordatorios de WhatsApp (por defecto 60000); cambiarlo solo fuera de un entorno desplegado (e2e)
+  WHATSAPP_TICK_MS: z.coerce.number().int().min(500).max(600_000).optional(),
 
   // Instagram (mensajes directos). Secreto y token de verificación del webhook, más INTEGRATIONS_KEY (los tokens por
   // sitio van cifrados): todos o ninguno. META_APP_ID lo usará el inicio de sesión de Instagram (M3): se acepta ya.
@@ -138,7 +140,7 @@ export interface Config {
    * el App Secret y el token de verificación de cada conexión); sin ella la función no existe y WhatsApp sigue con las variables WA_*.
    * La versión de la Graph API es META_GRAPH_VERSION.
    */
-  whatsappOwn: { key: string; graphVersion: string; graphBase: string } | null;
+  whatsappOwn: { key: string; graphVersion: string; graphBase: string; tickMs?: number } | null;
   /** Messenger: se enciende junto con Instagram (mismo juego todo-o-nada de variables de Meta); null si no hay variables */
   messenger: {
     appSecret: string;
@@ -308,6 +310,10 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     );
   }
 
+  if (e.WHATSAPP_TICK_MS !== undefined && deployed) {
+    problems.push(`WHATSAPP_TICK_MS no se permite en un entorno desplegado (${deployed}): es solo para pruebas. Quítala`);
+  }
+
   if (e.CALENDAR_TICK_MS !== undefined && deployed) {
     problems.push(`CALENDAR_TICK_MS no se permite en un entorno desplegado (${deployed}): es solo para pruebas. Quítala`);
   }
@@ -448,7 +454,7 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     integrationsKey: e.INTEGRATIONS_KEY && isValidIntegrationsKey(e.INTEGRATIONS_KEY) ? e.INTEGRATIONS_KEY.trim() : null,
     whatsappOwn:
       e.INTEGRATIONS_KEY && isValidIntegrationsKey(e.INTEGRATIONS_KEY)
-        ? { key: e.INTEGRATIONS_KEY.trim(), graphVersion: e.META_GRAPH_VERSION, graphBase: waBase }
+        ? { key: e.INTEGRATIONS_KEY.trim(), graphVersion: e.META_GRAPH_VERSION, graphBase: waBase, ...(e.WHATSAPP_TICK_MS !== undefined ? { tickMs: e.WHATSAPP_TICK_MS } : {}) }
         : null,
     messenger:
       metaIntent && metaMissing.length === 0

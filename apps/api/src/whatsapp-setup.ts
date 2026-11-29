@@ -5,6 +5,7 @@ import {
   WhatsAppAdapter,
   WhatsAppConnectionService,
   WhatsAppGraphClient,
+  WhatsAppReminderService,
   type AgentRunner,
   type ChannelConnectionService,
   type ChannelInboundOptions,
@@ -33,12 +34,8 @@ export interface WhatsAppOwnSetupOptions {
 export function createWhatsAppOwn(o: WhatsAppOwnSetupOptions) {
   const log = o.log ?? console;
   const graphVersion = o.config.graphVersion ?? "v23.0";
-  const service = new WhatsAppConnectionService({
-    db: o.db,
-    key: o.config.key,
-    graph: new WhatsAppGraphClient({ graphVersion, graphBase: o.config.graphBase, fetchImpl: o.fetchImpl }),
-    clock: o.clock,
-  });
+  const graph = new WhatsAppGraphClient({ graphVersion, graphBase: o.config.graphBase, fetchImpl: o.fetchImpl });
+  const service = new WhatsAppConnectionService({ db: o.db, key: o.config.key, graph, clock: o.clock });
   const sender = new GraphWhatsAppSender({
     graphVersion,
     graphBase: o.config.graphBase,
@@ -69,5 +66,7 @@ export function createWhatsAppOwn(o: WhatsAppOwnSetupOptions) {
   });
   /** para las respuestas del equipo (`ChannelDelivery`) cuando no hay canal global de WhatsApp */
   const adapter = new WhatsAppAdapter({ sender });
-  return { service, sender, pipeline, adapter };
+  /** recordatorios y avisos por plantilla (reconciliador, comprobación de plantillas y estados de entrega) */
+  const reminders = new WhatsAppReminderService({ db: o.db, key: o.config.key, sender, graph, clock: o.clock, log });
+  return { service, sender, pipeline, adapter, reminders };
 }

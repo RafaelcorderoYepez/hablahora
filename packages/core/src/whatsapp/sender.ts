@@ -7,6 +7,21 @@ export interface WhatsAppSender {
   markRead(phoneNumberId: string, waMessageId: string, token?: string | null): Promise<void>;
 }
 
+/** Un mensaje por plantilla (fuera de la ventana de 24 h solo se puede escribir así). */
+export interface TemplateMessage {
+  /** nombre de la plantilla aprobada (solo minúsculas, dígitos y guion bajo) */
+  name: string;
+  /** código de idioma de la plantilla tal como la creó el negocio en Meta (es, es_CL, en, en_US...) */
+  language: string;
+  /** parámetros del cuerpo, en orden ({{1}}, {{2}}...): ya saneados (sin saltos de línea ni tabulaciones) */
+  bodyParams: string[];
+}
+
+export interface WhatsAppTemplateSender {
+  /** Envía la plantilla y devuelve el id del mensaje (wamid). Lanza `ChannelApiError` si Meta lo rechaza. */
+  sendTemplate(phoneNumberId: string, to: string, template: TemplateMessage, token: string): Promise<{ wamid: string }>;
+}
+
 export interface GraphSenderOptions {
   /** versión de la Graph API, p. ej. "v23.0"; revisa la vigente en la documentación de Meta */
   graphVersion: string;
@@ -31,7 +46,7 @@ export interface GraphSenderOptions {
 const WHATSAPP_ERROR = { label: "WhatsApp API", windowSubcodes: [], windowCodes: [131047], permissionIsTokenProblem: false } as const;
 
 /** Envío por la WhatsApp Cloud API (graph.facebook.com). */
-export class GraphWhatsAppSender implements WhatsAppSender {
+export class GraphWhatsAppSender implements WhatsAppSender, WhatsAppTemplateSender {
   constructor(private opts: GraphSenderOptions) {}
 
   async sendText(phoneNumberId: string, to: string, body: string, token?: string | null): Promise<void> {
@@ -60,7 +75,38 @@ export class GraphWhatsAppSender implements WhatsAppSender {
     );
   }
 
-  private async post(phoneNumberId: string, payload: unknown, token?: string | null): Promise<void> {
+  /**
+   * Mensaje por plantilla: `POST {base}/{versión}/{phone-number-id}/messages` con
+   * `{ messaging_product: "whatsapp", to: <E.164 sin "+">, type: "template", template: { name, language: { code },
+   * components: [{ type: "body", parameters: [{ type: "text", text }] }] } }` (verificar contra la documentación vigente
+   * de Meta). Los parámetros del cuerpo no pueden traer saltos de línea, tabulaciones ni más de 4 espacios seguidos.
+   * Sin parámetros no se manda `components`. El token es SIEMPRE el de la conexión (nunca uno global).
+   */
+  async sendTemplate(phoneNumberId: string, to: string, template: TemplateMessage, token: string): Promise<{ wamid: string }> {
+    const json = await this.post(
+      phoneNumberId,
+      {
+        messaging_product: "whatsapp",
+        recipient_type: "individual",
+        to: to.replace(/^\+/, ""),
+        type: "template",
+        template: {
+          name: template.name,
+          language: { code: template.language },
+          ...(template.bodyParams.length
+            ? { components: [{ type: "body", parameters: template.bodyParams.map((text) => ({ type: "text", text })) }] }
+            : {}),
+        },
+      },
+      token,
+    );
+    const first = Array.isArray((json as any)?.messages) ? (json as any).messages[0] : null;
+    const wamid = typeof first?.id === "string" ? first.id.slice(0, 200) : "";
+    if (!wamid) throw new Error("WhatsApp no devolvió el id del mensaje");
+    return { wamid };
+  }
+
+  private async post(phoneNumberId: string, payload: unknown, token?: string | null): Promise<unknown> {
     const bearer = token || (await this.opts.accessToken(phoneNumberId));
     const base = (this.opts.graphBase ?? META_GRAPH_FACEBOOK_BASE).replace(/\/+$/, "");
     const res = await (this.opts.fetchImpl ?? fetch)(`${base}/${this.opts.graphVersion}/${encodeURIComponent(phoneNumberId)}/messages`, {
@@ -82,6 +128,11 @@ export class GraphWhatsAppSender implements WhatsAppSender {
         }
       }
       throw error;
+    }
+    try {
+      return await res.json();
+    } catch {
+      return null;
     }
   }
 }

@@ -277,6 +277,26 @@ export const saveCustomerContactTool = {
 } as const;
 
 /**
+ * `save_customer_contact` con el aviso por WhatsApp: se ofrece SOLO cuando el sitio tiene recordatorios por WhatsApp
+ * activos (una conexión propia y plantillas encendidas); en cualquier otro caso la herramienta es la de siempre, idéntica.
+ * El servidor lo vuelve a comprobar: el parámetro no basta para registrar nada.
+ */
+export const saveCustomerContactWithRemindersTool = {
+  ...saveCustomerContactTool,
+  input_schema: {
+    ...saveCustomerContactTool.input_schema,
+    properties: {
+      ...saveCustomerContactTool.input_schema.properties,
+      whatsapp_reminders: {
+        type: "boolean",
+        description:
+          "true SOLO si el cliente dijo que sí, de forma explícita, a recibir recordatorios y avisos de su reserva por WhatsApp en el teléfono que dio. Si no le preguntaste, no respondió o dijo que no, no lo pases.",
+      },
+    },
+  },
+} as const;
+
+/**
  * Solo en el chat web: para ver, mover o cancelar reservas que el cliente no
  * hizo en esta conversación, prueba su email con un código.
  */
@@ -632,6 +652,8 @@ export async function handleBookingTool(
           name: optStr(input.name),
           phone: optStr(input.phone),
           email: optStr(input.email),
+          // solo un true explícito cuenta; el servicio además exige que el sitio ofrezca los recordatorios
+          whatsappReminders: input.whatsapp_reminders === true,
         });
         if (!r.ok) {
           return r.reason === "invalid_phone"
@@ -644,7 +666,13 @@ export async function handleBookingTool(
             : { saved: false, reason: r.reason };
         }
         ctx.customerId = r.customerId; // las siguientes herramientas de esta conversación ya saben quién es
-        return { saved: true, name: r.contact.name, phone: r.contact.phone, email: r.contact.email };
+        return {
+          saved: true,
+          name: r.contact.name,
+          phone: r.contact.phone,
+          email: r.contact.email,
+          ...(r.whatsappReminders ? { whatsapp_reminders: true } : {}),
+        };
       }
       case "search_business_info": {
         if (!extra.knowledge) return { error: "unknown_tool", message: `Tool desconocido: ${name}` };

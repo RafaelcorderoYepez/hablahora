@@ -164,6 +164,8 @@ async function clear(tx: pg.PoolClient, tenantId: string) {
     "conversation_messages",
     "wa_inbound_events",
     "inbound_events",
+    "booking_reminders",
+    "whatsapp_template_settings",
     "channel_connections",
     "booking_calendar_events",
     "external_busy",

@@ -28,7 +28,7 @@ export function makeOwn(o: { app: pg.Pool; runner: AgentRunner; key: string; gra
     rateLimit: o.rateLimit,
     fetchImpl: o.graph.fetch,
   });
-  const server = buildServer({ whatsappOwn: { connections: own.service, pipeline: own.pipeline, sender: own.sender }, logger: o.logger });
+  const server = buildServer({ whatsappOwn: { connections: own.service, pipeline: own.pipeline, sender: own.sender, reminders: own.reminders }, logger: o.logger });
   return { own, server };
 }
 

@@ -196,10 +196,57 @@ POST /api/webhooks/whatsapp/<clave> ──► channel_connection_by_webhook_key(
 Límites conocidos: el App Secret no se puede comprobar contra Meta al conectar (uno equivocado se nota en el primer webhook: 401);
 el token del usuario del sistema es permanente y HablaHora no lo renueva; una clave de webhook filtrada solo permite probar firmas
 (sin el secreto no se procesa nada) y se cambia con `rotateWebhook`; los límites en memoria suponen un solo proceso; los estados de
-entrega (sent, delivered, read) que Meta manda al webhook se ignoran por ahora. Lo que sigue: **fase 2**, plantillas aprobadas por Meta,
-consentimiento y recordatorios fuera de las 24 h; **fase 3**, la API `/api/merchant/integrations/whatsapp/*` y la tarjeta WhatsApp en
+entrega que Meta manda al webhook actualizan los avisos por plantilla (ver "Recordatorios y avisos por plantilla"). Lo que sigue: **fase 3**, la API `/api/merchant/integrations/whatsapp/*` y la tarjeta WhatsApp en
 Integraciones de la consola (hoy `WhatsAppConnectionService` no tiene rutas ni pantalla). Guía de Meta (cuenta, número, usuario del
 sistema, callback y campo `messages`) en la fase de cierre.
+
+### Recordatorios y avisos por plantilla (WhatsApp)
+
+Fuera de las 24 h desde el último mensaje del cliente, WhatsApp solo deja escribir con **plantillas aprobadas por Meta**. Un negocio con WhatsApp propio puede avisar de sus reservas con tres plantillas de categoría *utility* (todo lo de Meta de esta sección se debe verificar contra la documentación vigente antes de operar). HablaHora **no crea plantillas**: las crea y aprueba el negocio en Meta Business Manager; aquí se guarda cuál usar y se comprueba su estado.
+
+**Eventos** (`whatsapp_template_settings`, uno por sitio y evento; nombre de plantilla `[a-z0-9_]`, idioma `es`, `es_CL`, `en_US`...):
+
+| Evento | Cuándo sale |
+|---|---|
+| `booking_reminder` | Faltan N horas para una reserva firme (N de 1 a 168, por defecto 24) y faltan al menos 30 minutos. Quien reservó **dentro** de esa ventana no recibe recordatorio (ya recibió la confirmación). |
+| `booking_confirmed` | La reserva se confirmó (o se movió: la nueva reserva) hace menos de 2 horas. |
+| `booking_cancelled` | Una reserva que el cliente conocía (llegó a ser firme) se canceló hace menos de 2 horas y aún no ocurre. Un cambio de horario no avisa de la cancelación de la reserva anterior: avisa la nueva. |
+
+**Orden fijo de los parámetros del cuerpo** (los cinco, en las tres plantillas; la plantilla puede usar solo los primeros):
+
+1. nombre del cliente (el primero), 2. servicio, 3. fecha (hora local del sitio: `martes 12 de enero` / `Tuesday, January 12`), 4. hora local (`HH:mm`), 5. nombre público del sitio.
+
+Textos sugeridos (se crean en Meta con esos parámetros de ejemplo):
+
+- Recordatorio (es): `Hola {{1}}, te recordamos tu reserva de {{2}} el {{3}} a las {{4}} en {{5}}. Para dejar de recibir avisos, responde BAJA.`
+- Recordatorio (en): `Hi {{1}}, a reminder of your {{2}} booking on {{3}} at {{4}} at {{5}}. To stop these notices, reply STOP.`
+- Confirmación (es): `Hola {{1}}, tu reserva de {{2}} el {{3}} a las {{4}} en {{5}} está confirmada.`
+- Confirmación (en): `Hi {{1}}, your {{2}} booking on {{3}} at {{4}} at {{5}} is confirmed.`
+- Cancelación (es): `Hola {{1}}, tu reserva de {{2}} del {{3}} a las {{4}} en {{5}} fue cancelada.`
+- Cancelación (en): `Hi {{1}}, your {{2}} booking on {{3}} at {{4}} at {{5}} was cancelled.`
+
+Los parámetros se **sanean**: sin saltos de línea, tabulaciones ni caracteres de control, espacios colapsados (Meta rechaza más de 4 seguidos) y acotados a 100 caracteres sin partir un emoji.
+
+**Cómo funciona** (`packages/core/src/channels/whatsapp-reminders.ts`): un **reconciliador**, sin ganchos en el código de reservas. Cada pasada (`apps/api/src/whatsapp-jobs.ts`, cada 60 s, solo con WhatsApp propio habilitado) pide con `whatsapp_reminders_due` los sitios con plantillas activadas y conexión propia `ok` (solo ids), y por cada sitio: devuelve a la cola lo abandonado en `sending` (más de 10 min), vuelve a consultar el estado de las plantillas no aprobadas (cada 10 min; las aprobadas, cada 6 h), crea las filas que faltan en `booking_reminders` (únicas por reserva y evento: nada se duplica) y envía las que tocan, de a una, hasta 25 por pasada y sitio. **Antes de cada envío revalida**: reserva en el estado correcto (no cancelada, no pasada, no movida a otra hora), ajuste activo, conexión `ok`, consentimiento y teléfono válido (se normaliza con el país del negocio), plantilla `approved` y horario.
+
+**Consentimiento y BAJA.** Los mensajes iniciados por el negocio exigen que el cliente los haya aceptado. Se registra en `customers` (`whatsapp_optin_at`, `whatsapp_optin_source`, `whatsapp_optout_at`):
+
+- quien **escribe por WhatsApp** acepta (`whatsapp_chat`), salvo que ya se haya dado de baja;
+- en el chat web, Instagram y Messenger el agente **pregunta una sola vez**, después de guardar un teléfono, solo si el sitio tiene los avisos activos, y solo un "sí" explícito se registra (`agent_asked`; parámetro `whatsapp_reminders` de `save_customer_contact`, que el servidor vuelve a comprobar). Sitios sin avisos: herramientas y prompt idénticos a los de siempre;
+- un mensaje que es exactamente **BAJA** o **STOP** (sin importar mayúsculas, tildes ni signos) registra la baja, se confirma con un texto fijo en español o inglés y **no pasa por el modelo**; **ALTA** o **START** vuelve a dar el consentimiento. La baja vale para el número (todas las fichas del negocio con ese teléfono);
+- cada envío comprueba que haya consentimiento y que no exista una baja igual o más nueva.
+
+**Horario.** Solo entre las 08:00 y las 21:00 **hora local del sitio**; fuera de él, el aviso espera hasta las 08:00 (con cambios de hora sin desfases).
+
+**Ventana de 24 h.** Los avisos siempre se envían como plantilla, también dentro de la ventana (no se mezcla con las respuestas libres del agente ni del equipo, que siguen su propia regla de 24 h).
+
+**Estados de entrega.** Meta los manda al webhook (`value.statuses[]`: `sent`, `delivered`, `read`, `failed` con `errors[].code`); el webhook de cada conexión (y el global, solo para sitios sin conexión propia) actualiza la fila por `wamid`: solo avanzan (`sent` a `delivered` a `read`), un `failed` solo vale antes de entregarse, un `wamid` desconocido se ignora y un estado **no es un mensaje del cliente** (no crea conversación ni cuenta para ninguna compuerta).
+
+**Errores de envío** (solo códigos y textos fijos; nunca el texto de Meta, teléfonos ni nombres en logs): 131026 (el número no usa WhatsApp), 131047 y 131049: falla sin reintentar; 132000/132001/132005/132007/132012: falla y deja la plantilla en `error`; 132015/132016: falla y marca la plantilla pausada o rechazada; 429, 5xx, red o tiempo agotado: reintento con retroceso exponencial (1, 2, 4 y 8 min) y falla tras 5 intentos; token rechazado (401, 190, 102): la conexión pasa a vencida y los avisos **quedan en espera** (no se pierden; se reanudan al reconectar mientras sigan vigentes).
+
+**Costos.** Los mensajes por plantilla los factura **Meta al negocio**, con su propio medio de pago (por mensaje, categoría y país; Meta revisa sus tarifas). HablaHora no cobra ni promete ningún precio.
+
+**Límites conocidos.** Una sola instancia del trabajo (con varias, pasar a pg-boss; el reclamo de filas evita duplicados, pero un proceso que muere justo entre enviar y anotar el resultado puede repetir un aviso al recuperarse la fila a los 10 min); el consentimiento preguntado por el agente se guarda sobre un teléfono **sin verificar** (como todo el contacto del chat web, Instagram y Messenger); no se crean plantillas desde HablaHora; sin campañas ni plantillas de marketing; un solo idioma por evento y sitio; los avisos de confirmación y cancelación también salen aunque el cliente esté conversando dentro de las 24 h.
 
 ## Canales de mensajería (base común)
 
