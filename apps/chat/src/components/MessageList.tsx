@@ -59,6 +59,15 @@ const URL_RE = /https:\/\/[^\s<>"'()]+/g;
 
 /** Texto con los enlaces https como enlaces de verdad; solo https, sin usuario ni clave. Lo demás es texto plano. */
 const IMAGE_PATH = /\.(?:jpe?g|png|webp|gif|avif)$/i;
+// sitios donde se guardan fotos y cuyas direcciones no terminan en un archivo (Drive, Fotos de Google, Imgur, Dropbox, Cloudinary)
+const PHOTO_HOSTS = ["drive.google.com", "photos.google.com", "photos.app.goo.gl", "lh3.googleusercontent.com", "imgur.com", "dropbox.com", "res.cloudinary.com"];
+
+function isPhotoUrl(u: URL): boolean {
+  if (IMAGE_PATH.test(u.pathname)) return true;
+  const host = u.hostname.toLowerCase();
+  if (host === "drive.google.com") return u.pathname.startsWith("/file/") || u.pathname === "/open" || u.pathname === "/uc";
+  return PHOTO_HOSTS.some((h) => host === h || host.endsWith(`.${h}`));
+}
 
 /** Las direcciones de imagen se muestran como "Foto 1", "Foto 2"... (numeradas dentro del mensaje); el resto, con su dirección. */
 export function linkify(text: string, photoLabel = "Foto"): ReactNode[] {
@@ -77,7 +86,7 @@ export function linkify(text: string, photoLabel = "Foto"): ReactNode[] {
       ok = false;
     }
     if (!ok) continue;
-    const isPhoto = IMAGE_PATH.test(new URL(raw).pathname);
+    const isPhoto = isPhotoUrl(new URL(raw));
     if (start > last) out.push(text.slice(last, start));
     out.push(
       <a key={start} href={raw} title={raw} target="_blank" rel="noopener noreferrer nofollow" className="underline underline-offset-2 break-all font-medium">

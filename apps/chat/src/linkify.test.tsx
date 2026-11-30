@@ -21,6 +21,15 @@ describe("enlaces en los mensajes", () => {
     expect(links[0]!.getAttribute("target")).toBe("_blank");
   });
 
+  it("también numera las fotos de Google Drive, Imgur y similares aunque no terminen en archivo", () => {
+    const drive = "https://drive.google.com/file/d/1SAY8tTU7aRW09crWu8L_u58rFCqKEL4-/view?usp=sharing";
+    const c = html(`Fotos: https://cdn.autos.cl/a.jpg, https://cdn.autos.cl/b.jpg y ${drive} (carpeta: https://drive.google.com/drive/folders/abc)`);
+    const links = [...c.querySelectorAll("a")];
+    expect(links.map((a) => a.textContent)).toEqual(["Foto 1", "Foto 2", "Foto 3", "https://drive.google.com/drive/folders/abc"]);
+    expect(links[2]!.getAttribute("href")).toBe(drive);
+    expect(html("https://i.imgur.com/xyz123").textContent).toBe("Foto 1");
+  });
+
   it("no enlaza http, javascript, direcciones con usuario ni hosts sin punto", () => {
     const c = html("http://x.cl/a javascript:alert(1) https://user:pw@x.cl/a https://localhost/a");
     expect(c.querySelector("a")).toBeNull();
