@@ -218,6 +218,7 @@ function DayGrid({
               showSite={day.locations.length > 1}
               windows={s.windows}
               bookings={day.bookings.filter((b) => b.staff?.id === s.id)}
+              busy={(day.busy ?? []).filter((x) => x.resourceId === s.id)}
               range={range}
               height={height}
               now={now}
@@ -353,6 +354,7 @@ function StaffColumn({
   showSite,
   windows,
   bookings,
+  busy,
   range,
   height,
   now,
@@ -370,6 +372,8 @@ function StaffColumn({
   showSite: boolean;
   windows: MinuteRange[];
   bookings: AgendaBooking[];
+  /** tramos ocupados importados de Google (solo lectura, sin título) */
+  busy: { start: number; end: number }[];
   range: MinuteRange;
   height: number;
   now: number | null;
@@ -410,6 +414,27 @@ function StaffColumn({
             style={{ top: `${toPercent(g.start, range)}%`, height: `${toPercent(g.end, range) - toPercent(g.start, range)}%` }}
           />
         ))}
+        {busy
+          .filter((x) => x.end > range.start && x.start < range.end)
+          .map((x) => {
+            const top = toPercent(Math.max(x.start, range.start), range);
+            const bottom = toPercent(Math.min(x.end, range.end), range);
+            const label = a.busyGoogleRange(minuteToTime(x.start), minuteToTime(x.end));
+            return (
+              <div
+                key={`${x.start}-${x.end}`}
+                role="group"
+                data-busy-google=""
+                aria-label={label}
+                title={label}
+                onClick={(e) => e.stopPropagation()}
+                className="absolute inset-x-[3px] z-[5] cursor-not-allowed overflow-hidden rounded-lg border border-line bg-bg/80 bg-[repeating-linear-gradient(135deg,transparent_0_5px,var(--ui-line)_5px_7px)] px-2 py-1 text-xs font-semibold leading-tight text-muted"
+                style={{ top: `${top}%`, height: `calc(${Math.max(bottom - top, 0)}% - 2px)` }}
+              >
+                {a.busyGoogle}
+              </div>
+            );
+          })}
         {now !== null && now >= range.start && now <= range.end ? (
           <div
             aria-label={a.now}

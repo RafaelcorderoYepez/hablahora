@@ -18,6 +18,8 @@ export const agendaEs = {
   partyCount: (n: number) => (n === 1 ? "1 persona" : `${n} personas`),
   showStaff: "Profesional",
   offHours: "Fuera de horario",
+  busyGoogle: "Ocupado (Google)",
+  busyGoogleRange: (from: string, to: string) => `Ocupado (Google), de ${from} a ${to}`,
   now: "Ahora",
   status: {
     hold: "Apartada",
@@ -137,6 +139,8 @@ export const agendaEn: AgendaMessages = {
   partyCount: (n: number) => (n === 1 ? "1 person" : `${n} people`),
   showStaff: "Team member",
   offHours: "Outside hours",
+  busyGoogle: "Busy (Google)",
+  busyGoogleRange: (from: string, to: string) => `Busy (Google), from ${from} to ${to}`,
   now: "Now",
   status: {
     hold: "Held",

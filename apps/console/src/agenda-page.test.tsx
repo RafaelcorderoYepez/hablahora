@@ -129,6 +129,26 @@ const openBooking = async (name: string) => {
 };
 
 describe("agenda", () => {
+  const withBusy = { ...AGENDA, busy: [{ resourceId: CAMILA, start: 780, end: 840 }] };
+  it("muestra el bloque ocupado de Google, gris, con su texto y sin abrir nada (es)", async () => {
+    api({ "GET /api/merchant/agenda": () => withBusy });
+    renderAt(`/agenda?date=${DATE}`);
+    const block = await screen.findByRole("group", { name: "Ocupado (Google), de 13:00 a 14:00" });
+    expect(block.textContent).toBe("Ocupado (Google)");
+    expect(block.getAttribute("title")).toContain("13:00");
+    expect(block.className).toContain("repeating-linear-gradient");
+    fireEvent.click(block);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(block.closest("button")).toBeNull();
+  });
+
+  it("muestra el bloque ocupado de Google en inglés", async () => {
+    api({ "GET /api/merchant/agenda": () => withBusy }, { ...ME_ADMIN, user: { ...ME_ADMIN.user, locale: "en" } });
+    renderAt(`/agenda?date=${DATE}`);
+    const block = await screen.findByRole("group", { name: "Busy (Google), from 13:00 to 14:00" });
+    expect(block.textContent).toBe("Busy (Google)");
+  });
+
   it("una columna por profesional con sus reservas y el día en el idioma de la consola", async () => {
     api();
     renderAt(`/agenda?date=${DATE}`);

@@ -350,6 +350,44 @@ describe("listado", () => {
   });
 });
 
+describe("bloques de Google en la agenda", () => {
+  const putBusy = async (resource: string, tenant: string, from: Date, to: Date) => {
+    await admin.query("TRUNCATE external_busy, calendar_links CASCADE");
+    const { rows } = await admin.query(
+      `INSERT INTO calendar_links (tenant_id, resource_id, calendar_id, calendar_name, import, mirror) VALUES ($1, $2, 'x@y.test', 'x', true, false) RETURNING id`,
+      [tenant, resource],
+    );
+    await admin.query(`INSERT INTO external_busy (tenant_id, resource_id, link_id, external_event_id, period) VALUES ($1, $2, $3, 'evento-privado', tstzrange($4, $5))`, [
+      tenant,
+      resource,
+      rows[0].id,
+      from,
+      to,
+    ]);
+  };
+
+  it("la agenda trae el tramo ocupado (solo recurso, inicio y fin) y también lo lee el equipo; sin sesión, 401", async () => {
+    await putBusy(P.valeria, AURORA.tenant, at(WED, "14:00"), at(WED, "15:30"));
+    for (const who of ["valeria", "camila"] as const) {
+      const res = await (await as(who)).get(`/api/merchant/agenda?date=${WED}`);
+      expect(res.statusCode).toBe(200);
+      const day = DayAgenda.parse(res.json());
+      expect(day.busy).toEqual([{ resourceId: P.valeria, start: 14 * 60, end: 15 * 60 + 30 }]);
+      expect(res.body).not.toContain("evento-privado");
+    }
+    expect((await server.app.inject({ url: `/api/merchant/agenda?date=${WED}` })).statusCode).toBe(401);
+  });
+
+  it("sin bloques, busy es []; y una respuesta antigua sin el campo se lee como []", async () => {
+    await admin.query("TRUNCATE external_busy, calendar_links CASCADE");
+    const v = await as("valeria");
+    const day = (await v.get(`/api/merchant/agenda?date=${WED}`)).json();
+    expect(day.busy).toEqual([]);
+    const { busy: _omit, ...legacy } = day;
+    expect(DayAgenda.parse(legacy).busy).toEqual([]);
+  });
+});
+
 describe("permisos y aislamiento", () => {
   beforeEach(async () => {
     for (const t of ["booking_events", "booking_resources", "bookings", "customers", "service_resources", "services", "resources", "locations"]) {

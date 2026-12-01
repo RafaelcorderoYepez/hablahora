@@ -94,6 +94,12 @@ export const DayAgenda = z.object({
   staff: z.array(z.object({ id: Id, name: z.string(), locationIds: z.array(Id), windows: z.array(MinuteRange) })),
   /** reservas vigentes (sin canceladas ni apartados vencidos); con un sitio filtrado, también las de su equipo en otros sitios */
   bookings: z.array(AgendaBooking),
+  /**
+   * Intervalos ocupados importados de Google Calendar (solo recurso y tramo, nunca título ni detalle), en minutos
+   * desde la medianoche local del día (el inicio no baja de 0; el fin puede pasar de 1440 si cruza la medianoche).
+   * De solo lectura; las respuestas antiguas sin el campo se leen como [].
+   */
+  busy: z.array(z.object({ resourceId: Id, start: z.number().int(), end: z.number().int() }).strict()).default([]),
 });
 export type DayAgenda = z.infer<typeof DayAgenda>;
 

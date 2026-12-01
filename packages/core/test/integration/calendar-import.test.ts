@@ -445,7 +445,7 @@ describe("disponibilidad con bloqueos externos", () => {
     expect(await q("SELECT 1 FROM booking_resources WHERE booking_id = $1 AND is_active", [id])).toHaveLength(1);
   });
 
-  it("agenda, métricas y 'mis reservas' no cambian por los bloqueos externos", async () => {
+  it("agenda (salvo sus bloques grises), métricas y 'mis reservas' no cambian por los bloqueos externos", async () => {
     const held = await svc.holdSlot(ctx("+13055550002"), { serviceId: IDS.corte, date: TUE, time: "13:00", partySize: 1, customerName: "Pedro" });
     expect(held.ok).toBe(true);
     await svc.confirmBooking(ctx("+13055550002"), (held as { booking: { id: string } }).booking.id);
@@ -455,12 +455,14 @@ describe("disponibilidad con bloqueos externos", () => {
         agenda: await dayAgenda(tx, TUE, now),
         metrics: await getMetrics(tx, { from: "2026-10-12", to: "2026-10-18" }),
       }), { locationId: IDS.locB });
-    const before = JSON.stringify(await read());
+    // las reservas, horarios y métricas no cambian; la agenda solo suma `busy` (ver el describe de bloques)
+    const strip = (r: Awaited<ReturnType<typeof read>>) => JSON.stringify({ ...r, agenda: { ...r.agenda, busy: [] } });
+    const before = strip(await read());
     fake.put(CAL, timed(TUE, "10:00", "11:00"));
     fake.put(CAL, { start: { date: "2026-10-14" }, end: { date: "2026-10-15" } });
     await sync.syncLink(IDS.tenantB, linkAna);
     expect(await busyRows()).toHaveLength(2);
-    expect(JSON.stringify(await read())).toBe(before);
+    expect(strip(await read())).toBe(before);
     expect(JSON.stringify(await svc.listMyBookings(ctx("+13055550002")))).toBe(mine);
     expect(await svc.listMyBookings(ctx("+13055550002"))).toHaveLength(1);
     expect(await svc.listMyBookings(ctx("+13055550077"))).toHaveLength(0);
@@ -589,5 +591,69 @@ describe("trigger de booking_resources y carreras", () => {
     } finally {
       importer.release();
     }
+  });
+});
+
+describe("agenda: bloques de Google (solo recurso y tramo)", () => {
+  const LOC2 = "b0000000-0000-4000-8000-0000000000a2";
+  const ZOE = "b0000000-0000-4000-8000-0000000000a3";
+  const read = (tenant: string, date: string, locationId: string | null = null) =>
+    withTenant(app, tenant, (tx) => dayAgenda(tx, date, now, locationId), { locationId: tenant === IDS.tenantB ? IDS.locB : IDS.locA });
+  const busy = async (resource: string, linkId: string, tenant: string, from: Date, to: Date, ev: string) =>
+    q(`INSERT INTO external_busy (tenant_id, resource_id, link_id, external_event_id, period) VALUES ($1, $2, $3, $4, tstzrange($5, $6))`, [
+      tenant,
+      resource,
+      linkId,
+      ev,
+      from,
+      to,
+    ]);
+  const min = (date: string, time: string) => Math.round((ny(date, time).getTime() - ny(date, "00:00").getTime()) / 60_000);
+
+  beforeEach(async () => {
+    await q("DELETE FROM resource_locations WHERE location_id = $1", [LOC2]);
+    await q("DELETE FROM resources WHERE id = $1", [ZOE]);
+    await q("DELETE FROM locations WHERE id = $1", [LOC2]);
+    await q(`INSERT INTO locations (id, tenant_id, name, timezone) VALUES ($1, $2, 'Otro sitio', $3)`, [LOC2, IDS.tenantB, NY]);
+    await q(`INSERT INTO resources (id, tenant_id, location_id, kind, name, sort_order) VALUES ($1, $2, $3, 'staff', 'Zoe', 9)`, [ZOE, IDS.tenantB, LOC2]);
+    await q(`INSERT INTO resource_locations (tenant_id, resource_id, location_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, [IDS.tenantB, ZOE, LOC2]);
+  });
+  afterAll(async () => {
+    await q("DELETE FROM external_busy WHERE resource_id = $1", [ZOE]);
+    await q("DELETE FROM resource_locations WHERE location_id = $1", [LOC2]);
+    await q("DELETE FROM resources WHERE id = $1", [ZOE]);
+    await q("DELETE FROM locations WHERE id = $1", [LOC2]);
+  });
+
+  it("devuelve solo resourceId, inicio y fin, del día y del sitio pedidos", async () => {
+    const linkZoe = await link(IDS.tenantB, ZOE, "zoe@salon.test");
+    await busy(IDS.ana, linkAna, IDS.tenantB, ny(TUE, "10:00"), ny(TUE, "11:30"), "titulo-secreto-1");
+    await busy(IDS.ana, linkAna, IDS.tenantB, ny("2026-10-14", "10:00"), ny("2026-10-14", "11:00"), "otro-dia");
+    await busy(ZOE, linkZoe, IDS.tenantB, ny(TUE, "12:00"), ny(TUE, "13:00"), "otro-sitio");
+
+    const site = await read(IDS.tenantB, TUE, IDS.locB);
+    expect(site.busy).toEqual([{ resourceId: IDS.ana, start: min(TUE, "10:00"), end: min(TUE, "11:30") }]);
+    expect(Object.keys(site.busy[0]!).sort()).toEqual(["end", "resourceId", "start"]);
+    expect(JSON.stringify(site)).not.toContain("titulo-secreto");
+    // sin filtro: las dos columnas
+    expect((await read(IDS.tenantB, TUE)).busy.map((b) => b.resourceId).sort()).toEqual([IDS.ana, ZOE].sort());
+    // del otro sitio
+    expect((await read(IDS.tenantB, TUE, LOC2)).busy.map((b) => b.resourceId)).toEqual([ZOE]);
+    // otro día: solo el suyo
+    expect((await read(IDS.tenantB, "2026-10-14", IDS.locB)).busy).toHaveLength(1);
+    expect((await read(IDS.tenantB, "2026-10-15", IDS.locB)).busy).toEqual([]);
+  });
+
+  it("un bloque que cruza la medianoche aparece en los dos días", async () => {
+    await busy(IDS.ana, linkAna, IDS.tenantB, ny(TUE, "22:00"), ny("2026-10-14", "02:00"), "noche");
+    expect((await read(IDS.tenantB, TUE, IDS.locB)).busy).toEqual([{ resourceId: IDS.ana, start: 22 * 60, end: 26 * 60 }]);
+    expect((await read(IDS.tenantB, "2026-10-14", IDS.locB)).busy).toEqual([{ resourceId: IDS.ana, start: 0, end: 120 }]);
+  });
+
+  it("no cruza entre negocios (RLS)", async () => {
+    const linkMesa = await link(IDS.tenantA, IDS.mesa1, "mesa@trattoria.test");
+    await busy(IDS.mesa1, linkMesa, IDS.tenantA, ny(TUE, "19:00"), ny(TUE, "20:00"), "mesa");
+    expect((await read(IDS.tenantA, TUE)).busy).toEqual([{ resourceId: IDS.mesa1, start: 19 * 60, end: 20 * 60 }]);
+    expect((await read(IDS.tenantB, TUE)).busy).toEqual([]);
   });
 });

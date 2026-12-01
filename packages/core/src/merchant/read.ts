@@ -121,12 +121,26 @@ export async function dayAgenda(tx: Tx, date: string, now: Date, locationId: str
       ORDER BY b.starts_at, b.created_at`,
     [locationId, startOfLocalDay(date, timezone), nextLocalDay(date, timezone), now, columns.map((c) => c.id)],
   );
+  // ocupación importada de Google: solo recurso y tramo (nunca otra columna), de los recursos de las columnas
+  const { rows: busyRows } = await tx.query(
+    `SELECT resource_id, lower(period) AS s, upper(period) AS e
+       FROM external_busy
+      WHERE resource_id = ANY($1::uuid[]) AND period && tstzrange($2, $3, '[)')
+      ORDER BY resource_id, lower(period)`,
+    [columns.map((c) => c.id), startOfLocalDay(date, timezone), nextLocalDay(date, timezone)],
+  );
+  const busy = busyRows.map((r) => ({
+    resourceId: r.resource_id as string,
+    start: Math.max(0, Math.round((r.s.getTime() - dayStart) / 60_000)),
+    end: Math.round((r.e.getTime() - dayStart) / 60_000),
+  }));
   return {
     date,
     timezone,
     locations,
     locationId,
     open: toMinutes(open),
+    busy,
     staff: columns.map((r) => ({ id: r.id, name: r.name, locationIds: r.locationIds, windows: toMinutes(r.windows) })),
     bookings: rows.map((r) => ({
       ...mapBooking(r, timezone),

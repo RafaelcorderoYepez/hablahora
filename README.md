@@ -1248,6 +1248,8 @@ calendario** de esa cuenta. Dos opciones por vínculo:
   teléfono ni correo**.
 - **Bloquear horas ocupadas** (importar): lo que el negocio ocupa en ese calendario deja de ofrecerse en el chat. Solo se
   guarda el intervalo, **jamás el título ni la descripción**; los eventos libres, cancelados y los propios del espejo no bloquean.
+  En la agenda de la consola esas horas se ven como bloques grises de solo lectura, rotulados "Ocupado (Google)" y **sin
+  título ni detalle** (la API de la agenda solo devuelve el recurso y el tramo; las estadías no los muestran en el calendario de habitaciones).
 
 Sin las tres variables de abajo la función **no existe** (la consola lo dice y las rutas responden `configured: false`).
 

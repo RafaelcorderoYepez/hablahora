@@ -758,6 +758,11 @@ test.describe.serial("Google Calendar", () => {
       )
       .toBe(0);
     await expect(panel.getByText(/No hay horas libres ese día/)).toBeVisible();
+
+    // la agenda lo muestra como un bloque gris de solo lectura, sin el título que tiene en Google
+    await page.goto(`${CONSOLE}/agenda?date=${blocked}`);
+    await expect(page.getByText("Ocupado (Google)").first()).toBeVisible();
+    await expect(page.getByText("Privado")).toHaveCount(0);
   });
 
   test("al desconectar se revoca el acceso y los vínculos desaparecen", async ({ page }) => {
