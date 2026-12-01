@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import type { MerchantBooking, Service } from "@hablahora/contracts";
-import { Button, cn, Field, Input, Select, Textarea } from "@hablahora/ui";
+import { Button, cn, ConfirmDialog, Field, Input, Select, Textarea } from "@hablahora/ui";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { hasStarted } from "../agenda.js";
@@ -327,6 +327,7 @@ function MoveForm({ booking, onDone, onBack }: { booking: MerchantBooking; onDon
   const [slot, setSlot] = useState<Slot>({ date: booking.date, staffId: booking.staff?.id ?? "", time: "", outsideHours: false, party: String(booking.partySize) });
   const table = useBookingModel() === "table";
   const [error, setError] = useState<string>();
+  const [confirmOutside, setConfirmOutside] = useState(false);
   const move = useBookingAction(
     () =>
       write<MerchantBooking>("POST", `/api/merchant/bookings/${booking.id}/reschedule`, {
@@ -347,9 +348,23 @@ function MoveForm({ booking, onDone, onBack }: { booking: MerchantBooking; onDon
         e.preventDefault();
         if (!slot.time || (table && partyNumber(slot.party) === undefined)) return setError(a.pickTime);
         setError(undefined);
-        move.mutate(undefined);
+        // fuera de horario se pide confirmación: es una excepción que se hace a propósito
+        if (slot.outsideHours) setConfirmOutside(true);
+        else move.mutate(undefined);
       }}
     >
+      <ConfirmDialog
+        open={confirmOutside}
+        onOpenChange={setConfirmOutside}
+        title={a.outsideConfirmTitle}
+        description={a.outsideConfirmBody(slot.time)}
+        confirmLabel={a.move}
+        cancelLabel={a.keep}
+        onConfirm={() => {
+          setConfirmOutside(false);
+          move.mutate(undefined);
+        }}
+      />
       <div className="flex flex-col gap-1">
         <h3 className="text-lg font-semibold">{a.moveTitle}</h3>
         <p className="text-sm text-muted">
@@ -403,6 +418,7 @@ export function NewBookingForm({
   const customer = useCustomerChoice();
   const [notes, setNotes] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [confirmOutside, setConfirmOutside] = useState(false);
 
   const create = useBookingAction(
     () =>
@@ -428,13 +444,18 @@ export function NewBookingForm({
     Object.assign(next, customer.problems());
     setErrors(next);
     if (Object.keys(next).length === 0 && service) {
-      create.mutate(undefined, {
-        onError: (err) => {
-          if (err instanceof ApiError && err.reason === "invalid_customer") setErrors({ phone: a.errors.invalid_customer });
-        },
-      });
+      // fuera de horario se pide confirmación: es una excepción que se hace a propósito
+      if (slot.outsideHours) setConfirmOutside(true);
+      else send();
     }
   };
+
+  const send = () =>
+    create.mutate(undefined, {
+      onError: (err) => {
+        if (err instanceof ApiError && err.reason === "invalid_customer") setErrors({ phone: a.errors.invalid_customer });
+      },
+    });
 
   // si el profesional elegido no hace el servicio, se vuelve a "el primero libre"
   const changeService = (id: string) => {
@@ -452,6 +473,18 @@ export function NewBookingForm({
 
   return (
     <form className="flex flex-col gap-6" onSubmit={submit} noValidate>
+      <ConfirmDialog
+        open={confirmOutside}
+        onOpenChange={setConfirmOutside}
+        title={a.outsideConfirmTitle}
+        description={a.outsideConfirmBody(slot.time)}
+        confirmLabel={a.save}
+        cancelLabel={a.keep}
+        onConfirm={() => {
+          setConfirmOutside(false);
+          send();
+        }}
+      />
       {sites.length > 1 ? (
         <Field id="new-site" label={t.sites.where}>
           <Select id="new-site" value={locationId ?? sites[0].id} onChange={(e) => changeSite(e.target.value)}>

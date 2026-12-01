@@ -273,6 +273,16 @@ describe("agenda", () => {
     fireEvent.change(within(dialog).getByLabelText("Nombre"), { target: { value: "Lucía" } });
     fireEvent.change(within(dialog).getByLabelText("Teléfono"), { target: { value: "305 555 0199" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Guardar reserva" }));
+    // fuera de horario se pide confirmación antes de enviar; "Volver" no reserva
+    const confirm = await screen.findByRole("alertdialog");
+    expect(within(confirm).getByText("Reserva fuera de horario")).toBeTruthy();
+    expect(within(confirm).getByText(/19:30 queda fuera del horario de atención/)).toBeTruthy();
+    expect(sent("POST", "/api/merchant/bookings")).toHaveLength(0);
+    fireEvent.click(within(confirm).getByRole("button", { name: "Volver" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(sent("POST", "/api/merchant/bookings")).toHaveLength(0);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar reserva" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Guardar reserva" }));
     await waitFor(() => expect(sent("POST", "/api/merchant/bookings")).toHaveLength(1));
     expect(sent("POST", "/api/merchant/bookings")[0].body).toMatchObject({
       time: "19:30",
