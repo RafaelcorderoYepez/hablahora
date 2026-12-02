@@ -66,8 +66,8 @@ describe("Messenger: configuración", () => {
 
   it("META_FB_API_BASE: fuera de lo desplegado vale una base de prueba (sin barra final)", () => {
     expect(loadConfig({ ...BASE, ...META, META_FB_API_BASE: "http://127.0.0.1:4322/" }).messenger?.graphBase).toBe("http://127.0.0.1:4322");
-    // y no cambia la base de Instagram
-    expect(loadConfig({ ...BASE, ...META, META_FB_API_BASE: "http://127.0.0.1:4322" }).instagram?.graphBase).toBe("https://graph.instagram.com");
+    // Instagram (Unified Login) usa la misma base de Facebook
+    expect(loadConfig({ ...BASE, ...META, META_FB_API_BASE: "http://127.0.0.1:4322" }).instagram?.graphBase).toBe("http://127.0.0.1:4322");
   });
 
   it("META_FB_API_BASE debe ser una URL", () => {

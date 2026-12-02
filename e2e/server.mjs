@@ -263,7 +263,7 @@ const orders = new OrderService({ db });
 const runner = new AgentRunner({ db, bookings: new BookingService(db), knowledge, orders, vehicles: new VehicleService({ db }), chatPublicURL: `http://${chatHost}`, model: "claude-sonnet-5-5", llm });
 // Instagram: siempre activo en el e2e, contra un Meta falso local (e2e/fake-meta.mjs) que además entrega webhooks firmados
 // a la API. Como con Google, el e2e arma las piezas directamente (no pasa por loadConfig): las URL del falso solo existen
-// aquí, nunca en un entorno desplegado. La renovación periódica de tokens no corre en el e2e (la cubren los tests de integración).
+// aquí, nunca en un entorno desplegado. Con Unified Login los tokens de Instagram no se renuevan.
 const metaBase = `http://127.0.0.1:${E2E_META_PORT}`;
 const fakeMeta = await startFakeMeta({ port: E2E_META_PORT, appSecret: META_APP_SECRET, webhookUrl: `http://127.0.0.1:${E2E_PORT}/api/webhooks/instagram`, messengerWebhookUrl: `http://127.0.0.1:${E2E_PORT}/api/webhooks/messenger`, apiBase: `http://127.0.0.1:${E2E_PORT}` });
 const integrationsKey = Buffer.alloc(32, 7).toString("base64");
@@ -308,12 +308,12 @@ const instagramConnect = createInstagramConnect({
   config: {
     appId: "e2e-meta-app-id",
     appSecret: META_APP_SECRET,
+    configId: "1234567890",
     key: integrationsKey,
     redirectUri: `${consoleURL}/api/merchant/integrations/instagram/callback`,
     oauthBase: metaBase,
-    apiBase: metaBase,
+    graphBase: metaBase,
   },
-  log: { warn() {} },
 });
 const messengerConnect = createMessengerConnect({
   db,

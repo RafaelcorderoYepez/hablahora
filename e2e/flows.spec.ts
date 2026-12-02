@@ -850,7 +850,7 @@ test.describe.serial("Instagram", () => {
     // Meta quedó suscrito a los mensajes de esa cuenta y hay un token de larga duración
     const state = await metaState();
     expect(state.subscribed).toContain(IG_ACCOUNT);
-    expect(state.lastLongToken).toMatch(/^long-/);
+    expect(state.lastLongToken).toMatch(/^igtoken-/);
   });
 
   test("un mensaje de un cliente: el agente responde por Instagram con el token del sitio y sin datos personales", async () => {

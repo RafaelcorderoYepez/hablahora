@@ -24,7 +24,7 @@ export {
 } from "./connections.js";
 export { SenderRateLimiter, NoticeThrottle, DEFAULT_SENDER_RATE_LIMIT, DEFAULT_CONNECTION_CAP, DEFAULT_NOTICE_INTERVAL_MS } from "./rate-limit.js";
 export { CHANNEL_TEXTS, channelText } from "./messages.js";
-export * from "./instagram-account.js";
+export * from "./instagram-unified.js";
 export * from "./instagram-connect.js";
 export * from "./messenger-account.js";
 export * from "./messenger-connect.js";

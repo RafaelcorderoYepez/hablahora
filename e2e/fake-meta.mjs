@@ -1,6 +1,6 @@
 // Meta / Instagram falso para el e2e: un servidor HTTP local con lo mínimo que usan el cliente de la cuenta y el adaptador
-// (consentimiento OAuth, canje del código, token de larga duración, renovación, /me, suscripción de webhooks y envío de
-// mensajes). Una sola base para todo: las rutas no se pisan. No valida versiones ni permisos.
+// (Unified Login de Instagram: diálogo con config_id, canje del código, /me/assigned_instagram_accounts, suscripción de
+// webhooks y envío de mensajes, todo en la base de Facebook). Una sola base para todo: las rutas no se pisan. No valida versiones ni permisos.
 // Además tiene un panel de pruebas (/__test/*): reiniciar, ver lo enviado (con su cabecera Authorization) y entregar a la
 // API un webhook de un cliente, firmado con el App Secret (o con una firma mala, para probar el rechazo).
 // También hace de Facebook para Messenger: diálogo de Facebook Login, canje del código, token de larga duración,
@@ -85,8 +85,9 @@ export async function startFakeMeta({ port, appSecret, webhookUrl, messengerWebh
       // ---------- Facebook (Messenger) ----------
       if (path === "/dialog/oauth" && method === "GET") {
         const back = new URL(q.get("redirect_uri"));
+        const unified = q.get("config_id") !== null; // Unified Login de Instagram: lleva config_id y no lleva scope
         const allow = new URL(back);
-        allow.searchParams.set("code", "e2e-fb-code");
+        allow.searchParams.set("code", unified ? "e2e-ig-code" : "e2e-fb-code");
         allow.searchParams.set("state", q.get("state") ?? "");
         const deny = new URL(back);
         deny.searchParams.set("error", "access_denied");
@@ -95,13 +96,19 @@ export async function startFakeMeta({ port, appSecret, webhookUrl, messengerWebh
         return send(
           res,
           200,
-          `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Facebook falso</title></head><body><main><h1>Facebook (falso) pide permiso</h1>` +
-            `<p>HablaHora quiere ver tus páginas y responder los mensajes que reciban.</p>` +
+          `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>${unified ? "Instagram falso" : "Facebook falso"}</title></head><body><main><h1>${unified ? "Instagram (falso) pide permiso" : "Facebook (falso) pide permiso"}</h1>` +
+            (unified ? `<p>HablaHora quiere leer y responder los mensajes directos de @${FAKE_IG_ACCOUNT.username}.</p>` : `<p>HablaHora quiere ver tus páginas y responder los mensajes que reciban.</p>`) +
             `<a href="${esc(allow.toString())}">Permitir</a> <a href="${esc(deny.toString())}">Cancelar</a></main></body></html>`,
           "text/html; charset=utf-8",
         );
       }
       if (path === "/oauth/access_token" && method === "GET") {
+        if (q.get("code") === "e2e-ig-code") {
+          if (!q.get("client_secret") || !q.get("redirect_uri")) return send(res, 400, { error: { message: "bad", code: 100 } });
+          lastLong = `igtoken-${++seq}`;
+          tokens.set(lastLong, FAKE_IG_ACCOUNT);
+          return send(res, 200, { access_token: lastLong, token_type: "bearer" });
+        }
         if (q.get("code") !== null) {
           if (q.get("code") !== "e2e-fb-code" || !q.get("client_secret") || !q.get("redirect_uri")) return send(res, 400, { error: { message: "bad", code: 100 } });
           const token = `fbshort-${++seq}`;
@@ -181,49 +188,12 @@ export async function startFakeMeta({ port, appSecret, webhookUrl, messengerWebh
         }
       }
 
-      // ---------- Instagram ----------
-      // pantalla de consentimiento: un enlace "Permitir" que vuelve a la API con code y state
-      if (path === "/oauth/authorize" && method === "GET") {
-        const back = new URL(q.get("redirect_uri"));
-        const allow = new URL(back);
-        allow.searchParams.set("code", "e2e-ig-code");
-        allow.searchParams.set("state", q.get("state") ?? "");
-        const deny = new URL(back);
-        deny.searchParams.set("error", "access_denied");
-        deny.searchParams.set("state", q.get("state") ?? "");
-        const esc = (s) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
-        return send(
-          res,
-          200,
-          `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Instagram falso</title></head><body><main><h1>Instagram (falso) pide permiso</h1>` +
-            `<p>HablaHora quiere leer y responder los mensajes directos de @${FAKE_IG_ACCOUNT.username}.</p>` +
-            `<a href="${esc(allow.toString())}">Permitir</a> <a href="${esc(deny.toString())}">Cancelar</a></main></body></html>`,
-          "text/html; charset=utf-8",
-        );
-      }
-      if (path === "/oauth/access_token" && method === "POST") {
-        const b = Object.fromEntries(new URLSearchParams(await readRaw(req)));
-        if (b.code !== "e2e-ig-code" || b.client_secret === undefined) return send(res, 400, { error_type: "OAuthException", code: 400, error_message: "Invalid authorization code" });
-        const token = `short-${++seq}`;
-        tokens.set(token, FAKE_IG_ACCOUNT);
-        return send(res, 200, { access_token: token, user_id: Number(FAKE_IG_ACCOUNT.userId), permissions: "instagram_business_basic,instagram_business_manage_messages" });
-      }
-      if (path === "/access_token" && method === "GET") {
-        if (!tokens.has(q.get("access_token")) || q.get("grant_type") !== "ig_exchange_token") return send(res, 400, { error: { message: "bad", code: 190 } });
-        lastLong = `long-${++seq}`;
-        tokens.set(lastLong, FAKE_IG_ACCOUNT);
-        return send(res, 200, { access_token: lastLong, token_type: "bearer", expires_in: 5_184_000 });
-      }
-      if (path === "/refresh_access_token" && method === "GET") {
-        if (!tokens.has(q.get("access_token")) || q.get("grant_type") !== "ig_refresh_token") return send(res, 400, { error: { message: "bad", code: 190 } });
-        lastLong = `long-${++seq}`;
-        tokens.set(lastLong, FAKE_IG_ACCOUNT);
-        return send(res, 200, { access_token: lastLong, token_type: "bearer", expires_in: 5_184_000 });
-      }
-      if (method === "GET" && /\/me$/.test(path)) {
+      // ---------- Instagram (Unified Login) ----------
+      // el diálogo y el canje del código van arriba, junto a los de Facebook (misma ruta, otro código)
+      if (path === "/me/assigned_instagram_accounts" && method === "GET") {
         const acc = tokens.get(bearer(req));
         if (!acc) return send(res, 401, { error: { message: "bad", code: 190 } });
-        return send(res, 200, { user_id: acc.userId, username: acc.username, account_type: acc.accountType });
+        return send(res, 200, { data: [{ id: acc.userId, username: acc.username }], paging: { cursors: { before: "0", after: "1" } } });
       }
       const sub = /\/([^/]+)\/subscribed_apps$/.exec(path);
       if (sub && (method === "POST" || method === "DELETE")) {

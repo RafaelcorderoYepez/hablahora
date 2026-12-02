@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 
-/** Webhook de Instagram (API de mensajería con inicio de sesión de Instagram): formas que usan los tests. */
+/** Webhook de Instagram (API de mensajería de Instagram con Unified Login): formas que usan los tests. */
 export interface IgEvent {
   account?: string;
   from?: string;

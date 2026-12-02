@@ -34,7 +34,7 @@ const SECRET = "meta-app-secret";
 const VERIFY = "verifica-me";
 const KEY = randomBytes(32).toString("base64");
 const PATH = "/api/webhooks/instagram";
-const GRAPH = "https://graph.instagram.com/v23.0";
+const GRAPH = "https://graph.facebook.com/v23.0";
 const TUE = "2026-10-13";
 const HOUR = 3_600_000;
 

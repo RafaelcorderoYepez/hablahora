@@ -9,7 +9,6 @@ import {
   ChannelConnectionService,
   ChannelDelivery,
   EmailCodeService,
-  instagramTokensDue,
   MemoryEmailSender,
   merchantInbox,
   merchantRead,
@@ -686,7 +685,7 @@ describe("Instagram y WhatsApp siguen igual con Messenger activo", () => {
     llm.script = [say("desde Instagram")];
     expect((await postTo(IG_PATH, JSON.stringify(igPayload({ mid: "ig.1", text: "hola" })))).statusCode).toBe(200);
     await server.background.idle();
-    expect(graph.map((g) => [g.url, g.auth, "messaging_type" in g.body])).toEqual([["https://graph.instagram.com/v23.0/ig-1/messages", "Bearer tok-ig", false]]);
+    expect(graph.map((g) => [g.url, g.auth, "messaging_type" in g.body])).toEqual([["https://graph.facebook.com/v23.0/ig-1/messages", "Bearer tok-ig", false]]);
 
     // cruzados: el objeto no coincide, se ignoran
     graph = [];
@@ -730,9 +729,8 @@ describe("tokens de página sin vencimiento", () => {
     expect(sentTexts()).toEqual(["hola"]);
   });
 
-  it("la renovación es solo de Instagram: ni con vencimiento NULL ni con uno dentro de la ventana toca las filas de Messenger", async () => {
+  it("el trabajo de canales ya no renueva tokens: una pasada no toca las filas de Messenger", async () => {
     const DAY = 24 * HOUR;
-    expect(await instagramTokensDue(app, now, 50)).toEqual([]); // la de Messenger (NULL) no cuenta
     await connections().upsert(IDS.tenantA, {
       locationId: IDS.locA,
       provider: "messenger",
@@ -741,14 +739,9 @@ describe("tokens de página sin vencimiento", () => {
       tokenExpiresAt: new Date(now.getTime() + 2 * DAY),
       tokenIssuedAt: new Date(now.getTime() - 40 * DAY),
     });
-    expect(await instagramTokensDue(app, now, 50)).toEqual([]);
-    const ticks = { refreshed: 0 };
-    const result = await runChannelTick({
-      instagram: { refreshConnection: async () => (ticks.refreshed++, { expiresAt: now }) },
-      ...dbChannelDue(app, () => now),
-      log: { error() {} },
-    });
-    expect(result).toMatchObject({ refreshed: 0, failed: 0, deferred: 0 });
-    expect(ticks.refreshed).toBe(0);
+    const before = await connections().get(IDS.tenantA, IDS.locA, "messenger");
+    const result = await runChannelTick({ ...dbChannelDue(app), log: { error() {} } });
+    expect(result).toEqual({ purged: expect.any(Number) });
+    expect(await connections().get(IDS.tenantA, IDS.locA, "messenger")).toEqual(before);
   });
 });

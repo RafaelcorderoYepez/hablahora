@@ -1,34 +1,37 @@
 import { verifySignature } from "../whatsapp/webhook.js";
 import { INSTAGRAM_LAST_ERRORS } from "./instagram-connect.js";
-import { META_GRAPH_INSTAGRAM_BASE } from "./meta-bases.js";
+import { META_GRAPH_FACEBOOK_BASE } from "./meta-bases.js";
 import { asId, asRecord, first, MAX_INBOUND_CHARS, safeAttachmentType, type Headers } from "./meta-parse.js";
 import { splitByBytes, type ChannelAccount, type ChannelAdapter, type ChannelInboundMessage } from "./adapter.js";
 
 /**
- * Instagram (mensajes directos) sobre el adaptador común. Hechos verificados en la documentación de Meta
- * (revisarlos de nuevo antes de pedir la revisión de la app):
+ * Instagram (mensajes directos) sobre el adaptador común, con "inicio de sesión unificado" (Unified Login). Hechos de la
+ * documentación de Meta (revisarlos de nuevo antes de pedir la revisión de la app):
  *
- * - API de mensajería de Instagram con inicio de sesión de Instagram. Envío:
- *   `POST https://graph.instagram.com/{version}/{ig-user-id}/messages` con `Authorization: Bearer <token>` y el
- *   cuerpo `{ recipient: { id: <IGSID> }, message: { text } }`. Con el flujo antiguo (inicio de sesión de Facebook)
- *   el mismo cuerpo va a `graph.facebook.com`: por eso la base es configurable.
- * - El texto es UTF-8 y de hasta 1000 BYTES por mensaje (no caracteres): un emoji pesa 4 y una tilde 2.
- * - Se puede responder hasta 24 h después del último mensaje del cliente. La etiqueta Human Agent lo extiende a
- *   7 días solo para respuestas de una persona; NO está implementada: pasadas las 24 h el equipo no puede
- *   responder (`reply_window_expired`) y el agente nunca escribe primero.
- * - Permisos: `instagram_business_basic` y `instagram_business_manage_messages`. La cuenta debe ser profesional.
- * - Webhook: `object: "instagram"`, `entry[].id` = id de la cuenta profesional, `entry[].messaging[]` con
+ * - Envío: `POST https://graph.facebook.com/{version}/{ig-user-id}/messages` con `Authorization: Bearer <token>` y el
+ *   cuerpo `{ recipient: { id: <IGSID> }, message: { text } }`. Los tokens de Unified Login no sirven en
+ *   `graph.instagram.com`: la base por defecto es la de Facebook (configurable solo para tests).
+ * - Se puede responder hasta 24 h después del último mensaje del cliente. La etiqueta Human Agent NO está implementada:
+ *   pasadas las 24 h el equipo no puede responder (`reply_window_expired`) y el agente nunca escribe primero.
+ * - Permisos de la configuración: `instagram_basic` e `instagram_manage_messages`.
+ * - Webhook (a nivel de app, objeto `instagram`): `entry[].id` = id de la cuenta profesional, `entry[].messaging[]` con
  *   `{ sender: { id }, recipient: { id }, timestamp (ms), message: { mid, text, is_echo?, attachments?, reply_to? } }`.
- *   Firma `X-Hub-Signature-256` = HMAC-SHA256 del cuerpo crudo con el App Secret (igual que WhatsApp). La
- *   verificación inicial es un GET con `hub.mode`, `hub.verify_token` y `hub.challenge`.
+ *   Firma `X-Hub-Signature-256` = HMAC-SHA256 del cuerpo crudo con el App Secret. La verificación inicial es un GET con
+ *   `hub.mode`, `hub.verify_token` y `hub.challenge`.
  * - Los ecos (lo que envía la propia cuenta, `is_echo` o `sender.id` = la cuenta) no son mensajes del cliente.
+ *
+ * SIN VERIFICAR con Meta real (se confirma en la primera prueba): (1) el cuerpo exacto y los límites de `POST .../messages`
+ * en Unified Login (se mantienen 1000 bytes UTF-8 por prudencia); (2) el código de error de la ventana de 24 h (se asume
+ * código 10, subcódigo 2534022); (3) si los mensajes llegan en `messaging[]` o en `changes[]` (una forma con `changes` y sin
+ * `messaging` se ignora y solo se registra el NOMBRE del campo, nunca su contenido); (4) que la cuenta tenga su página de
+ * Facebook vinculada y comparta ese permiso: si no, puede no recibir `messages`.
  *
  * El análisis es defensivo: una forma desconocida se ignora o se marca "no soportada"; nunca lanza.
  */
 
 /** 1000 bytes UTF-8 por mensaje de Instagram. */
 export const INSTAGRAM_MAX_BYTES = 1000;
-export const INSTAGRAM_DEFAULT_BASE = META_GRAPH_INSTAGRAM_BASE;
+export const INSTAGRAM_DEFAULT_BASE = META_GRAPH_FACEBOOK_BASE;
 
 /** Tipos de adjunto que se reconocen; cualquier otro se guarda como "archivo" (el valor llega al historial del agente). */
 const ATTACHMENT_TYPES = new Set(["image", "video", "audio", "file", "share", "story_mention", "ig_reel", "reel", "like_heart", "sticker", "location", "fallback", "template"]);
@@ -62,9 +65,11 @@ export interface InstagramAdapterOptions {
   appSecret: string;
   /** versión de la Graph API, p. ej. "v23.0" */
   graphVersion?: string;
-  /** base de la Graph API (por defecto graph.instagram.com) */
+  /** base de la Graph API (por defecto graph.facebook.com) */
   graphBase?: string;
   fetchImpl?: typeof fetch;
+  /** registro de diagnóstico (solo nombres de campos de formas no reconocidas, nunca contenido de Meta) */
+  log?: { info(message: string): void };
   /** tiempo máximo de cada envío (ms) */
   timeoutMs?: number;
   /**
@@ -111,7 +116,11 @@ export class InstagramAdapter implements ChannelAdapter {
     const out: ChannelInboundMessage[] = [];
     for (const rawEntry of root.entry) {
       const entry = asRecord(rawEntry);
-      if (!entry || !Array.isArray(entry.messaging)) continue; // comentarios y otros campos: fuera de esta versión
+      if (!entry) continue;
+      if (!Array.isArray(entry.messaging)) {
+        this.noteUnrecognized(entry); // comentarios y otros campos: fuera de esta versión
+        continue;
+      }
       const entryId = asId(entry.id);
       for (const rawEvent of entry.messaging) {
         try {
@@ -123,6 +132,24 @@ export class InstagramAdapter implements ChannelAdapter {
       }
     }
     return out;
+  }
+
+  /** Entradas con `changes` y sin `messaging`: se cuenta y se registra SOLO el nombre del campo (sin contenido) para diagnosticar. */
+  unrecognizedChanges = 0;
+  private noteUnrecognized(entry: Record<string, unknown>): void {
+    if (!Array.isArray(entry.changes)) return;
+    this.unrecognizedChanges++;
+    const fields = new Set<string>();
+    for (const c of entry.changes) {
+      const f = asRecord(c)?.field;
+      if (typeof f === "string" && /^[a-z_]{1,40}$/.test(f)) fields.add(f);
+      else fields.add("?");
+    }
+    try {
+      this.opts.log?.info(`[instagram] evento sin messaging, solo changes (campos: ${[...fields].slice(0, 10).join(", ")})`);
+    } catch {
+      // el diagnóstico nunca rompe el webhook
+    }
   }
 
   private parseEvent(rawEvent: unknown, entryId: string | null): ChannelInboundMessage | null {

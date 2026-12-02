@@ -96,7 +96,7 @@ export interface MerchantRoutesOptions {
   background?: BackgroundTasks;
   /** Google Calendar; sin él la integración existe solo como "no configurada" */
   google?: GoogleRoutesDeps;
-  /** conexión de Instagram por sitio (inicio de sesión de Instagram); sin ella solo existe como "no configurada" */
+  /** conexión de Instagram por sitio (Unified Login); sin ella solo existe como "no configurada" */
   instagramConnect?: InstagramConnectDeps;
   /** conexión de Messenger por sitio (Facebook Login); sin ella solo existe como "no configurada" */
   messengerConnect?: MessengerConnectDeps;

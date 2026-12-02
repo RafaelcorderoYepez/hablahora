@@ -32,6 +32,7 @@ import { createInstagram, createInstagramConnect } from "./instagram-setup.js";
 import { createMessenger, createMessengerConnect } from "./messenger-setup.js";
 import { createWhatsAppOwn } from "./whatsapp-setup.js";
 import { dbWhatsAppDue, startWhatsAppJob } from "./whatsapp-jobs.js";
+import { PendingSelections } from "./messenger-selection.js";
 import { dbChannelDue, startChannelJob } from "./channel-jobs.js";
 import { initMonitoring } from "./monitoring.js";
 import { orderNotifier } from "./order-notify.js";
@@ -235,15 +236,18 @@ const instagram = config.instagram
     })
   : undefined;
 
-// Conectar Instagram desde la consola (inicio de sesión de Instagram): además necesita META_APP_ID. Sin él, el webhook y
+// Instagram y Messenger comparten el almacén de selecciones pendientes (mismos topes; cada uno ve solo las suyas).
+const pendingSelections = config.instagram ? new PendingSelections(config.instagram.key) : undefined;
+
+// Conectar Instagram desde la consola (Unified Login): además necesita META_APP_ID y META_IG_CONFIG_ID. Sin ellos, el webhook y
 // las conexiones hechas a mano siguen funcionando, pero la consola ve "no configurada".
 const instagramConnect =
-  config.instagram?.connectEnabled && config.instagram.appId
+  config.instagram?.connectEnabled && config.instagram.appId && config.instagram.configId
     ? createInstagramConnect({
         db,
         connections,
-        config: { ...config.instagram, appId: config.instagram.appId },
-        log: { warn: (m) => console.warn(m) },
+        config: { ...config.instagram, appId: config.instagram.appId, configId: config.instagram.configId },
+        selections: pendingSelections,
       })
     : undefined;
 
@@ -264,7 +268,7 @@ const messenger = config.messenger
 // hechas a mano siguen funcionando, pero la consola ve "no configurada".
 const messengerConnect =
   config.messenger?.connectEnabled && config.messenger.appId
-    ? createMessengerConnect({ db, connections, config: { ...config.messenger, appId: config.messenger.appId } })
+    ? createMessengerConnect({ db, connections, config: { ...config.messenger, appId: config.messenger.appId }, selections: pendingSelections })
     : undefined;
 
 // respuestas del equipo desde la consola por los canales activos (WhatsApp, Instagram y Messenger)
@@ -335,9 +339,10 @@ const whatsappJob = whatsappOwn
   ? startWhatsAppJob({ intervalMs: config.whatsappOwn?.tickMs, reminders: whatsappOwn.reminders, ...dbWhatsAppDue(db), log: { error: (errorName, message) => app.log.error({ err: errorName }, message) }, background })
   : null;
 
-// Instagram: cada pocas horas renueva los tokens que vencen pronto (solo si se puede conectar desde la consola).
-const channelJob = instagramConnect
-  ? startChannelJob({ instagram: instagramConnect.service, ...dbChannelDue(db), log: { error: (err, message) => app.log.error({ err }, message) }, background })
+// Canales de mensajería (Instagram y Messenger): cada pocas horas limpia los eventos de deduplicación viejos. Los tokens de
+// Instagram con Unified Login no se renuevan.
+const channelJob = instagram || messenger || whatsappOwn
+  ? startChannelJob({ ...dbChannelDue(db), log: { error: (err, message) => app.log.error({ err }, message) }, background })
   : null;
 
 const shutdown = async () => {

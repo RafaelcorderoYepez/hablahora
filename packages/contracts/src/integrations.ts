@@ -90,11 +90,12 @@ export const InstagramSiteStatus = z.object({
   locationId: z.uuid(),
   locationName: z.string(),
   connected: z.boolean(),
-  /** 'expired' también cuando el token ya venció por fecha */
+  /** 'expired' lo marca el envío cuando Meta rechaza el token (con Unified Login el token no vence por defecto) */
   status: z.enum(["ok", "expired", "error", "disabled"]).nullable(),
   username: z.string().nullable(),
+  /** vencimiento real del token si Meta lo informó; casi siempre null. Sin renovación automática. */
   expiresAt: z.string().nullable(),
-  /** vence en menos de 7 días y sigue vivo */
+  /** obsoleto: siempre false (ya no hay renovación); la consola lo limpia en la fase 2 */
   expiringSoon: z.boolean(),
   lastError: z.string().nullable(),
 });
@@ -106,12 +107,29 @@ export const InstagramStatus = z.discriminatedUnion("configured", [
 ]);
 export type InstagramStatus = z.infer<typeof InstagramStatus>;
 
-/** Cuerpo de conectar, desconectar y renovar: el sitio (debe ser del negocio). */
+/** Cuerpo de conectar y desconectar: el sitio (debe ser del negocio). */
 export const InstagramSiteBody = z.strictObject({ locationId: z.uuid() });
 export type InstagramSiteBody = z.infer<typeof InstagramSiteBody>;
 
 export const InstagramConnectResult = z.object({ url: z.url() });
 export type InstagramConnectResult = z.infer<typeof InstagramConnectResult>;
+
+/** Forma del identificador de una selección pendiente de cuenta de Instagram (aleatorio, base64url). */
+export const INSTAGRAM_SELECTION_ID = /^[A-Za-z0-9_-]{16,64}$/;
+
+/** Las cuentas entre las que elegir (solo ids y @usuario, nunca tokens) y el sitio al que se conectará la elegida. */
+export const InstagramSelection = z.object({
+  locationId: z.uuid(),
+  locationName: z.string(),
+  accounts: z.array(z.object({ id: z.string(), name: z.string() })),
+});
+export type InstagramSelection = z.infer<typeof InstagramSelection>;
+
+export const InstagramSelectBody = z.strictObject({
+  selectionId: z.string().regex(INSTAGRAM_SELECTION_ID),
+  accountId: z.string().min(1).max(64),
+});
+export type InstagramSelectBody = z.infer<typeof InstagramSelectBody>;
 
 /** Motivos con los que el callback vuelve a la consola (`?instagram=error&reason=...`): lista cerrada. */
 export const INSTAGRAM_CALLBACK_REASONS = [
@@ -120,11 +138,14 @@ export const INSTAGRAM_CALLBACK_REASONS = [
   "expired_state",
   "no_session",
   "forbidden",
+  // obsoleto con Unified Login (solo hay cuentas profesionales): lo limpia la consola en la fase 2
   "not_professional",
+  "no_accounts",
   "account_in_use",
   "location_not_found",
   "exchange_failed",
   "subscribe_failed",
+  "selection_expired",
   "not_configured",
   "provider_error",
 ] as const;

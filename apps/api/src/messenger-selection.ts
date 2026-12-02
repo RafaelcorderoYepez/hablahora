@@ -1,16 +1,18 @@
 import { randomBytes } from "node:crypto";
-import { decryptSecret, encryptSecret, type FacebookPage } from "@hablahora/core";
+import { decryptSecret, encryptSecret } from "@hablahora/core";
 
 /**
- * Selección pendiente de página de Messenger: cuando la persona autorizó VARIAS páginas, el callback guarda aquí la lista
- * (con el token de cada una) mientras ella elige. Solo en memoria (un proceso, como el `state` y KeyedQueue), acotada,
+ * Selección pendiente de cuenta (página de Messenger o cuenta de Instagram): cuando la persona autorizó VARIAS, el callback
+ * guarda aquí la lista (con el token de cada una) mientras ella elige. Solo en memoria (un proceso, como el `state` y KeyedQueue), acotada,
  * con vencimiento de 10 minutos y de un solo uso. La lista va cifrada con la clave de integraciones y el id de la
  * selección como AAD, así que ni un volcado de memoria con el mapa a la vista deja los tokens en claro. Queda ligada a
  * negocio, usuario y sitio: solo quien inició el flujo puede verla o consumirla. Nunca devuelve tokens al ver la lista.
  *
  * Tope por negocio (`SELECTION_PER_TENANT`: crear otra descarta la más antigua de ESE negocio) y tope global
  * (`SELECTION_MAX`): lleno, `create` devuelve null (que la ruta convierte en "inténtalo más tarde") en vez de expulsar la
- * selección de otro negocio. Elegir una página la RESERVA (`take`) y solo se consume con `finish` tras conectar bien; si
+ * selección de otro negocio. Cada selección es de un proveedor (`provider`; `for()` da la vista de uno): una de Instagram
+ * no se puede ver ni consumir como una de Messenger ni al revés (además entra en el AAD del cifrado), pero los topes se
+ * comparten. Elegir una página la RESERVA (`take`) y solo se consume con `finish` tras conectar bien; si
  * falla, `release` la deja disponible hasta su vencimiento. Mientras está reservada, un segundo `take` no la ve.
  */
 
@@ -18,7 +20,18 @@ export const SELECTION_TTL_MS = 10 * 60_000;
 export const SELECTION_MAX = 200;
 export const SELECTION_PER_TENANT = 10;
 
+/** Un elemento elegible: id y nombre visibles, token secreto (y vencimiento ISO opcional) que nunca sale por la API. */
+export interface SelectionItem {
+  id: string;
+  name: string;
+  token: string;
+  expiresAt?: string | null;
+}
+
+export type SelectionProvider = "messenger" | "instagram";
+
 interface Entry {
+  provider: SelectionProvider;
   tenantId: string;
   userId: string;
   locationId: string;
@@ -34,19 +47,27 @@ export interface SelectionOwner {
 }
 
 export class PendingSelections {
-  private readonly entries = new Map<string, Entry>();
+  private entries = new Map<string, Entry>();
 
   constructor(
     private readonly key: string,
     private readonly clock: () => number = Date.now,
+    private readonly provider: SelectionProvider = "messenger",
   ) {}
+
+  /** La vista de un proveedor: comparte almacén y topes con esta, pero solo ve y consume sus propias selecciones. */
+  for(provider: SelectionProvider): PendingSelections {
+    const view = new PendingSelections(this.key, this.clock, provider);
+    view.entries = this.entries;
+    return view;
+  }
 
   get size(): number {
     return this.entries.size;
   }
 
   /** Guarda las páginas y devuelve el id de la selección (aleatorio, de un solo uso); null si el servidor está lleno. */
-  create(owner: SelectionOwner & { locationId: string }, pages: FacebookPage[]): string | null {
+  create(owner: SelectionOwner & { locationId: string }, pages: SelectionItem[]): string | null {
     const now = this.clock();
     this.sweep(now);
     // por negocio: se descarta la más antigua de ESE negocio (el Map conserva el orden de inserción), salvo la reservada
@@ -63,10 +84,11 @@ export class PendingSelections {
     if (this.entries.size >= SELECTION_MAX) return null;
     const id = randomBytes(24).toString("base64url");
     this.entries.set(id, {
+      provider: this.provider,
       tenantId: owner.tenantId,
       userId: owner.userId,
       locationId: owner.locationId,
-      blob: encryptSecret(JSON.stringify(pages), this.key, id),
+      blob: encryptSecret(JSON.stringify(pages), this.key, `${this.provider}:${id}`),
       expiresAt: now + SELECTION_TTL_MS,
       claimed: false,
     });
@@ -86,7 +108,7 @@ export class PendingSelections {
    * página no está en la lista no se reserva (se puede volver a elegir): `page_not_found`. Una selección ajena, vencida,
    * ya usada o reservada por otra petición es `not_found`, sin distinguir cuál.
    */
-  take(id: string, owner: SelectionOwner, pageId: string): { ok: true; locationId: string; page: FacebookPage } | { ok: false; reason: "not_found" | "page_not_found" } {
+  take(id: string, owner: SelectionOwner, pageId: string): { ok: true; locationId: string; page: SelectionItem } | { ok: false; reason: "not_found" | "page_not_found" } {
     const e = this.owned(id, owner);
     const pages = e ? this.open(id, e) : null;
     if (!e || !pages || e.claimed) return { ok: false, reason: "not_found" };
@@ -116,14 +138,14 @@ export class PendingSelections {
     const now = this.clock();
     this.sweep(now);
     const e = this.entries.get(id);
-    if (!e || e.tenantId !== owner.tenantId || e.userId !== owner.userId) return null;
+    if (!e || e.provider !== this.provider || e.tenantId !== owner.tenantId || e.userId !== owner.userId) return null;
     return e;
   }
 
-  private open(id: string, e: Entry): FacebookPage[] | null {
+  private open(id: string, e: Entry): SelectionItem[] | null {
     try {
-      const parsed = JSON.parse(decryptSecret(e.blob, this.key, id));
-      return Array.isArray(parsed) ? (parsed as FacebookPage[]) : null;
+      const parsed = JSON.parse(decryptSecret(e.blob, this.key, `${e.provider}:${id}`));
+      return Array.isArray(parsed) ? (parsed as SelectionItem[]) : null;
     } catch {
       this.entries.delete(id);
       return null;

@@ -17,6 +17,46 @@ describe("Instagram: datos del canal", () => {
   });
 });
 
+describe("Instagram: formas no reconocidas (diagnóstico)", () => {
+  it("una entrada con `changes` y sin `messaging` se ignora y solo se registra el NOMBRE del campo, nunca su contenido", () => {
+    const logs: string[] = [];
+    const a = adapter({ log: { info: (m) => void logs.push(m) } });
+    const body = {
+      object: "instagram",
+      entry: [{ id: "ig-1", time: 1, changes: [{ field: "messages", value: { sender: { id: "igsid-secreto" }, message: { text: "texto privado del cliente" } } }, { field: "co mments;<x>", value: {} }] }],
+    };
+    expect(a.parseWebhook(Buffer.from(JSON.stringify(body)))).toEqual([]);
+    expect(a.unrecognizedChanges).toBe(1);
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toContain("messages");
+    expect(logs[0]).not.toMatch(/igsid-secreto|texto privado|co mments|<x>/);
+    expect(logs[0]).toContain("?"); // un nombre raro se reemplaza
+  });
+
+  it("sin `changes` ni `messaging` no registra nada; un registro que falla no rompe el webhook", () => {
+    const logs: string[] = [];
+    adapter({ log: { info: (m) => void logs.push(m) } }).parseWebhook(Buffer.from(JSON.stringify({ object: "instagram", entry: [{ id: "ig-1" }] })));
+    expect(logs).toEqual([]);
+    const roto = adapter({
+      log: {
+        info: () => {
+          throw new Error("log caído");
+        },
+      },
+    });
+    expect(roto.parseWebhook(Buffer.from(JSON.stringify({ object: "instagram", entry: [{ id: "ig-1", changes: [{ field: "messages" }] }] })))).toEqual([]);
+  });
+
+  it("los mensajes en `messaging` siguen leyéndose igual aunque otra entrada del lote traiga `changes`", () => {
+    const logs: string[] = [];
+    const a = adapter({ log: { info: (m) => void logs.push(m) } });
+    const ok = JSON.parse(JSON.stringify(igPayload({ mid: "m1", text: "hola" })));
+    ok.entry.push({ id: "ig-1", changes: [{ field: "comments", value: {} }] });
+    expect(a.parseWebhook(Buffer.from(JSON.stringify(ok))).map((m) => m.providerMessageId)).toEqual(["m1"]);
+    expect(logs).toHaveLength(1);
+  });
+});
+
 describe("Instagram: leer el webhook", () => {
   it("un mensaje de texto", () => {
     expect(parse(igPayload({ mid: "m1", from: "igsid-9", text: "  Hola, ¿tienen hora? " }))).toEqual([
@@ -197,21 +237,21 @@ describe("Instagram: enviar", () => {
     return { calls, fetchImpl };
   };
 
-  it("POST a graph.instagram.com con Bearer, destinatario y texto", async () => {
+  it("POST a graph.facebook.com (Unified Login) con Bearer, destinatario y texto", async () => {
     const r = recorder();
     await adapter({ fetchImpl: r.fetchImpl }).send({ id: "ig-1", token: "tok-1" }, "igsid-9", "Hola ñandú 😀");
     expect(r.calls).toHaveLength(1);
-    expect(r.calls[0].url).toBe("https://graph.instagram.com/v23.0/ig-1/messages");
+    expect(r.calls[0].url).toBe("https://graph.facebook.com/v23.0/ig-1/messages");
     expect(r.calls[0].init.method).toBe("POST");
     expect((r.calls[0].init.headers as Record<string, string>).Authorization).toBe("Bearer tok-1");
     expect(JSON.parse(r.calls[0].init.body as string)).toEqual({ recipient: { id: "igsid-9" }, message: { text: "Hola ñandú 😀" } });
     expect(r.calls[0].init.signal).toBeInstanceOf(AbortSignal); // con tiempo máximo
   });
 
-  it("base y versión configurables (graph.facebook.com para el flujo antiguo)", async () => {
+  it("base y versión configurables (solo tests: otra base no llega a un entorno desplegado)", async () => {
     const r = recorder();
-    await adapter({ fetchImpl: r.fetchImpl, graphBase: "https://graph.facebook.com/", graphVersion: "v24.0" }).send({ id: "ig-1", token: "t" }, "x", "hola");
-    expect(r.calls[0].url).toBe("https://graph.facebook.com/v24.0/ig-1/messages");
+    await adapter({ fetchImpl: r.fetchImpl, graphBase: "https://fake.graph/", graphVersion: "v24.0" }).send({ id: "ig-1", token: "t" }, "x", "hola");
+    expect(r.calls[0].url).toBe("https://fake.graph/v24.0/ig-1/messages");
   });
 
   it("sin token no envía", async () => {

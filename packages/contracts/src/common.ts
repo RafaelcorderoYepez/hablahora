@@ -172,6 +172,10 @@ export const ErrorReason = z.enum([
   "instagram_refresh_too_early",
   "instagram_refresh_failed",
   "instagram_unavailable",
+  "instagram_selection_expired",
+  "instagram_account_not_found",
+  "instagram_account_in_use",
+  "instagram_subscribe_failed",
   // Messenger (conexión por sitio)
   "messenger_not_configured",
   "messenger_not_connected",

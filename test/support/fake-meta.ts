@@ -1,32 +1,38 @@
 /**
- * Instagram falso en memoria para los tests del inicio de sesión de Instagram: implementa, por `fetch`, el canje del código,
- * el token de larga duración, la renovación, /me y la suscripción de webhooks. Registra las llamadas (sin tokens en claro
- * fuera de los propios tokens de prueba) y permite fallar un paso a la vez.
+ * Meta falso en memoria para los tests de Instagram con Unified Login: implementa, por `fetch`, el canje del código
+ * (`GET /oauth/access_token`), `GET /me/assigned_instagram_accounts` (con paginación por cursor), la suscripción de
+ * webhooks de una cuenta (`POST`/`DELETE /{id}/subscribed_apps`) y el envío (`POST /{id}/messages`, en el host de Facebook).
+ * El diálogo (`/{version}/dialog/oauth`) lo abre el navegador, no `fetch`. Registra las llamadas (con el host) y deja fallar un
+ * paso a la vez.
  */
 
 export interface FakeIgAccount {
-  userId: string;
+  id: string;
   username: string;
-  accountType: string;
 }
 
-export type FakeMetaStep = "code" | "long" | "refresh" | "me" | "subscribe" | "unsubscribe";
+export type FakeMetaStep = "code" | "accounts" | "subscribe" | "unsubscribe" | "messages";
 
 export class FakeMeta {
-  /** código de autorización → cuenta */
-  readonly codes = new Map<string, FakeIgAccount>();
-  readonly calls: { step: FakeMetaStep; method: string; path: string; form?: Record<string, string>; auth?: string | null; query?: Record<string, string> }[] = [];
+  /** código de autorización → cuentas que la persona compartió */
+  readonly codes = new Map<string, FakeIgAccount[]>();
+  readonly calls: { step: FakeMetaStep; method: string; host: string; path: string; form?: Record<string, string>; auth?: string | null; query?: Record<string, string>; json?: unknown }[] = [];
   /** pasos que fallan: step → [HTTP, cuerpo] */
   readonly failures = new Map<FakeMetaStep, [number, unknown]>();
-  /** token vigente → cuenta */
-  readonly tokens = new Map<string, FakeIgAccount>();
+  /** token vigente → cuentas que cubre */
+  readonly tokens = new Map<string, FakeIgAccount[]>();
   readonly subscribed = new Set<string>();
+  /** `expires_in` que devuelve el canje (undefined = no lo incluye, como un token que no vence) */
+  expiresIn: number | undefined = undefined;
+  /** tamaño de página de /me/assigned_instagram_accounts (para probar la paginación) */
+  pageSize = 100;
   private n = 0;
 
-  account(code: string, a: Partial<FakeIgAccount> = {}): FakeIgAccount {
-    const acc = { userId: "17841400000000001", username: "salon.aurora", accountType: "BUSINESS", ...a };
-    this.codes.set(code, acc);
-    return acc;
+  /** Registra un código que, al canjearse, comparte estas cuentas. */
+  account(code: string, accounts: Partial<FakeIgAccount> | FakeIgAccount[] = {}): FakeIgAccount[] {
+    const list = Array.isArray(accounts) ? accounts : [{ id: "17841400000000001", username: "salon.aurora", ...accounts }];
+    this.codes.set(code, list);
+    return list;
   }
 
   fail(step: FakeMetaStep, status = 500, body: unknown = { error: { message: "falla de prueba", code: status === 500 ? 2 : 190 } }) {
@@ -46,58 +52,57 @@ export class FakeMeta {
     const method = (init?.method ?? "GET").toUpperCase();
     const headers = new Headers(init?.headers);
     const form = init?.body instanceof URLSearchParams ? Object.fromEntries(init.body) : undefined;
+    const json = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
     const query = Object.fromEntries(url.searchParams);
     const auth = headers.get("authorization")?.replace(/^Bearer /, "") ?? null;
-    const path = url.pathname;
+    const path = url.pathname.replace(/^\/v\d+\.\d+/, "");
     const record = (step: FakeMetaStep) => {
-      this.calls.push({ step, method, path, form, auth, query });
+      this.calls.push({ step, method, host: url.host, path, form, auth, query, json });
       const f = this.failures.get(step);
       return f ? this.json(f[1], f[0]) : null;
     };
+    const bad = () => this.json({ error: { message: "bad", code: 190 } }, 400);
 
-    if (method === "POST" && path === "/oauth/access_token") {
+    if (method === "GET" && path === "/oauth/access_token") {
       const failed = record("code");
       if (failed) return failed;
-      const acc = this.codes.get(form?.code ?? "");
-      if (!acc) return this.json({ error_type: "OAuthException", code: 400, error_message: "Invalid authorization code" }, 400);
-      const token = `short-${++this.n}`;
-      this.tokens.set(token, acc);
-      return this.json({ access_token: token, user_id: Number(acc.userId), permissions: "instagram_business_basic,instagram_business_manage_messages" });
+      const accounts = this.codes.get(query.code ?? "");
+      if (!accounts || !query.client_secret || !query.client_id || !query.redirect_uri) return bad();
+      const token = `igtoken-${++this.n}`;
+      this.tokens.set(token, accounts);
+      return this.json({ access_token: token, token_type: "bearer", ...(this.expiresIn !== undefined ? { expires_in: this.expiresIn } : {}) });
     }
-    if (method === "GET" && path === "/access_token") {
-      const failed = record("long");
+    if (method === "GET" && path === "/me/assigned_instagram_accounts") {
+      const failed = record("accounts");
       if (failed) return failed;
-      const acc = this.tokens.get(query.access_token);
-      if (!acc || query.grant_type !== "ig_exchange_token" || !query.client_secret) return this.json({ error: { message: "bad", code: 190 } }, 400);
-      const token = `long-${++this.n}`;
-      this.tokens.set(token, acc);
-      return this.json({ access_token: token, token_type: "bearer", expires_in: 5_184_000 });
+      const accounts = auth ? this.tokens.get(auth) : undefined;
+      if (!accounts) return this.json({ error: { message: "bad", code: 190 } }, 401);
+      const start = query.after ? Number(query.after) : 0;
+      const slice = accounts.slice(start, start + this.pageSize);
+      const end = start + slice.length;
+      return this.json({
+        data: slice.map((a) => ({ id: a.id, username: a.username })),
+        paging: { cursors: { before: String(start), after: String(end) }, ...(end < accounts.length ? { next: `https://graph.facebook.com/v23.0/me/assigned_instagram_accounts?after=${end}` } : {}) },
+      });
     }
-    if (method === "GET" && path === "/refresh_access_token") {
-      const failed = record("refresh");
-      if (failed) return failed;
-      const acc = this.tokens.get(query.access_token);
-      if (!acc || query.grant_type !== "ig_refresh_token") return this.json({ error: { message: "bad", code: 190 } }, 400);
-      const token = `long-${++this.n}`;
-      this.tokens.set(token, acc);
-      return this.json({ access_token: token, token_type: "bearer", expires_in: 5_184_000 });
-    }
-    if (method === "GET" && /\/me$/.test(path)) {
-      const failed = record("me");
-      if (failed) return failed;
-      const acc = auth ? this.tokens.get(auth) : undefined;
-      if (!acc) return this.json({ error: { message: "bad", code: 190 } }, 401);
-      return this.json({ user_id: acc.userId, username: acc.username, account_type: acc.accountType });
-    }
-    const sub = /\/([^/]+)\/subscribed_apps$/.exec(path);
+    const sub = /^\/([^/]+)\/subscribed_apps$/.exec(path);
     if (sub && (method === "POST" || method === "DELETE")) {
       const step = method === "POST" ? "subscribe" : "unsubscribe";
       const failed = record(step);
       if (failed) return failed;
-      if (!auth || !this.tokens.has(auth)) return this.json({ error: { message: "bad", code: 190 } }, 401);
+      const covered = auth ? this.tokens.get(auth) : undefined;
+      if (!covered || !covered.some((a) => a.id === sub[1])) return this.json({ error: { message: "bad", code: 190 } }, 401);
       if (method === "POST") this.subscribed.add(sub[1]);
       else this.subscribed.delete(sub[1]);
       return this.json({ success: true });
+    }
+    const msg = /^\/([^/]+)\/messages$/.exec(path);
+    if (msg && method === "POST") {
+      const failed = record("messages");
+      if (failed) return failed;
+      const covered = auth ? this.tokens.get(auth) : undefined;
+      if (!covered || !covered.some((a) => a.id === msg[1])) return this.json({ error: { message: "bad", code: 190 } }, 401);
+      return this.json({ recipient_id: json?.recipient?.id, message_id: `mid.${++this.n}` });
     }
     return this.json({ error: { message: "ruta desconocida" } }, 404);
   };

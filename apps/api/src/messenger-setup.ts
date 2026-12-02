@@ -61,6 +61,8 @@ export interface MessengerConnectSetupOptions {
   connections: ChannelConnectionService;
   /** de la configuración (`config.messenger`, con META_APP_ID) o, en tests y e2e, armado a mano */
   config: { appId: string; appSecret: string; key: string; redirectUri: string; graphVersion?: string; graphBase?: string; oauthBase?: string };
+  /** el almacén de selecciones compartido con Instagram (mismos topes); si falta, uno propio */
+  selections?: PendingSelections;
   clock?: () => Date;
   fetchImpl?: typeof fetch;
 }
@@ -86,7 +88,7 @@ export function createMessengerConnect(o: MessengerConnectSetupOptions): { route
       service,
       client,
       oauth: new MetaOAuthState(o.config.key, now, "messenger"),
-      selections: new PendingSelections(o.config.key, now),
+      selections: (o.selections ?? new PendingSelections(o.config.key, now)).for("messenger"),
       redirectUri: o.config.redirectUri,
     },
     service,

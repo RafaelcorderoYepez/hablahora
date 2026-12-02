@@ -1,4 +1,4 @@
-import { META_FACEBOOK_WWW_BASE, META_GRAPH_FACEBOOK_BASE, META_OFFICIAL_GRAPH_BASES, META_OFFICIAL_WHATSAPP_BASES } from "@hablahora/core";
+import { META_FACEBOOK_WWW_BASE, META_GRAPH_FACEBOOK_BASE, META_OFFICIAL_WHATSAPP_BASES } from "@hablahora/core";
 import { z } from "zod";
 
 // Configuración de la API desde variables de entorno. Se valida todo al arrancar y,
@@ -81,25 +81,19 @@ const Env = z.object({
   // cada cuántos ms corre el trabajo de recordatorios de WhatsApp (por defecto 60000); cambiarlo solo fuera de un entorno desplegado (e2e)
   WHATSAPP_TICK_MS: z.coerce.number().int().min(500).max(600_000).optional(),
 
-  // Instagram (mensajes directos). Secreto y token de verificación del webhook, más INTEGRATIONS_KEY (los tokens por
-  // sitio van cifrados): todos o ninguno. META_APP_ID lo usará el inicio de sesión de Instagram (M3): se acepta ya.
+  // Instagram (Unified Login) y Messenger comparten la app de Meta. Secreto y token de verificación del webhook, más
+  // INTEGRATIONS_KEY (los tokens por sitio van cifrados): todos o ninguno. META_APP_ID y META_IG_CONFIG_ID (la configuración
+  // de Unified Login creada en el panel, solo dígitos, no es secreto) habilitan CONECTAR desde la consola.
   META_APP_ID: z.string().optional(),
   META_APP_SECRET: z.string().optional(),
   META_VERIFY_TOKEN: z.string().optional(),
+  META_IG_CONFIG_ID: z.string().regex(/^\d{1,32}$/, "META_IG_CONFIG_ID debe ser solo dígitos").optional(),
   // va dentro de la URL de la Graph API: solo "vNN.N"
   META_GRAPH_VERSION: z.string().regex(/^v\d+\.\d+$/, "META_GRAPH_VERSION debe verse como v23.0").default("v23.0"),
-  // base de la Graph API (por defecto graph.instagram.com). Fuera de un entorno desplegado se puede apuntar a un
-  // Instagram falso; desplegado solo valen las dos bases oficiales de Meta
-  META_GRAPH_BASE: url("META_GRAPH_BASE").optional(),
-  // inicio de sesión de Instagram (M3): bases sobrescribibles SOLO fuera de un entorno desplegado (un Instagram falso en
-  // tests y e2e). OAUTH_BASE sirve la pantalla de consentimiento y el canje del código; API_BASE, el Graph de Instagram
-  // (token de larga duración, renovación, /me y suscripción de webhooks)
-  META_OAUTH_BASE: url("META_OAUTH_BASE").optional(),
-  META_API_BASE: url("META_API_BASE").optional(),
-  // Messenger: base de la Graph API de Facebook (por defecto graph.facebook.com). Mismas reglas que META_GRAPH_BASE:
-  // fuera de un entorno desplegado se puede apuntar a un Meta falso; desplegado solo vale la base oficial
+  // Instagram y Messenger: base de la Graph API de Facebook (por defecto graph.facebook.com). Fuera de un entorno
+  // desplegado se puede apuntar a un Meta falso; desplegado solo vale la base oficial
   META_FB_API_BASE: url("META_FB_API_BASE").optional(),
-  // Messenger: base del diálogo de Facebook Login (por defecto www.facebook.com). Mismas reglas: solo la oficial desplegado
+  // Instagram y Messenger: base del diálogo de Facebook (por defecto www.facebook.com). Mismas reglas: solo la oficial desplegado
   META_FB_OAUTH_BASE: url("META_FB_OAUTH_BASE").optional(),
 
   // WhatsApp por sitio (cuenta propia de cada negocio): base de la Graph API de Facebook para validar el número y enviar
@@ -141,7 +135,8 @@ export interface Config {
    * La versión de la Graph API es META_GRAPH_VERSION.
    */
   whatsappOwn: { key: string; graphVersion: string; graphBase: string; tickMs?: number } | null;
-  /** Messenger: se enciende junto con Instagram (mismo juego todo-o-nada de variables de Meta); null si no hay variables */
+  /** Messenger: se enciende junto con Instagram (mismo juego todo-o-nada de variables de Meta); null si no hay variables.
+   *  Sus bases (graphBase, oauthBase) también las usa Instagram. */
   messenger: {
     appSecret: string;
     verifyToken: string;
@@ -164,13 +159,14 @@ export interface Config {
     graphVersion: string;
     graphBase: string;
     key: string;
-    /** el inicio de sesión de Instagram (conectar desde la consola) solo existe con META_APP_ID */
+    /** Unified Login (conectar desde la consola) solo existe con META_APP_ID y META_IG_CONFIG_ID */
     connectEnabled: boolean;
+    /** id de la configuración de Unified Login (config_id del diálogo) */
+    configId: string | null;
     /** la que hay que registrar en el panel de Meta: pasa por el origen de la consola (y su proxy /api) */
     redirectUri: string;
-    /** solo fuera de entornos desplegados */
+    /** diálogo de Facebook; solo fuera de entornos desplegados */
     oauthBase?: string;
-    apiBase?: string;
   } | null;
   /** Google Calendar: apagado si falta alguna de las tres variables (y entonces no hay nada más) */
   google: GoogleConfig;
@@ -212,7 +208,6 @@ function isValidIntegrationsKey(v: string): boolean {
 }
 
 /** Las bases oficiales de la Graph API de Meta (las únicas que valen en un entorno desplegado): la lista del adaptador. */
-const META_OFFICIAL_BASES = META_OFFICIAL_GRAPH_BASES;
 
 const originOf = (u: string) => new URL(u).origin;
 /** localhost, 127.0.0.1 o ::1 (cualquier puerto) */
@@ -318,8 +313,8 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     problems.push(`CALENDAR_TICK_MS no se permite en un entorno desplegado (${deployed}): es solo para pruebas. Quítala`);
   }
 
-  // Instagram: todo o nada (el secreto y el token del webhook, y la clave que cifra los tokens por sitio)
-  const metaIntent = [e.META_APP_ID, e.META_APP_SECRET, e.META_VERIFY_TOKEN].some(Boolean);
+  // Instagram y Messenger: todo o nada (el secreto y el token del webhook, y la clave que cifra los tokens por sitio)
+  const metaIntent = [e.META_APP_ID, e.META_APP_SECRET, e.META_VERIFY_TOKEN, e.META_IG_CONFIG_ID].some(Boolean);
   const metaMissing = (
     [
       ["META_APP_SECRET", e.META_APP_SECRET],
@@ -332,14 +327,9 @@ export function loadConfig(source: Record<string, string | undefined> = process.
   if (metaIntent && metaMissing.length) {
     problems.push(`Instagram necesita META_APP_SECRET, META_VERIFY_TOKEN e INTEGRATIONS_KEY juntas: falta ${metaMissing.join(", ")}`);
   }
-  const graphBase = (e.META_GRAPH_BASE ?? "https://graph.instagram.com").replace(/\/+$/, "");
-  if (e.META_GRAPH_BASE && deployed && !(META_OFFICIAL_BASES as readonly string[]).includes(graphBase)) {
-    // mandaría el token de la cuenta y los mensajes de los clientes a otro servidor
-    problems.push(
-      `META_GRAPH_BASE no se permite en un entorno desplegado (${deployed}) salvo ${META_OFFICIAL_BASES.join(" o ")}: solo sirve para tests con un Instagram falso. Quítala`,
-    );
+  if (metaIntent && e.META_IG_CONFIG_ID && !e.META_APP_ID) {
+    problems.push("Conectar Instagram necesita META_APP_ID junto con META_IG_CONFIG_ID");
   }
-
   const fbBase = (e.META_FB_API_BASE ?? META_GRAPH_FACEBOOK_BASE).replace(/\/+$/, "");
   if (e.META_FB_API_BASE && deployed && fbBase !== META_GRAPH_FACEBOOK_BASE) {
     // mandaría el token de la página y los mensajes de los clientes a otro servidor
@@ -361,19 +351,6 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     // mandaría el código de autorización de Facebook y a la persona a otro servidor
     problems.push(
       `META_FB_OAUTH_BASE no se permite en un entorno desplegado (${deployed}) salvo ${META_FACEBOOK_WWW_BASE}: solo sirve para tests con un Facebook falso. Quítala`,
-    );
-  }
-
-  const metaOverrides = (
-    [
-      ["META_OAUTH_BASE", e.META_OAUTH_BASE],
-      ["META_API_BASE", e.META_API_BASE],
-    ] as const
-  ).filter(([, v]) => v);
-  if (metaOverrides.length && deployed) {
-    // mandaría el secreto de la app, el código de autorización y los tokens a otro servidor
-    problems.push(
-      `${metaOverrides.map(([n]) => n).join(", ")} no se permite en un entorno desplegado (${deployed}): solo sirve para tests con un Instagram falso. Quítala`,
     );
   }
 
@@ -477,12 +454,12 @@ export function loadConfig(source: Record<string, string | undefined> = process.
             appSecret: e.META_APP_SECRET!,
             verifyToken: e.META_VERIFY_TOKEN!,
             graphVersion: e.META_GRAPH_VERSION,
-            graphBase,
+            graphBase: fbBase,
             key: e.INTEGRATIONS_KEY!.trim(),
-            connectEnabled: !!e.META_APP_ID,
+            connectEnabled: !!e.META_APP_ID && !!e.META_IG_CONFIG_ID,
+            configId: e.META_IG_CONFIG_ID ?? null,
             redirectUri: `${originOf(e.CONSOLE_URL)}${INSTAGRAM_CALLBACK_PATH}`,
-            oauthBase: e.META_OAUTH_BASE?.replace(/\/+$/, ""),
-            apiBase: e.META_API_BASE?.replace(/\/+$/, ""),
+            oauthBase: fbOauthBase,
           }
         : null,
     whatsapp:
