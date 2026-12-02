@@ -281,6 +281,18 @@ describe("Instagram: enviar", () => {
     expect(err.message).not.toContain("Session has expired");
   });
 
+  it("un error de permisos (#200, p. ej. 'Permitir acceso a los mensajes' apagado) falla el envío sin sacar la conexión de servicio", async () => {
+    const marks: unknown[] = [];
+    const body = JSON.stringify({ error: { message: "(#200) The account owner has disabled access", type: "OAuthException", code: 200 } });
+    const r = recorder(() => new Response(body, { status: 400 }));
+    const err = await adapter({ fetchImpl: r.fetchImpl, onTokenProblem: (id, status) => void marks.push([id, status]) })
+      .send({ id: "ig-1", token: "t" }, "x", "hola")
+      .catch((e) => e);
+    expect(err).toBeInstanceOf(ChannelApiError);
+    expect(err.info).toMatchObject({ code: 200, tokenProblem: false });
+    expect(marks).toEqual([]);
+  });
+
   it("si marcar la conexión falla, el error original sigue siendo el de Meta", async () => {
     const r = recorder(() => new Response(JSON.stringify({ error: { code: 190, message: "x" } }), { status: 400 }));
     const err = await adapter({

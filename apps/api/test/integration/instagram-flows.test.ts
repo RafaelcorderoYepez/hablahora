@@ -510,12 +510,10 @@ describe("errores de la Graph API", () => {
     expect(graph.map((g) => [g.auth, g.body.message.text])).toEqual([["Bearer tok-nuevo", "¡de vuelta!"]]);
   });
 
-  it("permisos revocados (200) o HTTP 401: la conexión queda en 'error' o 'expired'", async () => {
+  it("un error de permisos (200) falla ese envío sin tocar la conexión; HTTP 401 la deja 'expired'", async () => {
     graphReply = metaError(403, { message: "Permissions error", code: 200 });
     await dm("hola", [say("x")]);
-    expect(await status()).toMatchObject({ status: "error", last_error: expect.stringContaining("rechazó") });
-    expect((await status()).last_error).not.toContain("Permissions error"); // el texto de Meta no se guarda
-    await connections().upsert(IDS.tenantA, { locationId: IDS.locA, provider: "instagram", accountId: "ig-1", token: "t2" });
+    expect(await status()).toMatchObject({ status: "ok", last_error: null }); // p. ej. "Permitir acceso a los mensajes" apagado
     graphReply = () => new Response("unauthorized", { status: 401 });
     await dm("hola", [say("x")]);
     expect(await status()).toMatchObject({ status: "expired" });

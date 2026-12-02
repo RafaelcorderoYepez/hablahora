@@ -311,7 +311,7 @@ sigue fuera está en `docs/ROADMAP.md`.
   plan, límite por cliente) y llama al agente. **Un canal nuevo es un adaptador nuevo + el CHECK de la migración + sus etiquetas
   (consola, es/en), no un pipeline nuevo.** El prompt nombra el canal de la conversación (`socialChannelName` en `runner.ts`), nunca "WhatsApp" fijo.
 - **Credenciales por sitio en `channel_connections`**, con el token cifrado (AES-256-GCM, AAD = id de la conexión) con `INTEGRATIONS_KEY`;
-  nunca en logs ni en respuestas. El `state` de OAuth va firmado y ligado a sesión, negocio y sitio, de un solo uso y con vencimiento.
+  nunca en logs ni en respuestas. El `state` de OAuth va firmado y ligado a usuario, negocio y sitio, de un solo uso y con vencimiento.
 - **La firma del webhook es obligatoria** (`X-Hub-Signature-256` sobre el cuerpo crudo); sin ella o inválida, 401 y nada se procesa.
 - **Las URL de Meta (`META_FB_API_BASE`, `META_FB_OAUTH_BASE`, las mismas para Instagram y Messenger) se sobrescriben solo fuera de un entorno desplegado**
   (`deployedReason`); el e2e usa un Meta falso local (`e2e/fake-meta.mjs`) y arma las piezas directamente, sin `loadConfig`.
@@ -322,13 +322,13 @@ sigue fuera está en `docs/ROADMAP.md`.
   Messenger (`InstagramConnectService`). El token (de usuario del sistema, cubre todas las cuentas compartidas) se guarda cifrado con
   `token_expires_at` NULL salvo que Meta informe vencimiento; **no hay renovación ni trabajo de renovación** (`channel-jobs.ts` solo purga
   `inbound_events`). Con varias cuentas, la selección pendiente es **el mismo almacén en memoria que el de Messenger** con un discriminador de
-  proveedor (una selección de un proveedor no se toma por las rutas del otro). Puntos sin verificar con Meta real: README "Puntos sin verificar".
+  proveedor (una selección de un proveedor no se toma por las rutas del otro); **los topes (10 por negocio, 200 global) se comparten entre Instagram y Messenger**. En la configuración de Meta conviene elegir un token que **no venza** (no hay renovación ni aviso previo: si vence, la conexión pasa a `expired` y hay que reconectar). Solo HTTP 401 y los códigos 190/102 sacan una conexión de servicio; un error de permisos falla ese envío. Puntos sin verificar con Meta real: README "Puntos sin verificar".
 - **Instagram (canal):** ventana de 24 h (el equipo no responde pasada; sin etiqueta Human Agent) y el agente nunca escribe primero; mensajes de
   hasta 1000 bytes (`splitByBytes`); los mensajes que no son texto reciben un aviso fijo sin pasar por el modelo. El cliente no trae
   teléfono: el contacto se guarda **sin verificar**, como en el chat web, y el cliente solo ve lo de **su** conversación. El IGSID es el
   `external_id` y nunca llega al modelo.
 - **Un canal está activo si la conexión de su sitio está `ok`** (no usa `locations.chat_enabled`, que es solo del chat web). Reconectar un
-  sitio a otra cuenta no cancela la suscripción de la anterior (sus mensajes se ignoran). `account_in_use` no dice de quién es la cuenta.
+  sitio a otra cuenta da de baja la suscripción de la anterior (mejor esfuerzo). `account_in_use` no dice de quién es la cuenta.
   El contacto sin verificar acepta cualquier correo y los avisos de reserva van ahí, como en el chat web.
 - **Nada de Meta se guarda ni se devuelve como texto**: `last_error` son textos fijos (`INSTAGRAM_LAST_ERRORS`); en logs, solo estado y códigos; la
   URL registrada no lleva la cadena de consulta (códigos de OAuth, `hub.verify_token`). Antes de una respuesta del equipo ya enviada, si
@@ -339,7 +339,7 @@ sigue fuera está en `docs/ROADMAP.md`.
 - **Facebook Login con elección de página** (`FacebookPagesClient`, `MessengerConnectService`): el **token de usuario nunca se guarda** (solo
   sirve para listar `me/accounts`); se guarda el token de la **página**, cifrado, sin vencimiento conocido (`token_expires_at` NULL) y **sin
   trabajo de renovación** (tampoco el de Instagram, que ya no tiene). Con varias páginas, la **selección pendiente vive en memoria**
-  (`PendingSelections`: cifrada, 10 min, ligada a sesión, negocio y sitio; la API nunca devuelve tokens; tope por negocio de 10 y global de 200, lleno
+  (`PendingSelections`: cifrada, 10 min, ligada a usuario, negocio y sitio; la API nunca devuelve tokens; tope por negocio de 10 y global de 200, lleno
   rechaza en vez de expulsar a otro negocio; elegir la reserva y solo se gasta tras conectar bien, así que `account_in_use` o un fallo de suscripción la conservan). El `state` de OAuth
   de cada proveedor tiene **su propio dominio de firma** (uno de Instagram no vale en Messenger ni al revés). Reconectar a otra página
   da de baja la suscripción de la anterior; desconectar la quita (mejor esfuerzo).

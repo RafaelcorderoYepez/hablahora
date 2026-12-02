@@ -441,7 +441,7 @@ Flujo (`apps/api/src/routes/instagram-connect.ts`, `meta-oauth.ts`, `messenger-s
    `config_id`, `redirect_uri`, `response_type=code` y un `state` firmado. **Sin `scope`**: los permisos salen de la configuración.
 2. El `state` (HMAC con una clave derivada de `INTEGRATIONS_KEY`, con su propio dominio de firma `instagram`: uno de Messenger no
    vale aquí ni al revés) lleva negocio, usuario **y sitio**, vence a los 10 minutos y es de un solo uso; el callback lo exige ligado
-   a la sesión que vuelve.
+   al usuario que vuelve (administrador de ese negocio).
 3. `GET /api/merchant/integrations/instagram/callback` (sin guardia, con sesión verificada: administrador de un negocio activo)
    canjea el código (`GET https://graph.facebook.com/{versión}/oauth/access_token?client_id&client_secret&code&redirect_uri`, con
    los datos de la app de Meta; devuelve un token de usuario del sistema) y lista las cuentas compartidas
