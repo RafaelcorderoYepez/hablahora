@@ -265,7 +265,7 @@ describe("callback con una sola cuenta", () => {
     // y la consola lo ve, sin token
     const res = await v.get(`${I}/status`);
     const s = InstagramStatus.parse(res.json());
-    expect(s.configured && s.sites.find((x) => x.locationId === NORTE)).toMatchObject({ connected: true, status: "ok", username: "salon.aurora", expiresAt: null, expiringSoon: false });
+    expect(s.configured && s.sites.find((x) => x.locationId === NORTE)).toMatchObject({ connected: true, status: "ok", username: "salon.aurora" });
     expect(res.body).not.toMatch(/igtoken|token/i);
   });
 
@@ -653,8 +653,8 @@ describe("estado de la conexión en la consola", () => {
       const s = InstagramStatus.parse((await v.get(`${I}/status`)).json());
       return s.configured ? s.sites.find((x) => x.locationId === SITE)! : null;
     };
-    expect(await site()).toMatchObject({ status: "ok", expiringSoon: false });
+    expect(await site()).toMatchObject({ status: "ok" });
     now = new Date(now.getTime() + 4 * 86_400_000);
-    expect(await site()).toMatchObject({ status: "expired", expiringSoon: false });
+    expect(await site()).toMatchObject({ status: "expired" });
   });
 });

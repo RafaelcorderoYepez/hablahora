@@ -9,6 +9,7 @@ import type {
   GoogleSyncResult,
   BookingModel,
   InstagramConnectResult,
+  InstagramSelection,
   InstagramSiteStatus,
   MessengerConnectResult,
   MessengerSelection,
@@ -48,7 +49,7 @@ export function IntegrationsPage({
   reason,
 }: {
   returned?: "ok" | "error";
-  instagramReturned?: "ok" | "error";
+  instagramReturned?: "ok" | "error" | "select";
   messengerReturned?: "ok" | "error" | "select";
   selection?: string;
   reason?: string;
@@ -67,8 +68,9 @@ export function IntegrationsPage({
     <>
       <PageHeader title={t.integrations.title} subtitle={t.integrations.subtitle} />
       <ReturnBanner provider="google" returned={returned} reason={reason} />
-      <ReturnBanner provider="instagram" returned={instagramReturned} reason={reason} />
+      <ReturnBanner provider="instagram" returned={instagramReturned === "select" ? undefined : instagramReturned} reason={reason} />
       <ReturnBanner provider="messenger" returned={messengerReturned === "select" ? undefined : messengerReturned} reason={reason} />
+      {instagramReturned === "select" && selection && SELECTION_ID.test(selection) && canEdit ? <InstagramSelectionPanel id={selection} /> : null}
       {messengerReturned === "select" && selection && SELECTION_ID.test(selection) && canEdit ? <MessengerSelectionPanel id={selection} /> : null}
       <ReadOnlyNote />
       <Loaded query={status}>
@@ -497,9 +499,6 @@ function ResourceRow({
 
 // ---------- tarjeta de Instagram (una conexión por sitio) ----------
 
-const dateOnly = (iso: string, locale: Locale) =>
-  new Intl.DateTimeFormat(locale === "en" ? "en-US" : "es", { day: "numeric", month: "short", year: "numeric" }).format(new Date(iso));
-
 function InstagramSection({ sites }: { sites: InstagramSiteStatus[] }) {
   const { t } = useI18n();
   const i = t.integrations.ig;
@@ -518,19 +517,6 @@ function InstagramSection({ sites }: { sites: InstagramSiteStatus[] }) {
       window.location.assign(url);
     },
     onError: (err) => toast.error(errorText(err, t.cfg.errors, t.common.genericError)),
-    onSettled: () => setBusy(null),
-  });
-  const renew = useMutation({
-    mutationFn: (locationId: string) => write("POST", `${IG_BASE}/refresh`, { locationId }),
-    onMutate: (locationId) => setBusy(locationId),
-    onSuccess: async () => {
-      toast.success(i.renewed);
-      await refresh();
-    },
-    onError: (err) => {
-      toast.error(errorText(err, t.cfg.errors, t.common.genericError));
-      void refresh();
-    },
     onSettled: () => setBusy(null),
   });
   const disconnect = useMutation({
@@ -558,7 +544,6 @@ function InstagramSection({ sites }: { sites: InstagramSiteStatus[] }) {
             canEdit={canEdit}
             busy={busy === site.locationId}
             onConnect={() => connect.mutate(site.locationId)}
-            onRenew={() => renew.mutate(site.locationId)}
             onDisconnect={() => setConfirming(site)}
           />
         ))}
@@ -593,20 +578,13 @@ function InstagramRow(props: {
   canEdit: boolean;
   busy: boolean;
   onConnect: () => void;
-  onRenew: () => void;
   onDisconnect: () => void;
 }) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const i = t.integrations.ig;
   const { site, canEdit, busy } = props;
-  const state: "none" | "ok" | "soon" | "expired" | "error" | "disabled" = !site.connected
-    ? "none"
-    : site.status === "ok"
-      ? site.expiringSoon
-        ? "soon"
-        : "ok"
-      : (site.status ?? "error");
-  const tone = state === "ok" ? "success" : state === "soon" ? "warning" : state === "none" || state === "disabled" ? undefined : "danger";
+  const state: "none" | "ok" | "expired" | "error" | "disabled" = !site.connected ? "none" : (site.status ?? "error");
+  const tone = state === "ok" ? "success" : state === "none" || state === "disabled" ? undefined : "danger";
   // el servidor guarda el texto en español: se traduce el que conocemos y, si no, uno genérico (nunca texto crudo de Meta)
   const serverError = site.lastError ? (Object.hasOwn(i.serverErrors, site.lastError) ? i.serverErrors[site.lastError] : i.genericError) : null;
   const needsReconnect = state === "expired" || state === "error" || state === "disabled";
@@ -618,17 +596,15 @@ function InstagramRow(props: {
         {props.showName ? <span className="font-semibold">{site.locationName}</span> : null}
         <Badge tone={tone}>{i.status[state]}</Badge>
         {site.connected && site.username ? <span className="min-w-0 truncate text-sm font-semibold">@{site.username}</span> : null}
-        {site.connected && site.expiresAt && state !== "expired" ? <span className="text-sm text-muted">{i.expires(dateOnly(site.expiresAt, locale))}</span> : null}
       </div>
-      {state === "soon" ? (
-        <p role="note" className="flex items-start gap-2 rounded-lg bg-warning-bg px-3 py-2 text-sm text-warning">
-          <AlertTriangle className="mt-0.5 h-4 w-4 flex-none" aria-hidden="true" />
-          {i.expiringBody}
-        </p>
-      ) : null}
       {needsReconnect ? (
         <p role="alert" className="rounded-lg bg-danger-bg px-3 py-2 text-sm text-danger">
           {state === "expired" ? i.expiredBody : (serverError ?? i.genericError)}
+        </p>
+      ) : null}
+      {site.connected && (state === "ok" || state === "error") ? (
+        <p role="note" className="rounded-lg bg-info-bg px-3 py-2 text-sm text-info">
+          {i.permissionHint}
         </p>
       ) : null}
       {canEdit ? (
@@ -636,11 +612,6 @@ function InstagramRow(props: {
           {state === "none" || needsReconnect ? (
             <Button onClick={props.onConnect} disabled={busy}>
               {busy ? i.connecting : state === "none" ? i.connect : i.reconnect}
-            </Button>
-          ) : null}
-          {state === "ok" || state === "soon" ? (
-            <Button variant="outline" onClick={props.onRenew} disabled={busy}>
-              {i.renew}
             </Button>
           ) : null}
           {site.connected ? (
@@ -768,52 +739,80 @@ function MessengerRow(props: { site: MessengerSiteStatus; showName: boolean; can
   );
 }
 
+/** Lo que cambia entre la selección de Messenger (páginas) y la de Instagram (cuentas). */
+interface SelectionKit {
+  base: string;
+  root: "messenger" | "instagram";
+  expiredReasons: string[];
+  texts: {
+    selectTitle: (site: string) => string;
+    selectBody: string;
+    selectLabel: string;
+    selectConfirm: string;
+    selecting: string;
+    selectCancel: string;
+    selectLoading: string;
+    connected: (name: string) => string;
+  };
+}
+
 /**
- * Elegir la página de Facebook cuando la persona autorizó varias (`?messenger=select&selection=<id>`). La lista viene de la
- * API solo con ids y nombres (los tokens nunca salen del servidor); elegir conecta la página al sitio y cancelar descarta la
- * selección. Una selección vencida o ajena vuelve a la página con el aviso correspondiente.
+ * Elegir la página de Facebook o la cuenta de Instagram cuando la persona autorizó varias (`?messenger=select&selection=<id>`
+ * o `?instagram=select&selection=<id>`). La lista viene de la API solo con ids y nombres (los tokens nunca salen del
+ * servidor); elegir conecta al sitio y cancelar descarta la selección. Una selección vencida o ajena vuelve a la página con
+ * el aviso correspondiente.
  */
-function MessengerSelectionPanel({ id }: { id: string }) {
+function SelectionPanel({ id, kit }: { id: string; kit: SelectionKit }) {
   const { t } = useI18n();
-  const i = t.integrations.msgr;
+  const i = kit.texts;
   const uid = useId();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [pageId, setPageId] = useState("");
+  const [itemId, setItemId] = useState("");
   const selection = useQuery({
-    queryKey: ["messenger", "selection", id],
-    queryFn: () => api<MessengerSelection>(`${MSGR_BASE}/selection/${id}`),
+    queryKey: [kit.root, "selection", id],
+    queryFn: async (): Promise<{ locationName: string; items: { id: string; name: string }[] }> => {
+      if (kit.root === "messenger") {
+        const r = await api<MessengerSelection>(`${kit.base}/selection/${id}`);
+        return { locationName: r.locationName, items: r.pages };
+      }
+      const r = await api<InstagramSelection>(`${kit.base}/selection/${id}`);
+      return { locationName: r.locationName, items: r.accounts };
+    },
     retry: false,
     staleTime: Infinity,
     gcTime: 0,
   });
-  const leave = (search: { messenger?: "error"; reason?: string } = {}) => navigate({ to: "/integraciones", search, replace: true });
+  const leave = (reason?: string) => navigate({ to: "/integraciones", search: reason ? { [kit.root]: "error", reason } : {}, replace: true });
 
   // la selección ya no existe (venció, la tomó otro o es de otro usuario)
   useEffect(() => {
-    if (selection.error instanceof ApiError && selection.error.status === 404) void leave({ messenger: "error", reason: "selection_expired" });
+    if (selection.error instanceof ApiError && selection.error.status === 404) void leave("selection_expired");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selection.error]);
 
   const choose = useMutation({
-    mutationFn: () => write<{ pageName: string }>("POST", `${MSGR_BASE}/select`, { selectionId: id, pageId }),
-    onSuccess: async (r) => {
-      toast.success(i.connected(r.pageName));
-      await queryClient.invalidateQueries({ queryKey: ["messenger"] });
+    mutationFn: async (): Promise<string> =>
+      kit.root === "messenger"
+        ? (await write<{ pageName: string }>("POST", `${kit.base}/select`, { selectionId: id, pageId: itemId })).pageName
+        : (await write<{ username: string }>("POST", `${kit.base}/select`, { selectionId: id, accountId: itemId })).username,
+    onSuccess: async (name) => {
+      toast.success(i.connected(name));
+      await queryClient.invalidateQueries({ queryKey: [kit.root] });
       void leave();
     },
     onError: (err) => {
       toast.error(errorText(err, t.cfg.errors, t.common.genericError));
       // sin selección o ya tomada: no hay nada que reintentar; en otro caso se puede volver a elegir
-      if (err instanceof ApiError && (err.reason === "messenger_selection_expired" || err.reason === "messenger_account_in_use" || err.reason === "messenger_subscribe_failed")) {
-        void queryClient.invalidateQueries({ queryKey: ["messenger"] });
+      if (err instanceof ApiError && err.reason && kit.expiredReasons.includes(err.reason)) {
+        void queryClient.invalidateQueries({ queryKey: [kit.root] });
         void leave();
       }
     },
   });
   const cancel = () => {
     // best-effort: si falla, la selección vence sola a los 10 minutos
-    void write("DELETE", `${MSGR_BASE}/selection/${id}`).catch(() => undefined);
+    void write("DELETE", `${kit.base}/selection/${id}`).catch(() => undefined);
     void leave();
   };
 
@@ -833,23 +832,23 @@ function MessengerSelectionPanel({ id }: { id: string }) {
       ) : (
         <fieldset className="flex flex-col gap-2">
           <legend className="sr-only">{i.selectLabel}</legend>
-          {data.pages.map((p) => (
+          {data.items.map((p) => (
             <label key={p.id} className="flex cursor-pointer items-center gap-3 rounded-lg border border-line px-4 py-3 text-sm has-[:checked]:border-accent">
               <input
                 type="radio"
-                name={`${uid}-page`}
+                name={`${uid}-item`}
                 value={p.id}
-                checked={pageId === p.id}
-                onChange={() => setPageId(p.id)}
+                checked={itemId === p.id}
+                onChange={() => setItemId(p.id)}
                 className="h-4 w-4 flex-none accent-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
               />
-              <span className="min-w-0 truncate font-semibold">{p.name}</span>
+              <span className="min-w-0 truncate font-semibold">{kit.root === "instagram" ? `@${p.name}` : p.name}</span>
             </label>
           ))}
         </fieldset>
       )}
       <div className="flex flex-wrap gap-3">
-        <Button onClick={() => choose.mutate()} disabled={!data || !pageId || choose.isPending}>
+        <Button onClick={() => choose.mutate()} disabled={!data || !itemId || choose.isPending}>
           {choose.isPending ? i.selecting : i.selectConfirm}
         </Button>
         <Button variant="outline" onClick={cancel} disabled={choose.isPending}>
@@ -858,6 +857,28 @@ function MessengerSelectionPanel({ id }: { id: string }) {
       </div>
     </section>
   );
+}
+
+function MessengerSelectionPanel({ id }: { id: string }) {
+  const { t } = useI18n();
+  const kit: SelectionKit = {
+    base: MSGR_BASE,
+    root: "messenger",
+    expiredReasons: ["messenger_selection_expired", "messenger_account_in_use", "messenger_subscribe_failed"],
+    texts: t.integrations.msgr,
+  };
+  return <SelectionPanel id={id} kit={kit} />;
+}
+
+function InstagramSelectionPanel({ id }: { id: string }) {
+  const { t } = useI18n();
+  const kit: SelectionKit = {
+    base: IG_BASE,
+    root: "instagram",
+    expiredReasons: ["instagram_selection_expired", "instagram_account_in_use", "instagram_subscribe_failed"],
+    texts: t.integrations.ig,
+  };
+  return <SelectionPanel id={id} kit={kit} />;
 }
 
 function CheckField(props: { id: string; label: string; checked: boolean; disabled: boolean; onChange: (checked: boolean) => void }) {

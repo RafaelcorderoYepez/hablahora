@@ -15,6 +15,8 @@ import { createHmac } from "node:crypto";
 import { createServer } from "node:http";
 
 export const FAKE_IG_ACCOUNT = { userId: "17841400000000042", username: "trattoria.e2e", accountType: "BUSINESS" };
+/** La segunda cuenta que el consentimiento "Compartir dos cuentas" comparte (para probar la elección entre varias). */
+export const FAKE_IG_ACCOUNT_2 = { userId: "17841400000000043", username: "trattoria.e2e.norte", accountType: "BUSINESS" };
 
 /** Las dos páginas que el Facebook falso autoriza (cada una con su token de página). */
 export const FAKE_FB_PAGES = [
@@ -33,7 +35,7 @@ export const FAKE_WA = {
 };
 
 export async function startFakeMeta({ port, appSecret, webhookUrl, messengerWebhookUrl, apiBase }) {
-  /** token -> cuenta */
+  /** token -> cuentas que comparte */
   const tokens = new Map();
   let seq = 0;
   let lastLong = null;
@@ -89,6 +91,8 @@ export async function startFakeMeta({ port, appSecret, webhookUrl, messengerWebh
         const allow = new URL(back);
         allow.searchParams.set("code", unified ? "e2e-ig-code" : "e2e-fb-code");
         allow.searchParams.set("state", q.get("state") ?? "");
+        const both = new URL(allow);
+        both.searchParams.set("code", "e2e-ig-multi");
         const deny = new URL(back);
         deny.searchParams.set("error", "access_denied");
         deny.searchParams.set("state", q.get("state") ?? "");
@@ -98,15 +102,15 @@ export async function startFakeMeta({ port, appSecret, webhookUrl, messengerWebh
           200,
           `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>${unified ? "Instagram falso" : "Facebook falso"}</title></head><body><main><h1>${unified ? "Instagram (falso) pide permiso" : "Facebook (falso) pide permiso"}</h1>` +
             (unified ? `<p>HablaHora quiere leer y responder los mensajes directos de @${FAKE_IG_ACCOUNT.username}.</p>` : `<p>HablaHora quiere ver tus páginas y responder los mensajes que reciban.</p>`) +
-            `<a href="${esc(allow.toString())}">Permitir</a> <a href="${esc(deny.toString())}">Cancelar</a></main></body></html>`,
+            `<a href="${esc(allow.toString())}">Permitir</a> ${unified ? `<a href="${esc(both.toString())}">Compartir dos cuentas</a> ` : ""}<a href="${esc(deny.toString())}">Cancelar</a></main></body></html>`,
           "text/html; charset=utf-8",
         );
       }
       if (path === "/oauth/access_token" && method === "GET") {
-        if (q.get("code") === "e2e-ig-code") {
+        if (q.get("code") === "e2e-ig-code" || q.get("code") === "e2e-ig-multi") {
           if (!q.get("client_secret") || !q.get("redirect_uri")) return send(res, 400, { error: { message: "bad", code: 100 } });
           lastLong = `igtoken-${++seq}`;
-          tokens.set(lastLong, FAKE_IG_ACCOUNT);
+          tokens.set(lastLong, q.get("code") === "e2e-ig-multi" ? [FAKE_IG_ACCOUNT, FAKE_IG_ACCOUNT_2] : [FAKE_IG_ACCOUNT]);
           return send(res, 200, { access_token: lastLong, token_type: "bearer" });
         }
         if (q.get("code") !== null) {
@@ -193,7 +197,7 @@ export async function startFakeMeta({ port, appSecret, webhookUrl, messengerWebh
       if (path === "/me/assigned_instagram_accounts" && method === "GET") {
         const acc = tokens.get(bearer(req));
         if (!acc) return send(res, 401, { error: { message: "bad", code: 190 } });
-        return send(res, 200, { data: [{ id: acc.userId, username: acc.username }], paging: { cursors: { before: "0", after: "1" } } });
+        return send(res, 200, { data: acc.map((a) => ({ id: a.userId, username: a.username })), paging: { cursors: { before: "0", after: "1" } } });
       }
       const sub = /\/([^/]+)\/subscribed_apps$/.exec(path);
       if (sub && (method === "POST" || method === "DELETE")) {

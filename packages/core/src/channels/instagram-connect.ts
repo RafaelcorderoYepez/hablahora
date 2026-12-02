@@ -27,10 +27,6 @@ export interface InstagramSiteStatus {
   connected: boolean;
   status: ChannelConnectionStatus | null;
   username: string | null;
-  /** vencimiento real del token si Meta lo informó (casi siempre null: no vence por defecto) */
-  expiresAt: string | null;
-  /** obsoleto: siempre false, ya no hay renovación */
-  expiringSoon: false;
   lastError: string | null;
 }
 
@@ -64,7 +60,7 @@ export class InstagramConnectService {
     const now = this.clock().getTime();
     return sites.map((s: { id: string; name: string }) => {
       const c = conns.get(s.id);
-      if (!c) return { locationId: s.id, locationName: s.name, connected: false, status: null, username: null, expiresAt: null, expiringSoon: false as const, lastError: null };
+      if (!c) return { locationId: s.id, locationName: s.name, connected: false, status: null, username: null, lastError: null };
       const exp = c.tokenExpiresAt?.getTime() ?? null;
       return {
         locationId: s.id,
@@ -73,8 +69,6 @@ export class InstagramConnectService {
         // un vencimiento informado por Meta que ya pasó se muestra como vencido aunque nadie lo haya notado
         status: c.status === "ok" && exp !== null && exp <= now ? ("expired" as const) : c.status,
         username: c.displayName,
-        expiresAt: c.tokenExpiresAt?.toISOString() ?? null,
-        expiringSoon: false as const,
         lastError: c.lastError,
       };
     });

@@ -313,9 +313,17 @@ sigue fuera está en `docs/ROADMAP.md`.
 - **Credenciales por sitio en `channel_connections`**, con el token cifrado (AES-256-GCM, AAD = id de la conexión) con `INTEGRATIONS_KEY`;
   nunca en logs ni en respuestas. El `state` de OAuth va firmado y ligado a sesión, negocio y sitio, de un solo uso y con vencimiento.
 - **La firma del webhook es obligatoria** (`X-Hub-Signature-256` sobre el cuerpo crudo); sin ella o inválida, 401 y nada se procesa.
-- **Las URL de Meta (`META_OAUTH_BASE`, `META_API_BASE`, `META_GRAPH_BASE`) se sobrescriben solo fuera de un entorno desplegado**
+- **Las URL de Meta (`META_FB_API_BASE`, `META_FB_OAUTH_BASE`, las mismas para Instagram y Messenger) se sobrescriben solo fuera de un entorno desplegado**
   (`deployedReason`); el e2e usa un Meta falso local (`e2e/fake-meta.mjs`) y arma las piezas directamente, sin `loadConfig`.
-- **Instagram:** ventana de 24 h (el equipo no responde pasada; sin etiqueta Human Agent) y el agente nunca escribe primero; mensajes de
+- **Instagram con Unified Login** (el flujo antiguo `instagram.com/oauth`, token de 60 días y `graph.instagram.com` ya no existe; las apps nuevas de Meta no
+  lo ofrecen): se conecta por el diálogo de Facebook con `config_id` (`META_IG_CONFIG_ID`, no es secreto; los permisos salen de la configuración, sin
+  `scope`) y se canjea con el ID y el secreto **de la app de Meta** (`META_APP_ID`/`META_APP_SECRET`, los mismos de Messenger). Cliente:
+  `InstagramUnifiedClient` (`graph.facebook.com`: canje, `me/assigned_instagram_accounts`, `subscribed_apps`, envío); servicio calcado del de
+  Messenger (`InstagramConnectService`). El token (de usuario del sistema, cubre todas las cuentas compartidas) se guarda cifrado con
+  `token_expires_at` NULL salvo que Meta informe vencimiento; **no hay renovación ni trabajo de renovación** (`channel-jobs.ts` solo purga
+  `inbound_events`). Con varias cuentas, la selección pendiente es **el mismo almacén en memoria que el de Messenger** con un discriminador de
+  proveedor (una selección de un proveedor no se toma por las rutas del otro). Puntos sin verificar con Meta real: README "Puntos sin verificar".
+- **Instagram (canal):** ventana de 24 h (el equipo no responde pasada; sin etiqueta Human Agent) y el agente nunca escribe primero; mensajes de
   hasta 1000 bytes (`splitByBytes`); los mensajes que no son texto reciben un aviso fijo sin pasar por el modelo. El cliente no trae
   teléfono: el contacto se guarda **sin verificar**, como en el chat web, y el cliente solo ve lo de **su** conversación. El IGSID es el
   `external_id` y nunca llega al modelo.
@@ -330,14 +338,14 @@ sigue fuera está en `docs/ROADMAP.md`.
   (`splitByChars`, sin cortar un emoji), no por bytes. Misma ventana de 24 h sin etiqueta Human Agent y mismo aviso fijo para lo que no es texto.
 - **Facebook Login con elección de página** (`FacebookPagesClient`, `MessengerConnectService`): el **token de usuario nunca se guarda** (solo
   sirve para listar `me/accounts`); se guarda el token de la **página**, cifrado, sin vencimiento conocido (`token_expires_at` NULL) y **sin
-  trabajo de renovación** (el de Instagram no toca estas filas). Con varias páginas, la **selección pendiente vive en memoria**
+  trabajo de renovación** (tampoco el de Instagram, que ya no tiene). Con varias páginas, la **selección pendiente vive en memoria**
   (`PendingSelections`: cifrada, 10 min, ligada a sesión, negocio y sitio; la API nunca devuelve tokens; tope por negocio de 10 y global de 200, lleno
   rechaza en vez de expulsar a otro negocio; elegir la reserva y solo se gasta tras conectar bien, así que `account_in_use` o un fallo de suscripción la conservan). El `state` de OAuth
   de cada proveedor tiene **su propio dominio de firma** (uno de Instagram no vale en Messenger ni al revés). Reconectar a otra página
   da de baja la suscripción de la anterior; desconectar la quita (mejor esfuerzo).
-- **Bases de Meta por proveedor** (`core/src/channels/meta-bases.ts`): cada proveedor tiene su lista de bases oficiales (`META_OFFICIAL_GRAPH_BASES` para
-  Instagram; Messenger usa `graph.facebook.com` y el diálogo en `www.facebook.com`); `META_FB_API_BASE` y
-  `META_FB_OAUTH_BASE` se sobrescriben solo fuera de un entorno desplegado (`deployedReason`), como las de Instagram. El e2e usa el mismo Meta falso para ambos.
+- **Bases de Meta por proveedor** (`core/src/channels/meta-bases.ts`): Instagram (Unified Login) y Messenger usan las mismas: `graph.facebook.com` (`META_GRAPH_FACEBOOK_BASE`) y el diálogo en
+  `www.facebook.com` (`META_FACEBOOK_WWW_BASE`); `META_FB_API_BASE` y `META_FB_OAUTH_BASE` se sobrescriben solo fuera de un entorno desplegado
+  (`deployedReason`). El e2e usa el mismo Meta falso para ambos.
 - **Límites conocidos de Messenger:** encender `META_*` activa los webhooks de Instagram y Messenger a la vez (sin interruptor por canal); el token
   de página no tiene vencimiento conocido; la selección pendiente en memoria supone un solo proceso. **Clasificación de errores de envío:** solo
   HTTP 401 y los códigos 190/102 cambian el estado de la conexión; un error de permisos (10 que no es de ventana, 200-299) u otro rechazo falla

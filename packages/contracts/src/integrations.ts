@@ -93,10 +93,6 @@ export const InstagramSiteStatus = z.object({
   /** 'expired' lo marca el envío cuando Meta rechaza el token (con Unified Login el token no vence por defecto) */
   status: z.enum(["ok", "expired", "error", "disabled"]).nullable(),
   username: z.string().nullable(),
-  /** vencimiento real del token si Meta lo informó; casi siempre null. Sin renovación automática. */
-  expiresAt: z.string().nullable(),
-  /** obsoleto: siempre false (ya no hay renovación); la consola lo limpia en la fase 2 */
-  expiringSoon: z.boolean(),
   lastError: z.string().nullable(),
 });
 export type InstagramSiteStatus = z.infer<typeof InstagramSiteStatus>;
@@ -138,8 +134,6 @@ export const INSTAGRAM_CALLBACK_REASONS = [
   "expired_state",
   "no_session",
   "forbidden",
-  // obsoleto con Unified Login (solo hay cuentas profesionales): lo limpia la consola en la fase 2
-  "not_professional",
   "no_accounts",
   "account_in_use",
   "location_not_found",

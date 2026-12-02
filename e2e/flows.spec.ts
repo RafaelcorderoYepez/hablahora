@@ -839,21 +839,27 @@ test.describe.serial("Instagram", () => {
     await page.getByRole("navigation").getByRole("link", { name: "Integraciones" }).click();
     await page.getByRole("button", { name: "Conectar Instagram" }).click();
 
-    // la pantalla de consentimiento (falsa) y el regreso a la consola
+    // la pantalla de consentimiento (falsa, en el host de Facebook del falso) con el config_id de Unified Login y sin scope
     await expect(page.getByRole("heading", { name: /Instagram \(falso\)/ })).toBeVisible();
+    await expect(page).toHaveURL(/\/dialog\/oauth\?.*config_id=1234567890/);
+    expect(new URL(page.url()).searchParams.has("scope")).toBe(false);
     await page.getByRole("link", { name: "Permitir" }).click();
     await expect(page).toHaveURL(/\/integraciones/);
     await expect(page.getByText(/Instagram conectado\./)).toBeVisible();
     await expect(page.getByText(`@${IG_USER}`)).toBeVisible();
     await expect(page.getByText("Conectado", { exact: true })).toBeVisible();
+    // sin renovación ni vencimiento; sí el recordatorio de "Permitir acceso a los mensajes"
+    await expect(page.getByText(/Permitir acceso a los mensajes/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Renovar ahora" })).toHaveCount(0);
+    await expect(page.getByText(/Acceso válido hasta/)).toHaveCount(0);
     await shot(page, "instagram-conectado");
-    // Meta quedó suscrito a los mensajes de esa cuenta y hay un token de larga duración
+    // Meta quedó suscrito a los mensajes de esa cuenta y hay un token (sin vencimiento)
     const state = await metaState();
     expect(state.subscribed).toContain(IG_ACCOUNT);
     expect(state.lastLongToken).toMatch(/^igtoken-/);
   });
 
-  test("un mensaje de un cliente: el agente responde por Instagram con el token del sitio y sin datos personales", async () => {
+  test("un mensaje de un cliente (webhook firmado): el agente responde por Instagram con el token del sitio y sin datos personales", async () => {
     expect(await igDeliver(customer, { text: "Hola, ¿cómo están?" })).toBe(200);
     await expect.poll(async () => (await sentTo(customer)).length, { timeout: 20_000 }).toBe(1);
     const [out] = await sentTo(customer);
@@ -950,6 +956,30 @@ test.describe.serial("Instagram", () => {
     expect(await igDeliver(afterDisconnect, { text: "Hola" })).toBe(200);
     expect(await sentTo(afterDisconnect)).toHaveLength(0);
     expect((await metaState()).sent).toHaveLength(before);
+  });
+
+  test("si la persona comparte dos cuentas, elige una; la elegida queda conectada y se suscribe", async ({ page }) => {
+    await signIn(page, USERS.marco);
+    await page.goto(`${CONSOLE}/integraciones`);
+    await page.getByRole("button", { name: "Conectar Instagram" }).click();
+    await page.getByRole("link", { name: "Compartir dos cuentas" }).click();
+    await expect(page).toHaveURL(/instagram=select&selection=/);
+    await expect(page.getByRole("heading", { name: /Elige la cuenta de Instagram/ })).toBeVisible();
+    await expect(page.getByLabel(`@${IG_USER}`, { exact: true })).toBeVisible();
+    // sin elegir no se puede conectar; todavía no hay nada suscrito
+    await expect(page.getByRole("button", { name: "Conectar esta cuenta" })).toBeDisabled();
+    await page.getByLabel("@trattoria.e2e.norte").check();
+    await page.getByRole("button", { name: "Conectar esta cuenta" }).click();
+    await expect(page.getByText("Instagram conectado a @trattoria.e2e.norte.")).toBeVisible();
+    await expect(page.getByRole("heading", { name: /Elige la cuenta de Instagram/ })).toHaveCount(0);
+    await shot(page, "instagram-seleccion");
+    await expect.poll(async () => (await metaState()).subscribed).toContain("17841400000000043");
+    expect((await metaState()).subscribed).not.toContain(IG_ACCOUNT);
+    // se deja el sitio libre para los demás escenarios
+    await page.getByRole("button", { name: "Desconectar" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Desconectar" }).click();
+    await expect(page.getByText("Instagram desconectado.")).toBeVisible();
+    await expect.poll(async () => (await metaState()).subscribed).not.toContain("17841400000000043");
   });
 });
 

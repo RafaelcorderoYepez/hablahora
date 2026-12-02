@@ -168,10 +168,6 @@ export const ErrorReason = z.enum([
   // Instagram (conexión por sitio)
   "instagram_not_configured",
   "instagram_not_connected",
-  "instagram_needs_reconnect",
-  "instagram_refresh_too_early",
-  "instagram_refresh_failed",
-  "instagram_unavailable",
   "instagram_selection_expired",
   "instagram_account_not_found",
   "instagram_account_in_use",

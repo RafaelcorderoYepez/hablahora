@@ -15,13 +15,11 @@ const site = (over: Record<string, unknown> = {}) => ({
   connected: false,
   status: null,
   username: null,
-  expiresAt: null,
-  expiringSoon: false,
   lastError: null,
   ...over,
 });
 const live = (over: Record<string, unknown> = {}) =>
-  site({ connected: true, status: "ok", username: "salon.aurora", expiresAt: "2026-12-20T12:00:00.000Z", ...over });
+  site({ connected: true, status: "ok", username: "salon.aurora", ...over });
 
 let status: object;
 let googleStatus: object;
@@ -118,42 +116,44 @@ describe("Instagram: menú y tarjeta", () => {
     expect(screen.getByText("Conectado")).toBeTruthy();
     expect(screen.getByText("Sin conectar")).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "Conectar Instagram" })).toHaveLength(1);
-    expect(screen.getAllByRole("button", { name: "Renovar ahora" })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Renovar ahora" })).toBeNull();
   }, 30_000);
 });
 
 describe("Instagram: estados", () => {
-  it("vence pronto: aviso y Renovar ahora", async () => {
-    status = { configured: true, sites: [live({ expiringSoon: true })] };
-    api({ [`POST ${IG}/refresh`]: () => new Response(null, { status: 204 }) });
+  it("conectado: muestra @usuario y el aviso de 'Permitir acceso a los mensajes', sin renovar ni vencimiento", async () => {
+    status = { configured: true, sites: [live()] };
+    api();
     renderAt("/integraciones");
-    expect(await screen.findByText("Vence pronto", {}, SLOW)).toBeTruthy();
-    expect(screen.getByText(/vence en menos de 7 días/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Renovar ahora" }));
-    await waitFor(() => expect(sent("POST", `${IG}/refresh`)).toHaveLength(1), SLOW);
-    expect(sent("POST", `${IG}/refresh`)[0].body).toEqual({ locationId: SITE_A });
-    expect(await screen.findByText("Acceso a Instagram renovado.")).toBeTruthy();
+    expect(await screen.findByText("@salon.aurora", {}, SLOW)).toBeTruthy();
+    expect(screen.getByText("Conectado")).toBeTruthy();
+    expect(screen.getByText(/Permitir acceso a los mensajes/)).toBeTruthy();
+    expect(screen.queryByText("Vence pronto")).toBeNull();
+    expect(screen.queryByText(/Acceso válido hasta/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Renovar ahora" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Desconectar" })).toBeTruthy();
   }, 30_000);
 
   it("vencido: avisa y ofrece Reconectar (que usa el mismo camino de conexión) y Desconectar", async () => {
     status = { configured: true, sites: [live({ status: "expired" })] };
-    api({ [`POST ${IG}/connect`]: () => ({ url: "https://www.instagram.test/oauth/authorize?state=z" }) });
+    api({ [`POST ${IG}/connect`]: () => ({ url: "https://www.facebook.test/dialog/oauth?state=z" }) });
     renderAt("/integraciones");
     expect(await screen.findByText("Vencido", {}, SLOW)).toBeTruthy();
     expect(screen.getByText(/venció\. Vuelve a conectar/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Renovar ahora" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Reconectar" }));
-    await waitFor(() => expect(assign).toHaveBeenCalledWith("https://www.instagram.test/oauth/authorize?state=z"));
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("https://www.facebook.test/dialog/oauth?state=z"));
     expect(sent("POST", `${IG}/connect`)[0].body).toEqual({ locationId: SITE_A });
     expect(screen.getByRole("button", { name: "Desconectar" })).toBeTruthy();
   }, 30_000);
 
   it("con error: muestra el texto conocido del servidor, nunca texto crudo", async () => {
-    status = { configured: true, sites: [live({ status: "error", lastError: "No se pudo renovar el acceso: vuelve a conectar Instagram" })] };
+    status = { configured: true, sites: [live({ status: "error", lastError: "No se pudo suscribir a los mensajes de la cuenta: vuelve a conectar Instagram" })] };
     api();
     renderAt("/integraciones");
     expect(await screen.findByText("Con error", {}, SLOW)).toBeTruthy();
-    expect(screen.getByText("No se pudo renovar el acceso: vuelve a conectar Instagram.")).toBeTruthy();
+    expect(screen.getByText("No se pudo suscribir a los mensajes de la cuenta: vuelve a conectar Instagram.")).toBeTruthy();
+    expect(screen.getByText(/Permitir acceso a los mensajes/)).toBeTruthy();
     cleanup();
     status = { configured: true, sites: [live({ status: "error", lastError: "Instagram API 400 (190): texto-crudo" })] };
     api();
@@ -166,11 +166,11 @@ describe("Instagram: estados", () => {
 describe("Instagram: conectar y desconectar", () => {
   it("'Conectar Instagram' pide la dirección con el sitio y navega a ella", async () => {
     status = { configured: true, sites: [site(), site({ locationId: SITE_B, locationName: "Aurora Norte" })] };
-    api({ [`POST ${IG}/connect`]: () => ({ url: "https://www.instagram.test/oauth/authorize?state=abc" }) });
+    api({ [`POST ${IG}/connect`]: () => ({ url: "https://www.facebook.test/dialog/oauth?state=abc" }) });
     renderAt("/integraciones");
     const buttons = await screen.findAllByRole("button", { name: "Conectar Instagram" }, SLOW);
     fireEvent.click(buttons[1]);
-    await waitFor(() => expect(assign).toHaveBeenCalledWith("https://www.instagram.test/oauth/authorize?state=abc"));
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("https://www.facebook.test/dialog/oauth?state=abc"));
     expect(sent("POST", `${IG}/connect`)[0].body).toEqual({ locationId: SITE_B });
   }, 30_000);
 
@@ -199,10 +199,11 @@ describe("Instagram: conectar y desconectar", () => {
 
   it("un error de la API se muestra traducido", async () => {
     status = { configured: true, sites: [live()] };
-    api({ [`POST ${IG}/refresh`]: () => json({ error: "conflict", reason: "instagram_refresh_too_early", message: "x" }, 409) });
+    api({ [`POST ${IG}/disconnect`]: () => json({ error: "conflict", reason: "instagram_not_connected", message: "x" }, 409) });
     renderAt("/integraciones");
-    fireEvent.click(await screen.findByRole("button", { name: "Renovar ahora" }, SLOW));
-    expect(await screen.findByText(/podrás renovarlo pasadas 24 horas/, {}, SLOW)).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Desconectar" }, SLOW));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Desconectar" }));
+    expect(await screen.findByText(/no tiene Instagram conectado/, {}, SLOW)).toBeTruthy();
   }, 30_000);
 });
 
@@ -210,14 +211,15 @@ describe("Instagram: regreso del consentimiento", () => {
   it("ok: avisa y pide el estado de nuevo", async () => {
     api();
     renderAt("/integraciones?instagram=ok");
-    expect(await screen.findByText(/Instagram conectado\./, {}, SLOW)).toBeTruthy();
+    expect(await screen.findByText(/^Instagram conectado\./, {}, SLOW)).toBeTruthy();
     await waitFor(() => expect(sent("GET", `${IG}/status`).length).toBeGreaterThanOrEqual(1), SLOW);
-    expect(screen.getByText(/Instagram conectado\./)).toBeTruthy();
+    expect(screen.getByText(/^Instagram conectado\./)).toBeTruthy();
   }, 30_000);
 
   it.each([
     ["denied", /cancelaste el permiso/],
-    ["not_professional", /no es profesional/],
+    ["no_accounts", /no compartiste ninguna cuenta/],
+    ["selection_expired", /elección de cuenta venció/],
     ["account_in_use", /ya está conectada a otro sitio/],
     ["subscribe_failed", /recepción de mensajes/],
     ["expired_state", /venció/],
@@ -243,13 +245,77 @@ describe("Instagram: regreso del consentimiento", () => {
   }, 30_000);
 });
 
+describe("Instagram: elegir entre varias cuentas", () => {
+  const SEL = "sel_abcdefghijklmnop1234";
+  const SELECTION = {
+    locationId: SITE_A,
+    locationName: "Aurora Centro",
+    accounts: [
+      { id: "17841000000000001", name: "salon.aurora" },
+      { id: "17841000000000002", name: "aurora.norte" },
+    ],
+  };
+
+  it("lista las cuentas, conecta la elegida y limpia la dirección", async () => {
+    api({
+      [`GET ${IG}/selection/${SEL}`]: () => SELECTION,
+      [`POST ${IG}/select`]: () => ({ username: "aurora.norte" }),
+    });
+    renderAt(`/integraciones?instagram=select&selection=${SEL}`);
+    expect(await screen.findByText("Elige la cuenta de Instagram para Aurora Centro", {}, SLOW)).toBeTruthy();
+    expect(screen.getByText("@salon.aurora")).toBeTruthy();
+    const confirm = screen.getByRole("button", { name: "Conectar esta cuenta" });
+    expect(confirm.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(screen.getByLabelText("@aurora.norte"));
+    fireEvent.click(confirm);
+    await waitFor(() => expect(sent("POST", `${IG}/select`)).toHaveLength(1), SLOW);
+    expect(sent("POST", `${IG}/select`)[0].body).toEqual({ selectionId: SEL, accountId: "17841000000000002" });
+    expect(await screen.findByText(/Instagram conectado a @aurora\.norte/)).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText("Elige la cuenta de Instagram para Aurora Centro")).toBeNull(), SLOW);
+  }, 30_000);
+
+  it("cancelar descarta la selección", async () => {
+    api({ [`GET ${IG}/selection/${SEL}`]: () => SELECTION, [`DELETE ${IG}/selection/${SEL}`]: () => new Response(null, { status: 204 }) });
+    renderAt(`/integraciones?instagram=select&selection=${SEL}`);
+    fireEvent.click(await screen.findByRole("button", { name: "Cancelar" }, SLOW));
+    await waitFor(() => expect(sent("DELETE", `${IG}/selection/${SEL}`)).toHaveLength(1), SLOW);
+    await waitFor(() => expect(screen.queryByText("Elige la cuenta de Instagram para Aurora Centro")).toBeNull(), SLOW);
+  }, 30_000);
+
+  it("una selección vencida vuelve con el aviso", async () => {
+    api({ [`GET ${IG}/selection/${SEL}`]: () => json({ error: "not_found", reason: "instagram_selection_expired", message: "x" }, 404) });
+    renderAt(`/integraciones?instagram=select&selection=${SEL}`);
+    expect(await screen.findByText(/elección de cuenta venció/, {}, SLOW)).toBeTruthy();
+  }, 30_000);
+
+  it("una cuenta ya conectada a otro sitio avisa y cierra la selección", async () => {
+    api({
+      [`GET ${IG}/selection/${SEL}`]: () => SELECTION,
+      [`POST ${IG}/select`]: () => json({ error: "conflict", reason: "instagram_account_in_use", message: "x" }, 409),
+    });
+    renderAt(`/integraciones?instagram=select&selection=${SEL}`);
+    fireEvent.click(await screen.findByLabelText("@salon.aurora", {}, SLOW));
+    fireEvent.click(screen.getByRole("button", { name: "Conectar esta cuenta" }));
+    expect(await screen.findByText(/ya está conectada a otro sitio/, {}, SLOW)).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText("Elige la cuenta de Instagram para Aurora Centro")).toBeNull(), SLOW);
+  }, 30_000);
+
+  it("el staff no ve la selección", async () => {
+    api({ [`GET ${IG}/selection/${SEL}`]: () => SELECTION }, { me: ME_STAFF });
+    renderAt(`/integraciones?instagram=select&selection=${SEL}`);
+    expect(await screen.findByText(/Tu rol es staff/, {}, SLOW)).toBeTruthy();
+    expect(screen.queryByText("Elige la cuenta de Instagram para Aurora Centro")).toBeNull();
+    expect(sent("GET", `${IG}/selection/${SEL}`)).toHaveLength(0);
+  }, 30_000);
+});
+
 describe("Instagram: staff e inglés", () => {
   it("el staff solo lee: ve el estado pero ningún botón", async () => {
-    status = { configured: true, sites: [live({ expiringSoon: true })] };
+    status = { configured: true, sites: [live()] };
     api({}, { me: ME_STAFF });
     renderAt("/integraciones");
     expect(await screen.findByText("@salon.aurora", {}, SLOW)).toBeTruthy();
-    for (const name of ["Conectar Instagram", "Reconectar", "Renovar ahora", "Desconectar"]) {
+    for (const name of ["Conectar Instagram", "Reconectar", "Desconectar", "Conectar esta cuenta"]) {
       expect(screen.queryByRole("button", { name })).toBeNull();
     }
     expect(screen.getByText(/Tu rol es staff/)).toBeTruthy();
@@ -258,10 +324,11 @@ describe("Instagram: staff e inglés", () => {
   it("en inglés", async () => {
     status = { configured: true, sites: [live()] };
     api({}, { me: { ...ME_ADMIN, user: { ...ME_ADMIN.user, locale: "en" } } });
-    renderAt("/integraciones?instagram=error&reason=not_professional");
-    expect(await screen.findByText(/that account isn't professional/, {}, SLOW)).toBeTruthy();
+    renderAt("/integraciones?instagram=error&reason=no_accounts");
+    expect(await screen.findByText(/you didn't share any Instagram account/, {}, SLOW)).toBeTruthy();
     expect(await screen.findByText("Connected")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Renew now" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Renew now" })).toBeNull();
+    expect(screen.getAllByText(/Allow access to messages/).length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
     expect(screen.getByText(/within 24 hours/)).toBeTruthy();
   }, 30_000);
