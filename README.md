@@ -394,7 +394,7 @@ token no tiene vencimiento conocido y **no hay renovación**.
   conexión del sitio en `expired` o `error` (la consola lo muestra) y los mensajes siguientes se ignoran hasta reconectar; 429 y 5xx
   son transitorios y no tocan la conexión.
 - Webhook: objeto `instagram`, `entry[].id` = id de la cuenta, `messaging[]` con `sender.id` (el IGSID), `message.mid` y
-  `message.is_echo` para los ecos. Si llegara otra forma (`changes[]`), se descarta y se registra **solo el nombre del campo**, sin
+  `message.is_echo` para los ecos. Unified Login los entrega en `entry[].changes[]` (campo `messages`, con `value` con la forma de un item de `messaging`; confirmado con el botón "Probar" de Meta): se aceptan las dos formas. Otros campos de `changes` (comentarios, menciones...) se descartan y se registra **solo el nombre del campo**, sin
   contenido (sirve para diagnosticar con Meta real).
 
 **Cosas que conviene saber (límites conocidos)**
@@ -431,7 +431,7 @@ Integraciones → tarjeta **Instagram** (igual que la de Messenger): una fila po
 pertenece a un solo sitio del mundo). Lo ven todos los miembros; **conectar y desconectar son del administrador**. La tarjeta solo
 aparece si el servidor tiene `META_APP_ID`, `META_APP_SECRET`, `META_VERIFY_TOKEN`, `META_IG_CONFIG_ID` e `INTEGRATIONS_KEY`. Una
 conexión sana muestra `@usuario` y un recordatorio fijo: en Instagram hay que activar **Permitir acceso a los mensajes**
-(Configuración → Mensajes y respuestas del story → Controles de mensajes; el nombre exacto puede variar). Sin eso Meta no entrega los
+(Configuración y privacidad → Mensajes y respuestas a historias → Solicitudes de mensajes → Herramientas conectadas). Sin eso Meta no entrega los
 mensajes (error `#200`).
 
 Flujo (`apps/api/src/routes/instagram-connect.ts`, `meta-oauth.ts`, `messenger-selection.ts`,
@@ -484,8 +484,8 @@ Flujo (`apps/api/src/routes/instagram-connect.ts`, `meta-oauth.ts`, `messenger-s
    en la app.
 7. La cuenta debe ser **profesional** (negocio o creador) y estar **vinculada a una página de Facebook** (Meta avisa que, sin la página
    vinculada, los mensajes pueden no llegar al webhook; si la configuración pide la página, el consentimiento la incluirá).
-8. En Instagram, activa **Permitir acceso a los mensajes** (Configuración → Mensajes y respuestas del story → Controles de mensajes →
-   Permitir acceso a los mensajes; el nombre exacto puede variar). Si no, Meta responde `#200`.
+8. En Instagram, activa **Permitir acceso a los mensajes** (en la app de Instagram: Configuración y privacidad → Mensajes y
+   respuestas a historias → Solicitudes de mensajes → Herramientas conectadas → Permitir acceso a los mensajes). Si no, Meta responde `#200`.
 9. Expón la API con un túnel público (p. ej. `ngrok http 3000`) y usa su URL https como `CONSOLE_URL` (y para el webhook y la
    redirección de los pasos 4 y 5). En `.env`: `META_APP_ID`, `META_APP_SECRET`, `META_VERIFY_TOKEN` (un texto largo cualquiera),
    `META_IG_CONFIG_ID` e `INTEGRATIONS_KEY` (`openssl rand -base64 32`); arranca con `npm run dev`, entra a Integraciones y pulsa
@@ -498,8 +498,9 @@ no registra texto de Meta):
   vuelve con `reason=exchange_failed`, mira el estado y el código del canje.
 - Cuerpo exacto y límites de `POST /{ig-id}/messages` con Unified Login (la página de Meta para este flujo no existe: se mantienen
   1000 bytes) y el código de error de la ventana de 24 h. Si un envío falla, copia el estado y el `code`/`error_subcode`.
-- Si los mensajes llegan en `messaging[]` (lo que lee el adaptador) o en `changes[]`. Si el webhook responde 200 pero el agente no
-  contesta, busca en el log el aviso con el nombre del campo recibido.
+- ~~Si los mensajes llegan en `messaging[]` o en `changes[]`~~: resuelto, la muestra de Meta usa `entry[].changes[]` (campo `messages`,
+  API v27.0) y el adaptador acepta ambas formas. Si el webhook responde 200 pero el agente no contesta, busca en el log el aviso con el
+  nombre del campo recibido.
 - Si, al compartir la cuenta sin su página de Facebook vinculada, el webhook no recibe `messages` (paso 7; es lo primero a revisar si
   no llega nada).
 - El refresco o revocación del token de usuario del sistema (no se usa: por defecto no vence).

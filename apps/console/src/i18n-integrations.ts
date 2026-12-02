@@ -92,7 +92,7 @@ export const integrationsEs = {
     hint: "Responde con el agente los mensajes directos de la cuenta de Instagram de cada sitio.",
     status: { none: "Sin conectar", ok: "Conectado", expired: "Vencido", error: "Con error", disabled: "Desactivado" } as Record<string, string>,
     permissionHint:
-      "En Instagram, activa \"Permitir acceso a los mensajes\" (Configuración → Mensajes y respuestas del story → Controles de mensajes → Permitir acceso a los mensajes; el nombre exacto puede variar). Sin eso, Instagram no entrega los mensajes.",
+      "En Instagram, activa \"Permitir acceso a los mensajes\" (en la app de Instagram: Configuración y privacidad → Mensajes y respuestas a historias → Solicitudes de mensajes → Herramientas conectadas → Permitir acceso a los mensajes). Sin eso, Instagram no entrega los mensajes.",
     expiredBody: "El acceso a Instagram venció. Vuelve a conectar la cuenta para que el agente siga respondiendo.",
     genericError: "Instagram rechazó el acceso. Vuelve a conectar la cuenta.",
     serverErrors: {
@@ -402,7 +402,7 @@ export const integrationsEn: typeof integrationsEs = {
     hint: "Answer the direct messages of each site's Instagram account with the assistant.",
     status: { none: "Not connected", ok: "Connected", expired: "Expired", error: "Error", disabled: "Disabled" },
     permissionHint:
-      "In Instagram, turn on \"Allow access to messages\" (Settings → Messages and story replies → Message controls → Allow access to messages; the exact name may vary). Without it, Instagram doesn't deliver the messages.",
+      "In Instagram, turn on \"Allow access to messages\" (in the Instagram app: Settings and privacy → Messages and story replies → Message requests → Connected tools → Allow access to messages). Without it, Instagram doesn't deliver the messages.",
     expiredBody: "Instagram access expired. Reconnect the account so the assistant keeps replying.",
     genericError: "Instagram rejected the access. Reconnect the account.",
     serverErrors: {

@@ -21,7 +21,7 @@ import { call, FAKE_MODEL, FakeLlm, lastToolResult, say, type Step } from "../..
 import { findInHistory } from "../../../../test/support/fake-llm.js";
 import { clearBookings, IDS, seed } from "../../../../test/support/fixtures.js";
 import { ADMIN_URL, APP_URL } from "../../../../test/support/global-setup.js";
-import { igPayload, igSign, type IgEvent } from "../../../../test/support/instagram-payload.js";
+import { igPayload, igPayloadChanges, igSign, type IgEvent } from "../../../../test/support/instagram-payload.js";
 import { enableOrders, type TestMenu } from "../../../../test/support/orders.js";
 
 /**
@@ -233,6 +233,20 @@ describe("mensajes que no son texto de un cliente", () => {
   it("respuesta a una historia: el modelo la recibe con su nota", async () => {
     const [c] = await dm("¿Tienen de esas?", [say("Sí, cuéntame")], { story: true });
     expect(JSON.stringify(c.messages)).toContain("[respuesta a una historia] ¿Tienen de esas?");
+  });
+
+  it("Unified Login: el webhook en la forma `changes[]` (firmado) se atiende de punta a punta y se responde al IGSID", async () => {
+    llm.script = [say("Hola, te escucho")];
+    const res = await post(main.server, JSON.stringify(igPayloadChanges({ mid: "mid.chg1", from: "igsid-chg", text: "Hola" })));
+    expect(res.statusCode).toBe(200);
+    await main.server.background.idle();
+    expect(llm.calls).toHaveLength(1);
+    expect(sentTexts()).toEqual(["Hola, te escucho"]);
+    expect(graph[0]).toMatchObject({ url: `${GRAPH}/ig-1/messages`, body: { recipient: { id: "igsid-chg" } } });
+    // un reintento con el mismo mid no se procesa otra vez
+    await post(main.server, JSON.stringify(igPayloadChanges({ mid: "mid.chg1", from: "igsid-chg", text: "Hola" })));
+    await main.server.background.idle();
+    expect(llm.calls).toHaveLength(1);
   });
 
   it("un reintento de Meta con el mismo mid se procesa una vez", async () => {
