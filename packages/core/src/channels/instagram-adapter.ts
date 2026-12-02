@@ -208,7 +208,7 @@ export class InstagramAdapter implements ChannelAdapter {
     if (res.ok) return;
     const detail = await res.text().catch(() => "");
     // un error de permisos (p. ej. #200 por "Permitir acceso a los mensajes" apagado) falla ese envío sin sacar al sitio de servicio
-    const error = classifyError(res.status, detail, { permissionIsTokenProblem: false });
+    const error = classifyError(res.status, detail, { label: "Instagram API", windowSubcodes: [2534022], permissionIsTokenProblem: false });
     if (error.info.tokenProblem && this.opts.onTokenProblem) {
       try {
         const expired = error.info.expired;
