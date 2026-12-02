@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { MutationCache } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { json, ME_ADMIN, ME_STAFF, mockApi, renderAt, sent, setupBrowser, type Handler } from "./test-api.js";
+import { json, ME_ADMIN, ME_STAFF, mockApi, openSection, renderAt, sent, setupBrowser, type Handler } from "./test-api.js";
 
 const SLOW = { timeout: 8000 };
 const WA = "/api/merchant/integrations/whatsapp";
@@ -86,6 +86,7 @@ describe("WhatsApp: menú y tarjeta", () => {
     status = none;
     api();
     renderAt("/integraciones");
+    await openSection("WhatsApp");
     expect(await screen.findByText(/no está configurada en este servidor/, {}, SLOW)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Conectar WhatsApp" })).toBeNull();
   }, 30_000);
@@ -93,6 +94,7 @@ describe("WhatsApp: menú y tarjeta", () => {
   it("sin conectar: el formulario con sus ayudas y los pasos, sin nombre de sitio si hay uno solo", async () => {
     api();
     renderAt("/integraciones");
+    await openSection("WhatsApp");
     expect(await screen.findByRole("button", { name: "Conectar WhatsApp" }, SLOW)).toBeTruthy();
     expect(screen.getByText("Sin conectar")).toBeTruthy();
     expect(screen.queryByText("Aurora Centro")).toBeNull();
@@ -110,6 +112,7 @@ describe("WhatsApp: menú y tarjeta", () => {
     status = { configured: true, sites: [live(), site({ locationId: SITE_B, locationName: "Aurora Norte" })] };
     api();
     renderAt("/integraciones");
+    await openSection("WhatsApp");
     expect(await screen.findByText("Aurora Centro", {}, SLOW)).toBeTruthy();
     expect(screen.getByText("Aurora Norte")).toBeTruthy();
     expect(screen.getByText("Conectado")).toBeTruthy();
@@ -122,6 +125,7 @@ describe("WhatsApp: conectar", () => {
   it("no envía nada si los datos no tienen la forma (ids con letras, token corto, secreto con espacios)", async () => {
     api();
     renderAt("/integraciones");
+    await openSection("WhatsApp");
     fireEvent.click(await screen.findByRole("button", { name: "Conectar WhatsApp" }, SLOW));
     expect((await screen.findAllByText("Solo dígitos (de 5 a 30).")).length).toBe(2);
     expect(screen.getByText(/Pega el token completo/)).toBeTruthy();
@@ -141,6 +145,7 @@ describe("WhatsApp: conectar", () => {
       [`GET ${WA}/connection/${SITE_A}/setup`]: () => SETUP,
     });
     renderAt("/integraciones");
+    await openSection("WhatsApp");
     await screen.findByRole("button", { name: "Conectar WhatsApp" }, SLOW);
     fillForm({ id: " 111111111111 " });
     fireEvent.click(screen.getByRole("button", { name: "Conectar WhatsApp" }));
@@ -173,6 +178,7 @@ describe("WhatsApp: conectar", () => {
         [`GET ${WA}/connection/${SITE_A}/setup`]: () => SETUP,
       });
       renderAt("/integraciones");
+    await openSection("WhatsApp");
       await screen.findByRole("button", { name: "Conectar WhatsApp" }, SLOW);
       fillForm();
       fireEvent.click(screen.getByRole("button", { name: "Conectar WhatsApp" }));
@@ -201,6 +207,7 @@ describe("WhatsApp: conectar", () => {
   ])("el motivo %s se explica con un texto fijo y los datos escritos se conservan para corregir", async (reason, code, text) => {
     api({ [`PUT ${WA}/connection/${SITE_A}`]: () => json({ error: "x", reason, message: "TEXTO-CRUDO-DE-META" }, code as number) });
     renderAt("/integraciones");
+    await openSection("WhatsApp");
     await screen.findByRole("button", { name: "Conectar WhatsApp" }, SLOW);
     fillForm();
     fireEvent.click(screen.getByRole("button", { name: "Conectar WhatsApp" }));
@@ -216,6 +223,7 @@ describe("WhatsApp: conectado", () => {
     status = { configured: true, sites: [live()] };
     api();
     renderAt("/integraciones");
+    await openSection("WhatsApp");
     expect(await screen.findByText("Conectado", {}, SLOW)).toBeTruthy();
     expect(screen.getByText("Número: +56 9 1111 2222")).toBeTruthy();
     expect(screen.getByText("Nombre verificado: Salón Aurora")).toBeTruthy();
@@ -229,6 +237,7 @@ describe("WhatsApp: conectado", () => {
     status = { configured: true, sites: [live()] };
     api({ [`GET ${WA}/connection/${SITE_A}/setup`]: () => SETUP });
     renderAt("/integraciones");
+    await openSection("WhatsApp");
     fireEvent.click(await screen.findByRole("button", { name: "Ver datos del webhook" }, SLOW));
     expect(await screen.findByText(SETUP.webhookUrl, {}, SLOW)).toBeTruthy();
     expect(screen.getByText(SETUP.verifyToken)).toBeTruthy();
@@ -249,6 +258,7 @@ describe("WhatsApp: conectado", () => {
     status = { configured: true, sites: [live()] };
     api({ [`GET ${WA}/connection/${SITE_A}/setup`]: () => SETUP });
     renderAt("/integraciones");
+    await openSection("WhatsApp");
     fireEvent.click(await screen.findByRole("button", { name: "Ver datos del webhook" }, SLOW));
     await screen.findByText(SETUP.webhookUrl, {}, SLOW);
     fireEvent.click(screen.getByRole("button", { name: "Copiar: URL de devolución de llamada" }));
@@ -263,6 +273,7 @@ describe("WhatsApp: conectado", () => {
       [`GET ${WA}/connection/${SITE_A}/setup`]: () => ({ ...SETUP, webhookUrl: "https://app.hablahora.cl/api/webhooks/whatsapp/CLAVE-NUEVA" }),
     });
     renderAt("/integraciones");
+    await openSection("WhatsApp");
     fireEvent.click(await screen.findByRole("button", { name: "Regenerar clave del webhook" }, SLOW));
     const dialog = await screen.findByRole("alertdialog");
     expect(within(dialog).getByText(/dejan de funcionar al instante/)).toBeTruthy();
@@ -284,6 +295,7 @@ describe("WhatsApp: conectado", () => {
       },
     });
     renderAt("/integraciones");
+    await openSection("WhatsApp");
     fireEvent.click(await screen.findByRole("button", { name: "Desconectar" }, SLOW));
     const dialog = await screen.findByRole("alertdialog");
     expect(within(dialog).getByText(/los recordatorios se apagan/)).toBeTruthy();
@@ -298,6 +310,7 @@ describe("WhatsApp: conectado", () => {
     status = { configured: true, sites: [live({ connection: conn({ status: "expired", lastError: "El acceso de WhatsApp venció: vuelve a conectar el número con un token nuevo" }) })] };
     api();
     renderAt("/integraciones");
+    await openSection("WhatsApp");
     expect(await screen.findByText("Vencido", {}, SLOW)).toBeTruthy();
     expect(screen.getByText(/El acceso de WhatsApp venció\. Vuelve a conectar el número/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Volver a conectar" })).toBeTruthy();
@@ -308,11 +321,13 @@ describe("WhatsApp: conectado", () => {
     status = { configured: true, sites: [live({ connection: conn({ status: "error", lastError: "WhatsApp rechazó el acceso del número: vuelve a conectar con un token válido" }) })] };
     api();
     renderAt("/integraciones");
+    await openSection("WhatsApp");
     expect(await screen.findByText("WhatsApp rechazó el acceso del número: vuelve a conectar con un token válido.", {}, SLOW)).toBeTruthy();
     cleanup();
     status = { configured: true, sites: [live({ connection: conn({ status: "error", lastError: "WhatsApp 400 (190): texto-crudo" }) })] };
     api();
     renderAt("/integraciones");
+    await openSection("WhatsApp");
     expect(await screen.findByText(/WhatsApp rechazó el acceso del número\. Vuelve a conectarlo/, {}, SLOW)).toBeTruthy();
     expect(screen.queryByText(/texto-crudo/)).toBeNull();
   }, 30_000);
@@ -321,6 +336,7 @@ describe("WhatsApp: conectado", () => {
     status = { configured: true, sites: [live({ connection: conn({ mode: "platform" }) })] };
     api();
     renderAt("/integraciones");
+    await openSection("WhatsApp");
     expect(await screen.findByText(/usa el número de la plataforma/, {}, SLOW)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Ver datos del webhook" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Conectar WhatsApp" })).toBeNull();
@@ -342,6 +358,7 @@ describe("WhatsApp: plantillas y recordatorios", () => {
     status = { configured: true, sites: [withTemplates()] };
     api();
     renderAt("/integraciones");
+    await openSection("WhatsApp");
     expect(await screen.findByText("Plantillas y recordatorios", {}, SLOW)).toBeTruthy();
     for (const n of ["Recordatorio de cita", "Confirmación de reserva", "Aviso de cancelación"]) expect(screen.getByText(n)).toBeTruthy();
     expect(screen.getByText("Aprobada")).toBeTruthy();
@@ -363,6 +380,7 @@ describe("WhatsApp: plantillas y recordatorios", () => {
     status = { configured: true, sites: [withTemplates()] };
     api({ [`PUT ${WA}/templates/${SITE_A}`]: () => templates() });
     renderAt("/integraciones");
+    await openSection("WhatsApp");
     await screen.findByText("Plantillas y recordatorios", {}, SLOW);
     const rows = screen.getAllByRole("listitem").filter((li) => within(li).queryByText("Recordatorio de cita"));
     const row = within(rows[rows.length - 1]);
@@ -380,6 +398,7 @@ describe("WhatsApp: plantillas y recordatorios", () => {
     status = { configured: true, sites: [withTemplates()] };
     api({ [`PUT ${WA}/templates/${SITE_A}`]: () => templates() });
     renderAt("/integraciones");
+    await openSection("WhatsApp");
     await screen.findByText("Plantillas y recordatorios", {}, SLOW);
     const names = screen.getAllByLabelText("Nombre de la plantilla");
     fireEvent.change(names[1], { target: { value: "Con Mayúsculas" } });
@@ -396,6 +415,7 @@ describe("WhatsApp: plantillas y recordatorios", () => {
     status = { configured: true, sites: [withTemplates()] };
     api({ [`PUT ${WA}/templates/${SITE_A}`]: () => json({ error: "conflict", reason: "whatsapp_not_connected", message: "x" }, 409) });
     renderAt("/integraciones");
+    await openSection("WhatsApp");
     await screen.findByText("Plantillas y recordatorios", {}, SLOW);
     fireEvent.click(screen.getAllByRole("button", { name: "Guardar" })[0]);
     expect(await screen.findByText(/no tiene WhatsApp propio conectado/, {}, SLOW)).toBeTruthy();
@@ -414,6 +434,7 @@ describe("WhatsApp: plantillas y recordatorios", () => {
       },
     });
     renderAt("/integraciones");
+    await openSection("WhatsApp");
     fireEvent.click(await screen.findByRole("button", { name: "Verificar plantillas ahora" }, SLOW));
     await waitFor(() => expect(sent("POST", `${WA}/templates/${SITE_A}/check`)).toHaveLength(1), SLOW);
     expect(await screen.findByText("Plantillas verificadas.")).toBeTruthy();
@@ -426,6 +447,7 @@ describe("WhatsApp: plantillas y recordatorios", () => {
     status = { configured: true, sites: [withTemplates()] };
     api();
     renderAt("/integraciones");
+    await openSection("WhatsApp");
     await screen.findByText("Plantillas y recordatorios", {}, SLOW);
     expect(screen.getByText(/Hola \{\{1\}\}, te recordamos tu cita de \{\{2\}\} el \{\{3\}\} a las \{\{4\}\} en \{\{5\}\}/)).toBeTruthy();
     expect(screen.getByText(/tu reserva de \{\{2\}\} quedó confirmada/)).toBeTruthy();
@@ -444,6 +466,7 @@ describe("WhatsApp: plantillas y recordatorios", () => {
     ];
     api();
     renderAt("/integraciones");
+    await openSection("WhatsApp");
     const section = within(await screen.findByRole("region", { name: "Avisos recientes" }, SLOW));
     expect(await section.findByText("Entregado")).toBeTruthy();
     expect(section.getByText("Omitido")).toBeTruthy();
@@ -460,6 +483,7 @@ describe("WhatsApp: plantillas y recordatorios", () => {
     status = { configured: true, sites: [withTemplates()] };
     api();
     renderAt("/integraciones");
+    await openSection("WhatsApp");
     expect(await screen.findByText("Aún no hay avisos.", {}, SLOW)).toBeTruthy();
   }, 30_000);
 });
@@ -470,6 +494,7 @@ describe("WhatsApp: el equipo solo lee", () => {
     reminders = [{ id: "r1", locationId: SITE_A, event: "booking_reminder", state: "sent", bookingStart: "2026-10-15T10:30", createdAt: "2026-10-14T12:00:00Z", reason: null }];
     api({}, { me: ME_STAFF });
     renderAt("/integraciones");
+    await openSection("WhatsApp");
     expect(await screen.findByText("Conectado", {}, SLOW)).toBeTruthy();
     expect(screen.getByText("Sin conectar")).toBeTruthy();
     expect(screen.getByText("Plantillas y recordatorios")).toBeTruthy();
@@ -489,6 +514,7 @@ describe("WhatsApp: inglés", () => {
     reminders = [{ id: "r1", locationId: SITE_A, event: "booking_confirmed", state: "skipped", bookingStart: "2026-10-15T10:30", createdAt: "2026-10-14T12:00:00Z", reason: "no_consent" }];
     api({ [`PUT ${WA}/connection/${SITE_B}`]: () => json({ error: "x", reason: "whatsapp_waba_mismatch", message: "x" }, 422) }, english);
     renderAt("/integraciones");
+    await openSection("WhatsApp");
     expect(await screen.findByText("Templates and reminders", {}, SLOW)).toBeTruthy();
     expect(screen.getByText("Connected")).toBeTruthy();
     expect(screen.getByText("Not connected")).toBeTruthy();

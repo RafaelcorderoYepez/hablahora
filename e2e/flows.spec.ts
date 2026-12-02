@@ -1,6 +1,6 @@
 import pg from "pg";
 import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
-import { addDays, CHAT, CONSOLE, nextWednesday, shot, signIn, signInPlatform, USERS } from "./support.js";
+import { addDays, CHAT, CONSOLE, nextWednesday, openIntegration, shot, signIn, signInPlatform, USERS } from "./support.js";
 
 // Recorridos completos con datos de prueba y el LLM simulado (solo en local y CI).
 
@@ -12,7 +12,9 @@ test("Integraciones está en el menú: el e2e siempre trae Google Calendar confi
   await expect(page.getByRole("navigation").getByRole("link", { name: "Integraciones" })).toBeVisible();
   await page.goto(`${CONSOLE}/integraciones`);
   await expect(page.getByRole("heading", { name: "Integraciones", level: 1 })).toBeVisible();
-  // sin conectar: ofrece conectar (la página "no configurada" la cubren los tests de la consola)
+  // el acordeón empieza cerrado, con el estado en el encabezado; al abrirlo ofrece conectar (la página "no configurada" la cubren los tests de la consola)
+  await expect(page.getByRole("button", { name: /^Google Calendar · Sin conectar/ })).toHaveAttribute("aria-expanded", "false");
+  await openIntegration(page, "Google Calendar");
   await expect(page.getByRole("button", { name: "Conectar con Google" })).toBeVisible();
 });
 
@@ -676,6 +678,7 @@ test.describe.serial("Google Calendar", () => {
   test("el dueño conecta su cuenta de Google y vincula sus mesas con las dos opciones", async ({ page }) => {
     await signIn(page, USERS.marco);
     await page.getByRole("navigation").getByRole("link", { name: "Integraciones" }).click();
+    await openIntegration(page, "Google Calendar");
     await page.getByRole("button", { name: "Conectar con Google" }).click();
 
     // la pantalla de consentimiento (falsa) y el regreso a la consola
@@ -683,7 +686,7 @@ test.describe.serial("Google Calendar", () => {
     await page.getByRole("link", { name: "Permitir" }).click();
     await expect(page).toHaveURL(/\/integraciones/);
     await expect(page.getByText(/Cuenta de Google conectada/)).toBeVisible();
-    await expect(page.getByText(GOOGLE_ACCOUNT)).toBeVisible();
+    await expect(page.getByText(GOOGLE_ACCOUNT, { exact: true })).toBeVisible();
     await shot(page, "google-conectado");
 
     // cada mesa al calendario principal, con copiar reservas y bloquear horas (los dos vienen marcados)
@@ -743,6 +746,7 @@ test.describe.serial("Google Calendar", () => {
       body: JSON.stringify({ calendarId: GOOGLE_ACCOUNT, event: { summary: "Privado", start: { date: blocked }, end: { date: addDays(blocked, 1) } } }),
     });
     await page.goto(`${CONSOLE}/integraciones`);
+    await openIntegration(page, "Google Calendar");
     await page.getByRole("button", { name: "Sincronizar ahora" }).click();
     await expect(page.getByText(/Sincronizados \d+ vínculos?/)).toBeVisible();
 
@@ -768,6 +772,7 @@ test.describe.serial("Google Calendar", () => {
   test("al desconectar se revoca el acceso y los vínculos desaparecen", async ({ page }) => {
     await signIn(page, USERS.marco);
     await page.goto(`${CONSOLE}/integraciones`);
+    await openIntegration(page, "Google Calendar");
     await page.getByRole("button", { name: "Desconectar" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Desconectar" }).click();
     await expect(page.getByRole("button", { name: "Conectar con Google" })).toBeVisible();
@@ -837,6 +842,7 @@ test.describe.serial("Instagram", () => {
   test("el dueño conecta la cuenta de Instagram de su sitio", async ({ page }) => {
     await signIn(page, USERS.marco);
     await page.getByRole("navigation").getByRole("link", { name: "Integraciones" }).click();
+    await openIntegration(page, "Instagram");
     await page.getByRole("button", { name: "Conectar Instagram" }).click();
 
     // la pantalla de consentimiento (falsa, en el host de Facebook del falso) con el config_id de Unified Login y sin scope
@@ -847,7 +853,7 @@ test.describe.serial("Instagram", () => {
     await expect(page).toHaveURL(/\/integraciones/);
     await expect(page.getByText(/Instagram conectado\./)).toBeVisible();
     await expect(page.getByText(`@${IG_USER}`)).toBeVisible();
-    await expect(page.getByText("Conectado", { exact: true })).toBeVisible();
+    await expect(page.getByRole("region", { name: /^Instagram/ }).getByText("Conectado", { exact: true })).toBeVisible();
     // sin renovación ni vencimiento; sí el recordatorio de "Permitir acceso a los mensajes"
     await expect(page.getByText(/Permitir acceso a los mensajes/)).toBeVisible();
     await expect(page.getByRole("button", { name: "Renovar ahora" })).toHaveCount(0);
@@ -943,6 +949,7 @@ test.describe.serial("Instagram", () => {
   test("al desconectar la cuenta, la fila queda sin conectar y sus mensajes ya no se atienden", async ({ page }) => {
     await signIn(page, USERS.marco);
     await page.goto(`${CONSOLE}/integraciones`);
+    await openIntegration(page, "Instagram");
     await expect(page.getByText(`@${IG_USER}`)).toBeVisible();
     await page.getByRole("button", { name: "Desconectar" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Desconectar" }).click();
@@ -961,6 +968,7 @@ test.describe.serial("Instagram", () => {
   test("si la persona comparte dos cuentas, elige una; la elegida queda conectada y se suscribe", async ({ page }) => {
     await signIn(page, USERS.marco);
     await page.goto(`${CONSOLE}/integraciones`);
+    await openIntegration(page, "Instagram");
     await page.getByRole("button", { name: "Conectar Instagram" }).click();
     await page.getByRole("link", { name: "Compartir dos cuentas" }).click();
     await expect(page).toHaveURL(/instagram=select&selection=/);
@@ -1030,7 +1038,7 @@ test.describe.serial("Messenger", () => {
     await fetch(`${META_FAKE}/__test/reset`, { method: "POST" });
   });
 
-  const card = (page: Page, title: string) => page.locator("section").filter({ has: page.getByRole("heading", { name: title, exact: true }) });
+  const card = (page: Page, title: string) => page.locator("section").filter({ has: page.getByRole("button", { name: new RegExp(`^${title}`) }) });
 
   async function openMessengerConversation(page: Page) {
     await page.goto(`${CONSOLE}/conversaciones`);
@@ -1044,6 +1052,7 @@ test.describe.serial("Messenger", () => {
   /** Facebook Login (falso) hasta la lista de páginas, y elige una. */
   async function connectPage(page: Page, buttonName: string, pageName: string) {
     await page.goto(`${CONSOLE}/integraciones`);
+    await openIntegration(page, "Messenger");
     await card(page, "Messenger").getByRole("button", { name: buttonName }).click();
     await expect(page.getByRole("heading", { name: /Facebook \(falso\)/ })).toBeVisible();
     await page.getByRole("link", { name: "Permitir" }).click();
@@ -1164,9 +1173,12 @@ test.describe.serial("Messenger", () => {
   test("Instagram y Messenger conviven en el mismo sitio sin cruzarse", async ({ page }) => {
     await signIn(page, USERS.marco);
     await page.goto(`${CONSOLE}/integraciones`);
+    await openIntegration(page, "Instagram");
+    await openIntegration(page, "Messenger");
     await card(page, "Instagram").getByRole("button", { name: "Conectar Instagram" }).click();
     await page.getByRole("link", { name: "Permitir" }).click();
     await expect(page.getByText(/Instagram conectado\./)).toBeVisible();
+    await openIntegration(page, "Messenger");
     await expect(card(page, "Messenger").getByText(`Página: ${norte.name}`)).toBeVisible();
 
     expect(await igDeliver(igCustomer, { text: "Hola por Instagram" })).toBe(200);
@@ -1190,6 +1202,8 @@ test.describe.serial("Messenger", () => {
   test("al desconectar Messenger se da de baja la página y sus mensajes ya no se atienden", async ({ page }) => {
     await signIn(page, USERS.marco);
     await page.goto(`${CONSOLE}/integraciones`);
+    await openIntegration(page, "Messenger");
+    await openIntegration(page, "Instagram");
     await card(page, "Messenger").getByRole("button", { name: "Desconectar" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Desconectar" }).click();
     await expect(page.getByText("Messenger desconectado.")).toBeVisible();
@@ -1273,7 +1287,7 @@ test.describe.serial("WhatsApp por sitio", () => {
   let verifyToken = "";
 
   const admin = () => new pg.Pool({ connectionString: `postgres://postgres:postgres@localhost:${process.env.E2E_PG_PORT ?? 54339}/hablahora_e2e` });
-  const card = (page: Page) => page.locator("section").filter({ has: page.getByRole("heading", { name: "WhatsApp", exact: true }) });
+  const card = (page: Page) => page.locator("section").filter({ has: page.getByRole("button", { name: /^WhatsApp/ }) });
   const reply = async (to: string, n: number) => {
     await expect.poll(async () => (await waTo(to)).length, { timeout: 20_000 }).toBe(n);
     return (await waTo(to))[n - 1];
@@ -1292,6 +1306,7 @@ test.describe.serial("WhatsApp por sitio", () => {
   /** Abre los datos del webhook y devuelve el camino de la URL y el token de verificación. */
   async function readSetup(page: Page) {
     await page.goto(`${CONSOLE}/integraciones`);
+    await openIntegration(page, "WhatsApp");
     await card(page).getByRole("button", { name: "Ver datos del webhook" }).click();
     const url = (await card(page).locator('code[aria-label="URL de devolución de llamada"]').textContent())!.trim();
     const token = (await card(page).locator('code[aria-label="Token de verificación"]').textContent())!.trim();
@@ -1309,6 +1324,7 @@ test.describe.serial("WhatsApp por sitio", () => {
   test("el dueño conecta el número de su cuenta de Meta con su token y su App Secret", async ({ page }) => {
     await signIn(page, USERS.marco);
     await page.getByRole("navigation").getByRole("link", { name: "Integraciones" }).click();
+    await openIntegration(page, "WhatsApp");
     await expect(card(page).getByText("Sin conectar", { exact: true })).toBeVisible();
     await card(page).getByLabel("Número de teléfono (id)").fill(WA.phoneNumberId);
     await card(page).getByLabel("Cuenta de WhatsApp Business (id)").fill(WA.wabaId);
@@ -1398,6 +1414,7 @@ test.describe.serial("WhatsApp por sitio", () => {
   test("el dueño activa el recordatorio con una plantilla y la marca aprobada con 'Verificar plantillas ahora'", async ({ page }) => {
     await signIn(page, USERS.marco);
     await page.goto(`${CONSOLE}/integraciones`);
+    await openIntegration(page, "WhatsApp");
     // el recordatorio es el primer evento de la lista (los otros dos tienen sus propios campos con las mismas etiquetas)
     await expect(card(page).getByText("Sin verificar").first()).toBeVisible();
     const sw = card(page).getByLabel("Activado").first();
@@ -1452,6 +1469,7 @@ test.describe.serial("WhatsApp por sitio", () => {
     const tpl = (await waTemplateSends()).find((m) => m.to === customerA)!;
     await signIn(page, USERS.marco);
     await page.goto(`${CONSOLE}/integraciones`);
+    await openIntegration(page, "WhatsApp");
     const recent = card(page).getByRole("region", { name: "Avisos recientes" });
     await expect(recent.getByText("Enviado", { exact: true })).toHaveCount(1);
     await shot(page, "whatsapp-avisos");
@@ -1459,6 +1477,7 @@ test.describe.serial("WhatsApp por sitio", () => {
     expect(await waDeliver(hookPath, waStatus(tpl.wamid, "delivered"))).toBe(200);
     await expect.poll(async () => {
       await page.reload();
+      await openIntegration(page, "WhatsApp");
       await recent.getByRole("list").waitFor(); // la lista ya cargó (si no, el conteo sería de una lista aún vacía)
       return recent.getByText("Entregado", { exact: true }).count();
     }).toBeGreaterThan(0);
@@ -1467,6 +1486,7 @@ test.describe.serial("WhatsApp por sitio", () => {
     // un estado firmado con otro secreto se rechaza
     expect(await waDeliver(hookPath, waStatus(tpl.wamid, "read"), { signature: "bad" })).toBe(401);
     await page.reload();
+    await openIntegration(page, "WhatsApp");
     await expect(recent.getByText("Entregado", { exact: true })).toHaveCount(1);
   });
 
@@ -1502,6 +1522,7 @@ test.describe.serial("WhatsApp por sitio", () => {
     }
     await signIn(page, USERS.marco);
     await page.goto(`${CONSOLE}/integraciones`);
+    await openIntegration(page, "WhatsApp");
     await expect(card(page).getByRole("region", { name: "Avisos recientes" }).getByText("Omitido", { exact: true }).first()).toBeVisible();
     expect((await waTemplateSends()).filter((m) => m.to === customerB)).toHaveLength(0);
   });
@@ -1510,6 +1531,7 @@ test.describe.serial("WhatsApp por sitio", () => {
     await waClock(null);
     await signIn(page, USERS.marco);
     await page.goto(`${CONSOLE}/integraciones`);
+    await openIntegration(page, "WhatsApp");
     await card(page).getByRole("button", { name: "Regenerar clave del webhook" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Regenerar clave del webhook" }).click();
     await expect(page.getByText("Clave regenerada.")).toBeVisible();
@@ -1528,6 +1550,7 @@ test.describe.serial("WhatsApp por sitio", () => {
   test("al desconectar, la fila queda sin conectar, los avisos se apagan y la URL ya no atiende", async ({ page }) => {
     await signIn(page, USERS.marco);
     await page.goto(`${CONSOLE}/integraciones`);
+    await openIntegration(page, "WhatsApp");
     await card(page).getByRole("button", { name: "Desconectar" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Desconectar" }).click();
     await expect(page.getByText("WhatsApp desconectado.")).toBeVisible();

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { json, ME_ADMIN, ME_STAFF, mockApi, renderAt, sent, setupBrowser, type Handler } from "./test-api.js";
+import { json, ME_ADMIN, ME_STAFF, mockApi, openSection, renderAt, sent, setupBrowser, type Handler } from "./test-api.js";
 
 const SLOW = { timeout: 8000 };
 const IG = "/api/merchant/integrations/instagram";
@@ -79,6 +79,7 @@ describe("Instagram: menú y tarjeta", () => {
     status = { configured: false };
     api();
     renderAt("/integraciones");
+    await openSection("Instagram");
     expect(await screen.findByText(/no está configurada en este servidor/, {}, SLOW)).toBeTruthy();
     expect(screen.queryByText("Instagram")).toBeNull();
   }, 30_000);
@@ -87,6 +88,7 @@ describe("Instagram: menú y tarjeta", () => {
     googleStatus = { configured: true, connected: false, accountEmail: null, status: null, lastError: null, links: [] };
     api({ [`GET ${IG}/status`]: () => json({ error: "boom" }, 500) });
     renderAt("/integraciones");
+    await openSection("Instagram");
     expect(await screen.findByText("Google Calendar", {}, SLOW)).toBeTruthy();
     expect(screen.queryByText("Antes de conectar")).toBeNull();
   }, 30_000);
@@ -94,6 +96,7 @@ describe("Instagram: menú y tarjeta", () => {
   it("un negocio con un solo sitio ve una sola fila, sin nombre de sitio, y las notas de lo que hay que saber", async () => {
     api();
     renderAt("/integraciones");
+    await openSection("Instagram");
     expect(await screen.findByRole("button", { name: "Conectar Instagram" }, SLOW)).toBeTruthy();
     expect(screen.getByText("Sin conectar")).toBeTruthy();
     expect(screen.queryByText("Aurora Centro")).toBeNull();
@@ -110,6 +113,7 @@ describe("Instagram: menú y tarjeta", () => {
     };
     api();
     renderAt("/integraciones");
+    await openSection("Instagram");
     expect(await screen.findByText("Aurora Centro", {}, SLOW)).toBeTruthy();
     expect(screen.getByText("Aurora Norte")).toBeTruthy();
     expect(screen.getByText("@salon.aurora")).toBeTruthy();
@@ -125,6 +129,7 @@ describe("Instagram: estados", () => {
     status = { configured: true, sites: [live()] };
     api();
     renderAt("/integraciones");
+    await openSection("Instagram");
     expect(await screen.findByText("@salon.aurora", {}, SLOW)).toBeTruthy();
     expect(screen.getByText("Conectado")).toBeTruthy();
     expect(screen.getByText(/Permitir acceso a los mensajes/)).toBeTruthy();
@@ -138,6 +143,7 @@ describe("Instagram: estados", () => {
     status = { configured: true, sites: [live({ status: "expired" })] };
     api({ [`POST ${IG}/connect`]: () => ({ url: "https://www.facebook.test/dialog/oauth?state=z" }) });
     renderAt("/integraciones");
+    await openSection("Instagram");
     expect(await screen.findByText("Vencido", {}, SLOW)).toBeTruthy();
     expect(screen.getByText(/venció\. Vuelve a conectar/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Renovar ahora" })).toBeNull();
@@ -151,6 +157,7 @@ describe("Instagram: estados", () => {
     status = { configured: true, sites: [live({ status: "error", lastError: "No se pudo suscribir a los mensajes de la cuenta: vuelve a conectar Instagram" })] };
     api();
     renderAt("/integraciones");
+    await openSection("Instagram");
     expect(await screen.findByText("Con error", {}, SLOW)).toBeTruthy();
     expect(screen.getByText("No se pudo suscribir a los mensajes de la cuenta: vuelve a conectar Instagram.")).toBeTruthy();
     expect(screen.getByText(/Permitir acceso a los mensajes/)).toBeTruthy();
@@ -158,6 +165,7 @@ describe("Instagram: estados", () => {
     status = { configured: true, sites: [live({ status: "error", lastError: "Instagram API 400 (190): texto-crudo" })] };
     api();
     renderAt("/integraciones");
+    await openSection("Instagram");
     expect(await screen.findByText(/Instagram rechazó el acceso/, {}, SLOW)).toBeTruthy();
     expect(screen.queryByText(/texto-crudo/)).toBeNull();
   }, 30_000);
@@ -168,6 +176,7 @@ describe("Instagram: conectar y desconectar", () => {
     status = { configured: true, sites: [site(), site({ locationId: SITE_B, locationName: "Aurora Norte" })] };
     api({ [`POST ${IG}/connect`]: () => ({ url: "https://www.facebook.test/dialog/oauth?state=abc" }) });
     renderAt("/integraciones");
+    await openSection("Instagram");
     const buttons = await screen.findAllByRole("button", { name: "Conectar Instagram" }, SLOW);
     fireEvent.click(buttons[1]);
     await waitFor(() => expect(assign).toHaveBeenCalledWith("https://www.facebook.test/dialog/oauth?state=abc"));
@@ -177,6 +186,7 @@ describe("Instagram: conectar y desconectar", () => {
   it.each(["javascript:alert(1)", "data:text/html,hola", "no es una url"])("rechaza una dirección que no es http(s): %s", async (bad) => {
     api({ [`POST ${IG}/connect`]: () => ({ url: bad }) });
     renderAt("/integraciones");
+    await openSection("Instagram");
     fireEvent.click(await screen.findByRole("button", { name: "Conectar Instagram" }, SLOW));
     await waitFor(() => expect(sent("POST", `${IG}/connect`)).toHaveLength(1), SLOW);
     await waitFor(() => expect(screen.getByRole("button", { name: "Conectar Instagram" }).hasAttribute("disabled")).toBe(false), SLOW);
@@ -187,6 +197,7 @@ describe("Instagram: conectar y desconectar", () => {
     status = { configured: true, sites: [live()] };
     api({ [`POST ${IG}/disconnect`]: () => new Response(null, { status: 204 }) });
     renderAt("/integraciones");
+    await openSection("Instagram");
     fireEvent.click(await screen.findByRole("button", { name: "Desconectar" }, SLOW));
     const dialog = await screen.findByRole("alertdialog");
     expect(within(dialog).getByText(/dejarán de ser respondidos por el agente/)).toBeTruthy();
@@ -201,6 +212,7 @@ describe("Instagram: conectar y desconectar", () => {
     status = { configured: true, sites: [live()] };
     api({ [`POST ${IG}/disconnect`]: () => json({ error: "conflict", reason: "instagram_not_connected", message: "x" }, 409) });
     renderAt("/integraciones");
+    await openSection("Instagram");
     fireEvent.click(await screen.findByRole("button", { name: "Desconectar" }, SLOW));
     fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Desconectar" }));
     expect(await screen.findByText(/no tiene Instagram conectado/, {}, SLOW)).toBeTruthy();
@@ -211,6 +223,7 @@ describe("Instagram: regreso del consentimiento", () => {
   it("ok: avisa y pide el estado de nuevo", async () => {
     api();
     renderAt("/integraciones?instagram=ok");
+    await openSection("Instagram");
     expect(await screen.findByText(/^Instagram conectado\./, {}, SLOW)).toBeTruthy();
     await waitFor(() => expect(sent("GET", `${IG}/status`).length).toBeGreaterThanOrEqual(1), SLOW);
     expect(screen.getByText(/^Instagram conectado\./)).toBeTruthy();
@@ -230,6 +243,7 @@ describe("Instagram: regreso del consentimiento", () => {
   ])("error %s: muestra su explicación", async (reason, text) => {
     api();
     renderAt(`/integraciones?instagram=error&reason=${reason}`);
+    await openSection("Instagram");
     const alert = await screen.findByRole("alert", {}, SLOW);
     expect(within(alert).getByText(text)).toBeTruthy();
     fireEvent.click(within(alert).getByRole("button", { name: "Cerrar aviso" }));
@@ -240,6 +254,7 @@ describe("Instagram: regreso del consentimiento", () => {
     googleStatus = { configured: true, connected: false, accountEmail: null, status: null, lastError: null, links: [] };
     api();
     renderAt("/integraciones?instagram=error&reason=denied");
+    await openSection("Instagram");
     expect(await screen.findByText(/cancelaste el permiso en Instagram/, {}, SLOW)).toBeTruthy();
     expect(screen.queryByText(/permiso en Google/)).toBeNull();
   }, 30_000);
@@ -262,6 +277,7 @@ describe("Instagram: elegir entre varias cuentas", () => {
       [`POST ${IG}/select`]: () => ({ username: "aurora.norte" }),
     });
     renderAt(`/integraciones?instagram=select&selection=${SEL}`);
+    await openSection("Instagram");
     expect(await screen.findByText("Elige la cuenta de Instagram para Aurora Centro", {}, SLOW)).toBeTruthy();
     expect(screen.getByText("@salon.aurora")).toBeTruthy();
     const confirm = screen.getByRole("button", { name: "Conectar esta cuenta" });
@@ -277,6 +293,7 @@ describe("Instagram: elegir entre varias cuentas", () => {
   it("cancelar descarta la selección", async () => {
     api({ [`GET ${IG}/selection/${SEL}`]: () => SELECTION, [`DELETE ${IG}/selection/${SEL}`]: () => new Response(null, { status: 204 }) });
     renderAt(`/integraciones?instagram=select&selection=${SEL}`);
+    await openSection("Instagram");
     fireEvent.click(await screen.findByRole("button", { name: "Cancelar" }, SLOW));
     await waitFor(() => expect(sent("DELETE", `${IG}/selection/${SEL}`)).toHaveLength(1), SLOW);
     await waitFor(() => expect(screen.queryByText("Elige la cuenta de Instagram para Aurora Centro")).toBeNull(), SLOW);
@@ -285,6 +302,7 @@ describe("Instagram: elegir entre varias cuentas", () => {
   it("una selección vencida vuelve con el aviso", async () => {
     api({ [`GET ${IG}/selection/${SEL}`]: () => json({ error: "not_found", reason: "instagram_selection_expired", message: "x" }, 404) });
     renderAt(`/integraciones?instagram=select&selection=${SEL}`);
+    await openSection("Instagram");
     expect(await screen.findByText(/elección de cuenta venció/, {}, SLOW)).toBeTruthy();
   }, 30_000);
 
@@ -294,6 +312,7 @@ describe("Instagram: elegir entre varias cuentas", () => {
       [`POST ${IG}/select`]: () => json({ error: "conflict", reason: "instagram_account_in_use", message: "x" }, 409),
     });
     renderAt(`/integraciones?instagram=select&selection=${SEL}`);
+    await openSection("Instagram");
     fireEvent.click(await screen.findByLabelText("@salon.aurora", {}, SLOW));
     fireEvent.click(screen.getByRole("button", { name: "Conectar esta cuenta" }));
     expect(await screen.findByText(/ya está conectada a otro sitio/, {}, SLOW)).toBeTruthy();
@@ -303,6 +322,7 @@ describe("Instagram: elegir entre varias cuentas", () => {
   it("el staff no ve la selección", async () => {
     api({ [`GET ${IG}/selection/${SEL}`]: () => SELECTION }, { me: ME_STAFF });
     renderAt(`/integraciones?instagram=select&selection=${SEL}`);
+    await openSection("Instagram");
     expect(await screen.findByText(/Tu rol es staff/, {}, SLOW)).toBeTruthy();
     expect(screen.queryByText("Elige la cuenta de Instagram para Aurora Centro")).toBeNull();
     expect(sent("GET", `${IG}/selection/${SEL}`)).toHaveLength(0);
@@ -314,6 +334,7 @@ describe("Instagram: staff e inglés", () => {
     status = { configured: true, sites: [live()] };
     api({}, { me: ME_STAFF });
     renderAt("/integraciones");
+    await openSection("Instagram");
     expect(await screen.findByText("@salon.aurora", {}, SLOW)).toBeTruthy();
     for (const name of ["Conectar Instagram", "Reconectar", "Desconectar", "Conectar esta cuenta"]) {
       expect(screen.queryByRole("button", { name })).toBeNull();
@@ -325,6 +346,7 @@ describe("Instagram: staff e inglés", () => {
     status = { configured: true, sites: [live()] };
     api({}, { me: { ...ME_ADMIN, user: { ...ME_ADMIN.user, locale: "en" } } });
     renderAt("/integraciones?instagram=error&reason=no_accounts");
+    await openSection("Instagram");
     expect(await screen.findByText(/you didn't share any Instagram account/, {}, SLOW)).toBeTruthy();
     expect(await screen.findByText("Connected")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Renew now" })).toBeNull();

@@ -86,6 +86,20 @@ export const integrationsEs = {
   updated: "Vínculo actualizado.",
   unlinked: "Vínculo quitado.",
   sharedWarning: (n: number) => `Este calendario está vinculado a ${n} elementos: una hora ocupada en él bloqueará a todos.`,
+  // resumen del encabezado de cada sección (plegable)
+  acc: {
+    notConnected: "Sin conectar",
+    needsReconnect: "Requiere reconectar",
+    googleConnected: (email: string | null) => (email ? `Conectado (${email})` : "Conectado"),
+    googleLinkErrors: "vínculos con error",
+    /** k conectados y funcionando, n sitios, a que piden reconectar */
+    sites: (k: number, n: number, a: number) => {
+      const att = a === 1 ? "1 requiere reconectar" : `${a} requieren reconectar`;
+      if (k === 0) return a === 0 ? "Sin conectar" : a === 1 ? "Requiere reconectar" : att;
+      const base = n === 1 ? "Conectado" : k === n ? `${n} sitios conectados` : `${k} de ${n} sitios conectados`;
+      return a > 0 ? `${base} · ${att}` : base;
+    },
+  },
   // Instagram (una conexión por sitio)
   ig: {
     title: "Instagram",
@@ -397,6 +411,18 @@ export const integrationsEn: typeof integrationsEs = {
   updated: "Link updated.",
   unlinked: "Link removed.",
   sharedWarning: (n) => `This calendar is linked to ${n} items: a busy time in it will block all of them.`,
+  acc: {
+    notConnected: "Not connected",
+    needsReconnect: "Needs reconnecting",
+    googleConnected: (email: string | null) => (email ? `Connected (${email})` : "Connected"),
+    googleLinkErrors: "links with errors",
+    sites: (k: number, n: number, a: number) => {
+      const att = a === 1 ? "1 needs reconnecting" : `${a} need reconnecting`;
+      if (k === 0) return a === 0 ? "Not connected" : a === 1 ? "Needs reconnecting" : att;
+      const base = n === 1 ? "Connected" : k === n ? `${n} sites connected` : `${k} of ${n} sites connected`;
+      return a > 0 ? `${base} · ${att}` : base;
+    },
+  },
   ig: {
     title: "Instagram",
     hint: "Answer the direct messages of each site's Instagram account with the assistant.",

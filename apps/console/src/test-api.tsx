@@ -1,5 +1,5 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { configure, render } from "@testing-library/react";
+import { configure, fireEvent, render, screen } from "@testing-library/react";
 import { vi } from "vitest";
 import { App } from "./App.js";
 import { forgetSite } from "./site.js";
@@ -82,4 +82,14 @@ export function setupBrowser() {
     configurable: true,
     value: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
   });
+}
+
+/** Integraciones es un acordeón cerrado: abre la sección cuyo encabezado empieza con ese nombre (si aparece; si no, no hace nada). */
+export async function openSection(name: string) {
+  try {
+    const header = await screen.findByRole("button", { name: new RegExp(`^${name}`) }, { timeout: 8000 });
+    if (header.getAttribute("aria-expanded") !== "true") fireEvent.click(header);
+  } catch {
+    // sin esa sección (no configurada, o la consulta falló): el test lo comprueba
+  }
 }

@@ -51,3 +51,10 @@ export async function shot(page: Page, name: string) {
   const dir = process.env.E2E_SHOTS;
   if (dir) await page.screenshot({ path: `${dir}/${name}.png`, fullPage: true });
 }
+
+/** Integraciones es un acordeón cerrado: abre la sección (si no lo está) cuyo encabezado empieza con ese nombre. */
+export async function openIntegration(page: Page, name: string) {
+  const header = page.getByRole("button", { name: new RegExp(`^${name}`) }).first();
+  await header.waitFor();
+  if ((await header.getAttribute("aria-expanded")) !== "true") await header.click();
+}

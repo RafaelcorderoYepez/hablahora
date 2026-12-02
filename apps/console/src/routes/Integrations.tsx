@@ -21,6 +21,7 @@ import { useEffect, useId, useState } from "react";
 import { toast } from "sonner";
 import { api, ApiError, errorText } from "../api.js";
 import { PageHeader } from "../components/AppShell.js";
+import { Disclosure, siteCounts } from "../components/Disclosure.js";
 import { Card, Loaded, ReadOnlyNote, useCanEdit } from "../components/common.js";
 import { useBookingModel, useResources, type Resource } from "../booking-model.js";
 import { useI18n, type Locale } from "../i18n.js";
@@ -64,6 +65,10 @@ export function IntegrationsPage({
   const msgrStatus = messenger.data?.configured ? messenger.data : null;
   const whatsapp = useQuery(whatsappStatusQuery);
   const waStatus = whatsapp.data?.configured ? whatsapp.data : null;
+  // el regreso de un proveedor limpia la dirección apenas llega, antes de que carguen las secciones: se recuerda aquí
+  const googleBack = useLatch(!!returned);
+  const igBack = useLatch(!!instagramReturned);
+  const msgrBack = useLatch(!!messengerReturned);
   return (
     <>
       <PageHeader title={t.integrations.title} subtitle={t.integrations.subtitle} />
@@ -76,9 +81,9 @@ export function IntegrationsPage({
       <Loaded query={status}>
         {(s) => (
           <div className="flex flex-col gap-6">
-            {s.configured ? <GoogleSection status={s} /> : null}
-            {igStatus ? <InstagramSection sites={igStatus.sites} /> : null}
-            {msgrStatus ? <MessengerSection sites={msgrStatus.sites} /> : null}
+            {s.configured ? <GoogleSection status={s} forceOpen={googleBack} /> : null}
+            {igStatus ? <InstagramSection sites={igStatus.sites} forceOpen={igBack} /> : null}
+            {msgrStatus ? <MessengerSection sites={msgrStatus.sites} forceOpen={msgrBack} /> : null}
             {waStatus ? <WhatsAppSection sites={waStatus.sites} /> : null}
             {!s.configured && !igStatus && !msgrStatus && !waStatus && !instagram.isPending && !messenger.isPending && !whatsapp.isPending ? (
               <p role="status" className="rounded-lg bg-info-bg px-4 py-3 text-sm text-info">
@@ -90,6 +95,15 @@ export function IntegrationsPage({
       </Loaded>
     </>
   );
+}
+
+/** Se vuelve verdadero cuando `value` lo es alguna vez y ahí se queda (el parámetro de regreso desaparece de la dirección). */
+function useLatch(value: boolean) {
+  const [latched, setLatched] = useState(value);
+  useEffect(() => {
+    if (value) setLatched(true);
+  }, [value]);
+  return latched;
 }
 
 // ---------- el regreso desde la pantalla de Google ----------
@@ -127,17 +141,28 @@ function ReturnBanner({ provider, returned, reason }: { provider: "google" | "in
 
 // ---------- tarjeta de Google Calendar ----------
 
-function GoogleSection({ status }: { status: Status }) {
+function GoogleSection({ status, forceOpen }: { status: Status; forceOpen: boolean }) {
+  const { t } = useI18n();
+  const a = t.integrations.acc;
   const [wantCalendars, setWantCalendars] = useState(false);
   const usable = status.connected && status.status === "ok";
   const canEdit = useCanEdit();
   const calendars = useQuery({ ...googleCalendarsQuery, enabled: wantCalendars && usable && canEdit });
+  const state = status.connected ? (status.status ?? "ok") : null;
+  const linkErrors = status.links.filter((l) => l.status !== "ok").length;
+  const attention = state !== null && (state !== "ok" || linkErrors > 0);
+  const summary =
+    state === null
+      ? a.notConnected
+      : state === "ok"
+        ? a.googleConnected(status.accountEmail) + (linkErrors > 0 ? ` · ${linkErrors} ${a.googleLinkErrors}` : "")
+        : `${t.integrations.status[state]} · ${a.needsReconnect.toLowerCase()}`;
   return (
-    <div className="flex flex-col gap-6">
+    <Disclosure name={t.integrations.google} summary={summary} mark={attention ? "attention" : state ? "ok" : "none"} forceOpen={forceOpen || attention}>
       <GoogleCard status={status} onDisconnected={() => setWantCalendars(false)} />
       {status.connected ? <Links status={status} usable={usable} calendars={calendars} onLoadCalendars={() => setWantCalendars(true)} /> : null}
       <HowItWorks />
-    </div>
+    </Disclosure>
   );
 }
 
@@ -223,7 +248,7 @@ function GoogleCard({ status, onDisconnected }: { status: Status; onDisconnected
   const serverError = status.lastError ? (locale === "en" ? (Object.hasOwn(i.serverErrors, status.lastError) ? i.serverErrors[status.lastError] : status.lastError) : status.lastError) : null;
 
   return (
-    <Card title={i.google} hint={i.googleHint}>
+    <Card hint={i.googleHint} className="border-0 bg-transparent p-0 sm:p-0">
       <div className="flex flex-wrap items-center gap-3">
         <CalendarSync className="h-5 w-5 text-muted" aria-hidden="true" />
         <span className="text-sm font-semibold">{i.statusLabel}:</span>
@@ -499,11 +524,13 @@ function ResourceRow({
 
 // ---------- tarjeta de Instagram (una conexión por sitio) ----------
 
-function InstagramSection({ sites }: { sites: InstagramSiteStatus[] }) {
+function InstagramSection({ sites, forceOpen }: { sites: InstagramSiteStatus[]; forceOpen: boolean }) {
   const { t } = useI18n();
   const i = t.integrations.ig;
   const queryClient = useQueryClient();
   const canEdit = useCanEdit();
+  const c = siteCounts(sites.map((x) => (!x.connected ? "none" : (x.status ?? "error"))));
+  const summary = t.integrations.acc.sites(c.ok, c.n, c.attention);
   const [confirming, setConfirming] = useState<InstagramSiteStatus | null>(null);
   // el sitio con una acción en curso (para deshabilitar solo sus botones)
   const [busy, setBusy] = useState<string | null>(null);
@@ -534,7 +561,8 @@ function InstagramSection({ sites }: { sites: InstagramSiteStatus[] }) {
   });
 
   return (
-    <Card title={i.title} hint={i.hint}>
+    <Disclosure name={i.title} summary={summary} mark={c.attention > 0 ? "attention" : c.ok > 0 ? "ok" : "none"} forceOpen={forceOpen || c.attention > 0}>
+    <Card hint={i.hint} className="border-0 bg-transparent p-0 sm:p-0">
       <ul className="flex flex-col divide-y divide-line rounded-lg border border-line">
         {sites.map((site) => (
           <InstagramRow
@@ -569,6 +597,7 @@ function InstagramSection({ sites }: { sites: InstagramSiteStatus[] }) {
         }}
       />
     </Card>
+    </Disclosure>
   );
 }
 
@@ -627,11 +656,13 @@ function InstagramRow(props: {
 
 // ---------- tarjeta de Messenger (una página de Facebook por sitio) ----------
 
-function MessengerSection({ sites }: { sites: MessengerSiteStatus[] }) {
+function MessengerSection({ sites, forceOpen }: { sites: MessengerSiteStatus[]; forceOpen: boolean }) {
   const { t } = useI18n();
   const i = t.integrations.msgr;
   const queryClient = useQueryClient();
   const canEdit = useCanEdit();
+  const c = siteCounts(sites.map((x) => (!x.connected ? "none" : (x.status ?? "error"))));
+  const summary = t.integrations.acc.sites(c.ok, c.n, c.attention);
   const [confirming, setConfirming] = useState<MessengerSiteStatus | null>(null);
   // el sitio con una acción en curso (para deshabilitar solo sus botones)
   const [busy, setBusy] = useState<string | null>(null);
@@ -662,7 +693,8 @@ function MessengerSection({ sites }: { sites: MessengerSiteStatus[] }) {
   });
 
   return (
-    <Card title={i.title} hint={i.hint}>
+    <Disclosure name={i.title} summary={summary} mark={c.attention > 0 ? "attention" : c.ok > 0 ? "ok" : "none"} forceOpen={forceOpen || c.attention > 0}>
+    <Card hint={i.hint} className="border-0 bg-transparent p-0 sm:p-0">
       <ul className="flex flex-col divide-y divide-line rounded-lg border border-line">
         {sites.map((site) => (
           <MessengerRow
@@ -697,6 +729,7 @@ function MessengerSection({ sites }: { sites: MessengerSiteStatus[] }) {
         }}
       />
     </Card>
+    </Disclosure>
   );
 }
 

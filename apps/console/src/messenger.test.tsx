@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { json, ME_ADMIN, ME_STAFF, mockApi, renderAt, sent, setupBrowser, type Handler } from "./test-api.js";
+import { json, ME_ADMIN, ME_STAFF, mockApi, openSection, renderAt, sent, setupBrowser, type Handler } from "./test-api.js";
 
 const SLOW = { timeout: 8000 };
 const MSGR = "/api/merchant/integrations/messenger";
@@ -74,6 +74,7 @@ describe("Messenger: menú y tarjeta", () => {
     status = { configured: false };
     api();
     renderAt("/integraciones");
+    await openSection("Messenger");
     expect(await screen.findByText(/no está configurada en este servidor/, {}, SLOW)).toBeTruthy();
     expect(screen.queryByText("Messenger")).toBeNull();
   }, 30_000);
@@ -82,6 +83,7 @@ describe("Messenger: menú y tarjeta", () => {
     googleStatus = { configured: true, connected: false, accountEmail: null, status: null, lastError: null, links: [] };
     api({ [`GET ${MSGR}/status`]: () => json({ error: "boom" }, 500) });
     renderAt("/integraciones");
+    await openSection("Messenger");
     expect(await screen.findByText("Google Calendar", {}, SLOW)).toBeTruthy();
     expect(screen.queryByText("Antes de conectar")).toBeNull();
   }, 30_000);
@@ -89,6 +91,7 @@ describe("Messenger: menú y tarjeta", () => {
   it("un negocio con un solo sitio ve una sola fila, sin nombre de sitio, y las notas de lo que hay que saber", async () => {
     api();
     renderAt("/integraciones");
+    await openSection("Messenger");
     expect(await screen.findByRole("button", { name: "Conectar con Facebook" }, SLOW)).toBeTruthy();
     expect(screen.getByText("Sin conectar")).toBeTruthy();
     expect(screen.queryByText("Aurora Centro")).toBeNull();
@@ -102,6 +105,7 @@ describe("Messenger: menú y tarjeta", () => {
     status = { configured: true, sites: [live(), site({ locationId: SITE_B, locationName: "Aurora Norte" })] };
     api();
     renderAt("/integraciones");
+    await openSection("Messenger");
     expect(await screen.findByText("Aurora Centro", {}, SLOW)).toBeTruthy();
     expect(screen.getByText("Aurora Norte")).toBeTruthy();
     expect(screen.getByText("Página: Salón Aurora")).toBeTruthy();
@@ -119,6 +123,7 @@ describe("Messenger: estados", () => {
     status = { configured: true, sites: [live({ status: "expired" })] };
     api({ [`POST ${MSGR}/connect`]: () => ({ url: "https://www.facebook.com/v23.0/dialog/oauth?state=z" }) });
     renderAt("/integraciones");
+    await openSection("Messenger");
     expect(await screen.findByText("Vencido", {}, SLOW)).toBeTruthy();
     expect(screen.getByText(/rechazó el acceso de la página\. Vuelve a conectarla/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Reconectar" }));
@@ -131,12 +136,14 @@ describe("Messenger: estados", () => {
     status = { configured: true, sites: [live({ status: "error", lastError: "No se pudo suscribir a los mensajes de la página: vuelve a conectar Messenger" })] };
     api();
     renderAt("/integraciones");
+    await openSection("Messenger");
     expect(await screen.findByText("Con error", {}, SLOW)).toBeTruthy();
     expect(screen.getByText("No se pudo suscribir a los mensajes de la página: vuelve a conectar Messenger.")).toBeTruthy();
     cleanup();
     status = { configured: true, sites: [live({ status: "error", lastError: "Messenger API 400 (190): texto-crudo" })] };
     api();
     renderAt("/integraciones");
+    await openSection("Messenger");
     expect(await screen.findByText(/Facebook rechazó el acceso de la página\. Vuelve a conectarla\./, {}, SLOW)).toBeTruthy();
     expect(screen.queryByText(/texto-crudo/)).toBeNull();
   }, 30_000);
@@ -147,6 +154,7 @@ describe("Messenger: conectar y desconectar", () => {
     status = { configured: true, sites: [site(), site({ locationId: SITE_B, locationName: "Aurora Norte" })] };
     api({ [`POST ${MSGR}/connect`]: () => ({ url: "https://www.facebook.com/v23.0/dialog/oauth?state=abc" }) });
     renderAt("/integraciones");
+    await openSection("Messenger");
     const buttons = await screen.findAllByRole("button", { name: "Conectar con Facebook" }, SLOW);
     fireEvent.click(buttons[1]);
     await waitFor(() => expect(assign).toHaveBeenCalledWith("https://www.facebook.com/v23.0/dialog/oauth?state=abc"));
@@ -156,6 +164,7 @@ describe("Messenger: conectar y desconectar", () => {
   it.each(["javascript:alert(1)", "data:text/html,hola", "no es una url", "http://evil.example/x", "https://evil.com/dialog", "http://www.facebook.com/dialog", "https://www.facebook.com.evil.com/x", "https://user@www.facebook.com/x"])("rechaza una dirección que no es el diálogo de Facebook: %s", async (bad) => {
     api({ [`POST ${MSGR}/connect`]: () => ({ url: bad }) });
     renderAt("/integraciones");
+    await openSection("Messenger");
     fireEvent.click(await screen.findByRole("button", { name: "Conectar con Facebook" }, SLOW));
     await waitFor(() => expect(sent("POST", `${MSGR}/connect`)).toHaveLength(1), SLOW);
     await waitFor(() => expect(screen.getByRole("button", { name: "Conectar con Facebook" }).hasAttribute("disabled")).toBe(false), SLOW);
@@ -165,6 +174,7 @@ describe("Messenger: conectar y desconectar", () => {
   it("acepta el Facebook falso local (desarrollo y e2e)", async () => {
     api({ [`POST ${MSGR}/connect`]: () => ({ url: "http://127.0.0.1:4325/v23.0/dialog/oauth?state=q" }) });
     renderAt("/integraciones");
+    await openSection("Messenger");
     fireEvent.click(await screen.findByRole("button", { name: "Conectar con Facebook" }, SLOW));
     await waitFor(() => expect(assign).toHaveBeenCalledWith("http://127.0.0.1:4325/v23.0/dialog/oauth?state=q"), SLOW);
   }, 30_000);
@@ -173,6 +183,7 @@ describe("Messenger: conectar y desconectar", () => {
     status = { configured: true, sites: [live()] };
     api({ [`POST ${MSGR}/disconnect`]: () => new Response(null, { status: 204 }) });
     renderAt("/integraciones");
+    await openSection("Messenger");
     fireEvent.click(await screen.findByRole("button", { name: "Desconectar" }, SLOW));
     const dialog = await screen.findByRole("alertdialog");
     expect(within(dialog).getByText(/dejarán de ser respondidos por el agente/)).toBeTruthy();
@@ -186,6 +197,7 @@ describe("Messenger: conectar y desconectar", () => {
   it("un error de la API se muestra traducido", async () => {
     api({ [`POST ${MSGR}/connect`]: () => json({ error: "conflict", reason: "messenger_not_configured", message: "x" }, 409) });
     renderAt("/integraciones");
+    await openSection("Messenger");
     fireEvent.click(await screen.findByRole("button", { name: "Conectar con Facebook" }, SLOW));
     expect(await screen.findByText(/conexión con Messenger no está activada/, {}, SLOW)).toBeTruthy();
   }, 30_000);
@@ -198,6 +210,7 @@ describe("Messenger: elegir página", () => {
       [`POST ${MSGR}/select`]: () => ({ pageName: "Aurora Norte" }),
     });
     renderAt(`/integraciones?messenger=select&selection=${SEL}`);
+    await openSection("Messenger");
     expect(await screen.findByRole("heading", { name: "Elige la página de Facebook para Aurora Centro" }, SLOW)).toBeTruthy();
     const confirm = screen.getByRole("button", { name: "Conectar esta página" });
     // sin elegir no se puede conectar
@@ -217,6 +230,7 @@ describe("Messenger: elegir página", () => {
   it("cancelar descarta la selección y cierra el panel sin conectar nada", async () => {
     api({ [`GET ${MSGR}/selection/${SEL}`]: () => SELECTION, [`DELETE ${MSGR}/selection/${SEL}`]: () => new Response(null, { status: 204 }) });
     renderAt(`/integraciones?messenger=select&selection=${SEL}`);
+    await openSection("Messenger");
     fireEvent.click(await screen.findByRole("button", { name: "Cancelar" }, SLOW));
     await waitFor(() => expect(sent("DELETE", `${MSGR}/selection/${SEL}`)).toHaveLength(1), SLOW);
     await waitFor(() => expect(screen.queryByRole("heading", { name: /Elige la página/ })).toBeNull(), SLOW);
@@ -226,6 +240,7 @@ describe("Messenger: elegir página", () => {
   it("una selección vencida o ajena (404) vuelve a la página con el aviso de que venció", async () => {
     api({ [`GET ${MSGR}/selection/${SEL}`]: () => json({ error: "not_found", reason: "messenger_selection_expired", message: "x" }, 404) });
     renderAt(`/integraciones?messenger=select&selection=${SEL}`);
+    await openSection("Messenger");
     expect(await screen.findByText(/La elección de página venció/, {}, SLOW)).toBeTruthy();
     expect(screen.queryByRole("heading", { name: /Elige la página/ })).toBeNull();
   }, 30_000);
@@ -236,6 +251,7 @@ describe("Messenger: elegir página", () => {
       [`POST ${MSGR}/select`]: () => json({ error: "conflict", reason: "messenger_account_in_use", message: "x" }, 409),
     });
     renderAt(`/integraciones?messenger=select&selection=${SEL}`);
+    await openSection("Messenger");
     fireEvent.click(await screen.findByRole("radio", { name: "Salón Aurora" }, SLOW));
     fireEvent.click(screen.getByRole("button", { name: "Conectar esta página" }));
     expect(await screen.findByText(/ya está conectada a otro sitio/, {}, SLOW)).toBeTruthy();
@@ -245,6 +261,7 @@ describe("Messenger: elegir página", () => {
   it("el staff no ve el panel ni pide la selección", async () => {
     api({ [`GET ${MSGR}/selection/${SEL}`]: () => SELECTION }, { me: ME_STAFF });
     renderAt(`/integraciones?messenger=select&selection=${SEL}`);
+    await openSection("Messenger");
     await screen.findByText("Sin conectar", {}, SLOW);
     expect(screen.queryByRole("heading", { name: /Elige la página/ })).toBeNull();
     expect(sent("GET", `${MSGR}/selection/${SEL}`)).toHaveLength(0);
@@ -253,6 +270,7 @@ describe("Messenger: elegir página", () => {
   it("un id de selección mal formado se descarta: no hay panel ni se pide", async () => {
     api({ [`GET ${MSGR}/selection/corto`]: () => SELECTION });
     renderAt("/integraciones?messenger=select&selection=corto");
+    await openSection("Messenger");
     await screen.findByText("Sin conectar", {}, SLOW);
     expect(screen.queryByRole("heading", { name: /Elige la página/ })).toBeNull();
     expect(sent("GET", `${MSGR}/selection/corto`)).toHaveLength(0);
@@ -263,6 +281,7 @@ describe("Messenger: regreso del consentimiento", () => {
   it("ok: avisa y pide el estado de nuevo", async () => {
     api();
     renderAt("/integraciones?messenger=ok");
+    await openSection("Messenger");
     expect(await screen.findByText(/Messenger conectado\. Escríbele/, {}, SLOW)).toBeTruthy();
     await waitFor(() => expect(sent("GET", `${MSGR}/status`).length).toBeGreaterThanOrEqual(1), SLOW);
   }, 30_000);
@@ -281,6 +300,7 @@ describe("Messenger: regreso del consentimiento", () => {
   ])("error %s: muestra su explicación", async (reason, text) => {
     api();
     renderAt(`/integraciones?messenger=error&reason=${reason}`);
+    await openSection("Messenger");
     const alert = await screen.findByRole("alert", {}, SLOW);
     expect(within(alert).getByText(text)).toBeTruthy();
     fireEvent.click(within(alert).getByRole("button", { name: "Cerrar aviso" }));
@@ -292,6 +312,7 @@ describe("Messenger: regreso del consentimiento", () => {
     googleStatus = { configured: true, connected: false, accountEmail: null, status: null, lastError: null, links: [] };
     api();
     renderAt("/integraciones?messenger=error&reason=denied");
+    await openSection("Messenger");
     expect(await screen.findByText(/cancelaste el permiso en Facebook/, {}, SLOW)).toBeTruthy();
     expect(screen.queryByText(/permiso en Instagram/)).toBeNull();
     expect(screen.queryByText(/permiso en Google/)).toBeNull();
@@ -303,6 +324,7 @@ describe("Messenger: staff e inglés", () => {
     status = { configured: true, sites: [live({ status: "expired" })] };
     api({}, { me: ME_STAFF });
     renderAt("/integraciones");
+    await openSection("Messenger");
     expect(await screen.findByText("Página: Salón Aurora", {}, SLOW)).toBeTruthy();
     for (const name of ["Conectar con Facebook", "Reconectar", "Desconectar", "Conectar esta página"]) {
       expect(screen.queryByRole("button", { name })).toBeNull();
@@ -314,6 +336,7 @@ describe("Messenger: staff e inglés", () => {
     status = { configured: true, sites: [live()] };
     api({ [`GET ${MSGR}/selection/${SEL}`]: () => SELECTION }, { me: { ...ME_ADMIN, user: { ...ME_ADMIN.user, locale: "en" } } });
     renderAt(`/integraciones?messenger=select&selection=${SEL}`);
+    await openSection("Messenger");
     expect(await screen.findByRole("heading", { name: "Choose the Facebook Page for Aurora Centro" }, SLOW)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Connect this Page" })).toBeTruthy();
     expect(await screen.findByText("Connected")).toBeTruthy();
@@ -324,6 +347,7 @@ describe("Messenger: staff e inglés", () => {
     cleanup();
     api({}, { me: { ...ME_ADMIN, user: { ...ME_ADMIN.user, locale: "en" } } });
     renderAt("/integraciones?messenger=error&reason=no_pages");
+    await openSection("Messenger");
     expect(await screen.findByText(/you didn't authorize any Page/, {}, SLOW)).toBeTruthy();
   }, 40_000);
 });

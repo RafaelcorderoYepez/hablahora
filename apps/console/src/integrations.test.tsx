@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { json, ME_ADMIN, ME_STAFF, mockApi, renderAt, sent, setupBrowser, type Handler } from "./test-api.js";
+import { json, ME_ADMIN, ME_STAFF, mockApi, openSection, renderAt, sent, setupBrowser, type Handler } from "./test-api.js";
 
 const SLOW = { timeout: 8000 };
 const BASE = "/api/merchant/integrations/google";
@@ -97,6 +97,7 @@ describe("integraciones: menú y acceso", () => {
     status = { configured: false };
     api();
     renderAt("/integraciones");
+    await openSection("Google Calendar");
     expect(await screen.findByText(/no está configurada en este servidor/, {}, SLOW)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Conectar con Google" })).toBeNull();
   }, 30_000);
@@ -107,6 +108,7 @@ describe("integraciones: conexión", () => {
     status = NOT_CONNECTED;
     api({ [`POST ${BASE}/connect`]: () => ({ url: "https://accounts.google.test/auth?state=abc" }) });
     renderAt("/integraciones");
+    await openSection("Google Calendar");
     expect(await screen.findByText("Sin conectar", {}, SLOW)).toBeTruthy();
     expect(screen.getByText(/crear, modificar y borrar eventos/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Conectar con Google" }));
@@ -121,6 +123,7 @@ describe("integraciones: conexión", () => {
     status = NOT_CONNECTED;
     api({ [`POST ${BASE}/connect`]: () => ({ url: bad }) });
     renderAt("/integraciones");
+    await openSection("Google Calendar");
     fireEvent.click(await screen.findByRole("button", { name: "Conectar con Google" }, SLOW));
     await waitFor(() => expect(sent("POST", `${BASE}/connect`)).toHaveLength(1), SLOW);
     await waitFor(() => expect(screen.getByRole("button", { name: "Conectar con Google" }).hasAttribute("disabled")).toBe(false), SLOW);
@@ -130,6 +133,7 @@ describe("integraciones: conexión", () => {
   it("conectada: cuenta, estado y botones", async () => {
     api();
     renderAt("/integraciones");
+    await openSection("Google Calendar");
     expect(await screen.findByText("valeria@gmail.com", {}, SLOW)).toBeTruthy();
     expect(screen.getByText("Conectado")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Sincronizar ahora" })).toBeTruthy();
@@ -141,6 +145,7 @@ describe("integraciones: conexión", () => {
     status = connected({ status: "revoked", lastError: "Google revocó el acceso: vuelve a conectar la cuenta" });
     api({ [`POST ${BASE}/connect`]: () => ({ url: "https://accounts.google.test/auth?state=z" }) });
     renderAt("/integraciones");
+    await openSection("Google Calendar");
     expect(await screen.findByText("Acceso revocado", {}, SLOW)).toBeTruthy();
     expect(screen.getByText(/Google revocó el acceso a la cuenta/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Sincronizar ahora" })).toBeNull();
@@ -154,6 +159,7 @@ describe("integraciones: conexión", () => {
     status = connected({ status: "error", lastError: "No se pudo leer la conexión guardada: vuelve a conectar la cuenta" });
     api({}, { me: { ...ME_ADMIN, user: { ...ME_ADMIN.user, locale: "en" } } });
     renderAt("/integraciones");
+    await openSection("Google Calendar");
     expect(await screen.findByRole("heading", { name: "Integrations", level: 1 }, SLOW)).toBeTruthy();
     expect(await screen.findByText("The saved connection couldn't be read: reconnect the account.")).toBeTruthy();
     expect(screen.getByText("Error")).toBeTruthy();
@@ -163,6 +169,7 @@ describe("integraciones: conexión", () => {
   it("desconectar pide confirmación y avisa que los eventos copiados se quedan", async () => {
     api({ [`POST ${BASE}/disconnect`]: () => new Response(null, { status: 204 }) });
     renderAt("/integraciones");
+    await openSection("Google Calendar");
     fireEvent.click(await screen.findByRole("button", { name: "Desconectar" }, SLOW));
     const dialog = await screen.findByRole("alertdialog");
     expect(within(dialog).getByText(/se quedan en tu calendario de Google/)).toBeTruthy();
@@ -182,6 +189,7 @@ describe("integraciones: conexión", () => {
       },
     });
     renderAt("/integraciones");
+    await openSection("Google Calendar");
     fireEvent.click(await screen.findByRole("button", { name: "Sincronizar ahora" }, SLOW));
     expect(await screen.findByText("Sincronizados 1 vínculo.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Sincronizar ahora" }));
@@ -193,6 +201,7 @@ describe("integraciones: regreso de Google", () => {
   it("ok: avisa y pide el estado", async () => {
     api();
     renderAt("/integraciones?google=ok");
+    await openSection("Google Calendar");
     expect(await screen.findByText(/Cuenta de Google conectada/, {}, SLOW)).toBeTruthy();
     await waitFor(() => expect(sent("GET", `${BASE}/status`).length).toBeGreaterThanOrEqual(1), SLOW);
     // el aviso queda aunque la dirección se limpie (se guarda en la página)
@@ -212,6 +221,7 @@ describe("integraciones: regreso de Google", () => {
     status = NOT_CONNECTED;
     api();
     renderAt(`/integraciones?google=error&reason=${reason}`);
+    await openSection("Google Calendar");
     const alert = await screen.findByRole("alert", {}, SLOW);
     expect(within(alert).getByText(text)).toBeTruthy();
     fireEvent.click(within(alert).getByRole("button", { name: "Cerrar aviso" }));
@@ -223,6 +233,7 @@ describe("integraciones: recursos y vínculos", () => {
   it("lista los profesionales con su vínculo; los calendarios se piden solo al cargarlos", async () => {
     api();
     renderAt("/integraciones");
+    await openSection("Google Calendar");
     expect(await screen.findByText("Profesionales", {}, SLOW)).toBeTruthy();
     expect(await screen.findByText("Diego")).toBeTruthy();
     expect(screen.getByText("Agenda Camila")).toBeTruthy();
@@ -239,6 +250,7 @@ describe("integraciones: recursos y vínculos", () => {
   it("vincular un recurso sin calendario hace PUT con las dos opciones", async () => {
     api({ [`PUT ${BASE}/links/${R2}`]: (b) => ({ ...link({ resourceId: R2, resourceName: "Diego" }), ...b }) });
     renderAt("/integraciones");
+    await openSection("Google Calendar");
     await loadCalendars();
     fireEvent.change(screen.getByLabelText("Calendario de Diego"), { target: { value: "cal-main" } });
     await waitFor(() => expect(sent("PUT", `${BASE}/links/${R2}`)[0]?.body).toEqual({ calendarId: "cal-main", mirror: true, import: true }));
@@ -247,6 +259,7 @@ describe("integraciones: recursos y vínculos", () => {
   it("un calendario de solo lectura se vincula sin copiar reservas y no deja marcar la copia", async () => {
     api({ [`PUT ${BASE}/links/${R2}`]: (b) => b });
     renderAt("/integraciones");
+    await openSection("Google Calendar");
     await loadCalendars();
     fireEvent.change(screen.getByLabelText("Calendario de Diego"), { target: { value: "cal-feriados" } });
     await waitFor(() => expect(sent("PUT", `${BASE}/links/${R2}`)[0]?.body).toEqual({ calendarId: "cal-feriados", mirror: false, import: true }));
@@ -256,6 +269,7 @@ describe("integraciones: recursos y vínculos", () => {
     status = connected({ links: [link({ calendarId: "cal-feriados", calendarName: "Feriados", mirror: false })] });
     api();
     renderAt("/integraciones");
+    await openSection("Google Calendar");
     await loadCalendars();
     expect(await screen.findByText(/Este calendario es de solo lectura/)).toBeTruthy();
     const mirror = screen.getByLabelText("Copiar las reservas a este calendario") as HTMLInputElement;
@@ -266,6 +280,7 @@ describe("integraciones: recursos y vínculos", () => {
   it("las dos opciones cambian con PATCH", async () => {
     api({ [`PATCH ${BASE}/links/${R1}`]: (b) => ({ ...link(), ...b }) });
     renderAt("/integraciones");
+    await openSection("Google Calendar");
     const mirror = (await screen.findByLabelText("Copiar las reservas a este calendario", {}, SLOW)) as HTMLInputElement;
     expect(mirror.checked).toBe(true);
     fireEvent.click(mirror);
@@ -277,6 +292,7 @@ describe("integraciones: recursos y vínculos", () => {
   it("quitar el vínculo pide confirmación y hace DELETE", async () => {
     api({ [`DELETE ${BASE}/links/${R1}`]: () => new Response(null, { status: 204 }) });
     renderAt("/integraciones");
+    await openSection("Google Calendar");
     fireEvent.click(await screen.findByRole("button", { name: "Quitar vínculo" }, SLOW));
     const dialog = await screen.findByRole("alertdialog");
     expect(within(dialog).getByText(/se quedan en Google/)).toBeTruthy();
@@ -289,6 +305,7 @@ describe("integraciones: recursos y vínculos", () => {
     status = connected({ links: [link(), link({ resourceId: R2, resourceName: "Diego" })] });
     api();
     renderAt("/integraciones");
+    await openSection("Google Calendar");
     const notes = await screen.findAllByText(/vinculado a 2 elementos/, {}, SLOW);
     expect(notes).toHaveLength(2);
   }, 30_000);
@@ -297,6 +314,7 @@ describe("integraciones: recursos y vínculos", () => {
     status = connected({ links: [link({ status: "error", lastError: "Google rechazó el calendario" })] });
     api();
     renderAt("/integraciones");
+    await openSection("Google Calendar");
     expect(await screen.findByText("Google rechazó el calendario", {}, SLOW)).toBeTruthy();
     expect(screen.getByText("Con error")).toBeTruthy();
   }, 30_000);
@@ -305,11 +323,13 @@ describe("integraciones: recursos y vínculos", () => {
     status = connected({ links: [] });
     api({}, { model: "table" });
     renderAt("/integraciones");
+    await openSection("Google Calendar");
     expect(await screen.findByRole("heading", { name: "Mesas", level: 2 }, SLOW)).toBeTruthy();
     expect(await screen.findByText("Mesa 1")).toBeTruthy();
     cleanup();
     api({}, { model: "stay" });
     renderAt("/integraciones");
+    await openSection("Google Calendar");
     expect(await screen.findByRole("heading", { name: "Habitaciones", level: 2 }, SLOW)).toBeTruthy();
     expect(await screen.findByText("Habitación 101")).toBeTruthy();
   }, 30_000);
@@ -319,6 +339,7 @@ describe("integraciones: staff e inglés", () => {
   it("el staff solo lee: sin botones ni selectores, y no pide calendarios", async () => {
     api({}, { me: ME_STAFF });
     renderAt("/integraciones");
+    await openSection("Google Calendar");
     expect(await screen.findByText("valeria@gmail.com", {}, SLOW)).toBeTruthy();
     expect(screen.getByText("Agenda Camila")).toBeTruthy();
     for (const name of ["Sincronizar ahora", "Desconectar", "Quitar vínculo", "Cargar mis calendarios", "Conectar con Google"]) {
@@ -332,6 +353,7 @@ describe("integraciones: staff e inglés", () => {
   it("en inglés", async () => {
     api({}, { me: { ...ME_ADMIN, user: { ...ME_ADMIN.user, locale: "en" } } });
     renderAt("/integraciones?google=error&reason=missing_scopes");
+    await openSection("Google Calendar");
     expect(await screen.findByRole("heading", { name: "Integrations", level: 1 }, SLOW)).toBeTruthy();
     expect(await screen.findByText(/leave both ticked/)).toBeTruthy();
     expect(await screen.findByText("Team members")).toBeTruthy();

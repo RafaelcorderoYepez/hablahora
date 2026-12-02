@@ -40,9 +40,9 @@ export function ReadOnlyNote() {
 export function Card({ title, hint, children, className }: { title?: string; hint?: string; children: ReactNode; className?: string }) {
   return (
     <section className={cn("flex flex-col gap-5 rounded-2xl border border-line bg-surface p-5 sm:p-6", className)}>
-      {title ? (
+      {title || hint ? (
         <div className="flex flex-col gap-1">
-          <h2 className="text-lg font-semibold">{title}</h2>
+          {title ? <h2 className="text-lg font-semibold">{title}</h2> : null}
           {hint ? <p className="text-sm text-muted">{hint}</p> : null}
         </div>
       ) : null}

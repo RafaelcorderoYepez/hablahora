@@ -5,6 +5,7 @@ import { AlertTriangle, Copy, MessageSquareText } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { api, errorText } from "../api.js";
+import { Disclosure, siteCounts } from "../components/Disclosure.js";
 import { Card, useCanEdit } from "../components/common.js";
 import { useI18n, type Locale } from "../i18n.js";
 import { whatsappRemindersQuery, whatsappStatusQuery, write } from "../queries.js";
@@ -41,8 +42,10 @@ export function WhatsAppSection({ sites }: { sites: WhatsAppSiteStatus[] }) {
   const { t } = useI18n();
   const w = t.integrations.wa;
   const anyOwn = sites.some((s) => s.connection?.mode === "own");
+  const c = siteCounts(sites.map((x) => (x.connection ? x.connection.status : "none")));
   return (
-    <Card title={w.title} hint={w.hint}>
+    <Disclosure name={w.title} summary={t.integrations.acc.sites(c.ok, c.n, c.attention)} mark={c.attention > 0 ? "attention" : c.ok > 0 ? "ok" : "none"} forceOpen={c.attention > 0}>
+    <Card hint={w.hint} className="border-0 bg-transparent p-0 sm:p-0">
       <ul className="flex flex-col divide-y divide-line rounded-lg border border-line">
         {sites.map((site) => (
           <WhatsAppRow key={site.locationId} site={site} showName={sites.length > 1} />
@@ -50,6 +53,7 @@ export function WhatsAppSection({ sites }: { sites: WhatsAppSiteStatus[] }) {
       </ul>
       {anyOwn ? <RecentList sites={sites} /> : null}
     </Card>
+    </Disclosure>
   );
 }
 
