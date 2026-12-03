@@ -32,4 +32,19 @@ export const igPayload = (events: IgEvent[] | IgEvent, account = "ig-1") => ({
   entry: [{ id: account, time: 1791810000000, messaging: (Array.isArray(events) ? events : [events]).map((e) => igMessaging({ account, ...e })) }],
 });
 
+/** Forma de Unified Login: los mensajes llegan en `entry[].changes[]` (campo `messages`), con `timestamp` como texto. */
+export const igPayloadChanges = (events: IgEvent[] | IgEvent, account = "ig-1", entryId: string = account) => ({
+  object: "instagram",
+  entry: [
+    {
+      id: entryId,
+      time: 1791810000,
+      changes: (Array.isArray(events) ? events : [events]).map((e) => {
+        const m = igMessaging({ account, ...e });
+        return { field: "messages", value: { ...m, timestamp: String(m.timestamp) } };
+      }),
+    },
+  ],
+});
+
 export const igSign = (raw: string | Buffer, secret: string) => "sha256=" + createHmac("sha256", secret).update(raw).digest("hex");

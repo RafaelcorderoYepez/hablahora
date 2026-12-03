@@ -22,8 +22,8 @@ import { splitByBytes, type ChannelAccount, type ChannelAdapter, type ChannelInb
  *
  * SIN VERIFICAR con Meta real (se confirma en la primera prueba): (1) el cuerpo exacto y los límites de `POST .../messages`
  * en Unified Login (se mantienen 1000 bytes UTF-8 por prudencia); (2) el código de error de la ventana de 24 h (se asume
- * código 10, subcódigo 2534022); (3) si los mensajes llegan en `messaging[]` o en `changes[]` (una forma con `changes` y sin
- * `messaging` se ignora y solo se registra el NOMBRE del campo, nunca su contenido); (4) que la cuenta tenga su página de
+ * código 10, subcódigo 2534022); (3) [resuelto: la prueba real de Meta usa
+ * `entry[].changes[]` con `field: "messages"`; se aceptan las dos formas, y de otros campos solo se registra el NOMBRE]; (4) que la cuenta tenga su página de
  * Facebook vinculada y comparta ese permiso: si no, puede no recibir `messages`.
  *
  * El análisis es defensivo: una forma desconocida se ignora o se marca "no soportada"; nunca lanza.
@@ -117,12 +117,20 @@ export class InstagramAdapter implements ChannelAdapter {
     for (const rawEntry of root.entry) {
       const entry = asRecord(rawEntry);
       if (!entry) continue;
-      if (!Array.isArray(entry.messaging)) {
-        this.noteUnrecognized(entry); // comentarios y otros campos: fuera de esta versión
-        continue;
-      }
       const entryId = asId(entry.id);
-      for (const rawEvent of entry.messaging) {
+      const items: unknown[] = [];
+      if (Array.isArray(entry.messaging)) items.push(...entry.messaging);
+      // Unified Login entrega los mensajes en `changes[]` (campo `messages`), con `value` con la forma de un item de `messaging`
+      if (Array.isArray(entry.changes)) {
+        const other: unknown[] = [];
+        for (const c of entry.changes) {
+          const f = asRecord(c)?.field;
+          if (f === "messages" || f === "message_echoes") items.push(asRecord(c)?.value);
+          else other.push(c);
+        }
+        if (other.length) this.noteUnrecognized(other);
+      }
+      for (const rawEvent of items) {
         try {
           const m = this.parseEvent(rawEvent, entryId);
           if (m) out.push(m);
@@ -134,19 +142,18 @@ export class InstagramAdapter implements ChannelAdapter {
     return out;
   }
 
-  /** Entradas con `changes` y sin `messaging`: se cuenta y se registra SOLO el nombre del campo (sin contenido) para diagnosticar. */
+  /** Cambios que no son mensajes (comentarios, menciones...): se cuenta y se registra SOLO el nombre del campo (sin contenido) para diagnosticar. */
   unrecognizedChanges = 0;
-  private noteUnrecognized(entry: Record<string, unknown>): void {
-    if (!Array.isArray(entry.changes)) return;
+  private noteUnrecognized(changes: unknown[]): void {
     this.unrecognizedChanges++;
     const fields = new Set<string>();
-    for (const c of entry.changes) {
+    for (const c of changes.slice(0, 50)) {
       const f = asRecord(c)?.field;
       if (typeof f === "string" && /^[a-z_]{1,40}$/.test(f)) fields.add(f);
       else fields.add("?");
     }
     try {
-      this.opts.log?.info(`[instagram] evento sin messaging, solo changes (campos: ${[...fields].slice(0, 10).join(", ")})`);
+      this.opts.log?.info(`[instagram] changes ignorados (campos: ${[...fields].slice(0, 10).join(", ")})`);
     } catch {
       // el diagnóstico nunca rompe el webhook
     }
@@ -164,7 +171,7 @@ export class InstagramAdapter implements ChannelAdapter {
     if (message.is_echo === true || senderId === accountId) return null;
     if (message.is_deleted === true) return null;
 
-    const ts = Number(event.timestamp);
+    const ts = Number(event.timestamp); // número o texto numérico (changes lo manda como texto)
     const timestamp = Number.isFinite(ts) && ts > 0 ? new Date(ts) : new Date();
     const typed = typeof message.text === "string" ? message.text.trim().slice(0, MAX_INBOUND_CHARS) : "";
     const attachments = (Array.isArray(message.attachments) ? message.attachments : []).map((a) => asRecord(a)).filter((a) => a);
@@ -180,6 +187,9 @@ export class InstagramAdapter implements ChannelAdapter {
       return { ...base, kind: "text", text, originalType: storyReply ? "story_reply" : "story_mention" };
     }
     if (typed) return { ...base, kind: "text", text: typed, originalType: "text" };
+    // sin texto y con adjuntos que son TODOS `template`: lo genera Instagram (p. ej. tras datos de contacto); un cliente no puede enviar plantillas.
+    // Se ignora en silencio (sin mensaje guardado, sin aviso fijo, sin modelo). Con cualquier otro tipo de adjunto presente, se avisa como siempre.
+    if (attachmentTypes.length > 0 && attachmentTypes.every((t) => t === "template")) return null;
     // sin texto: audio, imagen, video, archivo, publicación compartida, sticker...
     return { ...base, kind: "unsupported", originalType: attachmentTypes[0] ?? "unknown" };
   }

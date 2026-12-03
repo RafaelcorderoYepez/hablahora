@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ChannelApiError, classifyError, InstagramAdapter, INSTAGRAM_LAST_ERRORS, INSTAGRAM_MAX_BYTES } from "../src/index.js";
-import { igMessaging, igPayload, igSign } from "../../../test/support/instagram-payload.js";
+import { igMessaging, igPayload, igPayloadChanges, igSign } from "../../../test/support/instagram-payload.js";
 
 const SECRET = "app-secret";
 const adapter = (o: Partial<ConstructorParameters<typeof InstagramAdapter>[0]> = {}) => new InstagramAdapter({ appSecret: SECRET, ...o });
@@ -18,17 +18,17 @@ describe("Instagram: datos del canal", () => {
 });
 
 describe("Instagram: formas no reconocidas (diagnóstico)", () => {
-  it("una entrada con `changes` y sin `messaging` se ignora y solo se registra el NOMBRE del campo, nunca su contenido", () => {
+  it("un `changes` de otro campo (comentarios) se ignora y solo se registra el NOMBRE del campo, nunca su contenido", () => {
     const logs: string[] = [];
     const a = adapter({ log: { info: (m) => void logs.push(m) } });
     const body = {
       object: "instagram",
-      entry: [{ id: "ig-1", time: 1, changes: [{ field: "messages", value: { sender: { id: "igsid-secreto" }, message: { text: "texto privado del cliente" } } }, { field: "co mments;<x>", value: {} }] }],
+      entry: [{ id: "ig-1", time: 1, changes: [{ field: "comments", value: { from: { id: "igsid-secreto" }, text: "texto privado del cliente" } }, { field: "co mments;<x>", value: {} }] }],
     };
     expect(a.parseWebhook(Buffer.from(JSON.stringify(body)))).toEqual([]);
     expect(a.unrecognizedChanges).toBe(1);
     expect(logs).toHaveLength(1);
-    expect(logs[0]).toContain("messages");
+    expect(logs[0]).toContain("comments");
     expect(logs[0]).not.toMatch(/igsid-secreto|texto privado|co mments|<x>/);
     expect(logs[0]).toContain("?"); // un nombre raro se reemplaza
   });
@@ -54,6 +54,53 @@ describe("Instagram: formas no reconocidas (diagnóstico)", () => {
     ok.entry.push({ id: "ig-1", changes: [{ field: "comments", value: {} }] });
     expect(a.parseWebhook(Buffer.from(JSON.stringify(ok))).map((m) => m.providerMessageId)).toEqual(["m1"]);
     expect(logs).toHaveLength(1);
+  });
+});
+
+describe("Instagram: mensajes en `changes[]` (Unified Login)", () => {
+  const META_SAMPLE = {
+    entry: [{ id: "0", time: 1796249759, changes: [{ field: "messages", value: { sender: { id: "12334" }, recipient: { id: "23245" }, timestamp: "1527459824", message: { mid: "random_mid", text: "random_text" } } }] }],
+    object: "instagram",
+  };
+
+  it("la muestra exacta del botón 'Probar' de Meta da un mensaje (entry.id '0': la cuenta '0' no corresponde a ningún sitio, así que no se atiende)", () => {
+    expect(parse(META_SAMPLE)).toEqual([
+      { providerMessageId: "random_mid", accountId: "0", senderId: "12334", timestamp: new Date(1527459824), kind: "text", text: "random_text", originalType: "text" },
+    ]);
+  });
+
+  it("forma real: entry.id = la cuenta y recipient.id = la cuenta", () => {
+    const [m] = parse(igPayloadChanges({ mid: "c1", from: "igsid-7", text: "hola" }));
+    expect(m).toMatchObject({ providerMessageId: "c1", accountId: "ig-1", senderId: "igsid-7", kind: "text", text: "hola", timestamp: new Date(1791810000000) });
+  });
+
+  it("sin entry.id válido se usa recipient.id, como en `messaging`", () => {
+    const body = JSON.parse(JSON.stringify(META_SAMPLE));
+    delete body.entry[0].id;
+    expect(parse(body)[0].accountId).toBe("23245");
+  });
+
+  it("ecos: remitente = la cuenta o is_echo se ignoran", () => {
+    expect(parse(igPayloadChanges({ echo: true, text: "lo escribió el negocio" }))).toEqual([]);
+    expect(parse(igPayloadChanges({ from: "ig-1", text: "yo mismo" }))).toEqual([]);
+  });
+
+  it("un cuerpo mixto (`messaging` y `changes`) entrega ambos; `message_echoes` también pasa por el análisis (y se descarta)", () => {
+    const body = igPayload({ mid: "m1", text: "uno" }) as { entry: Record<string, unknown>[] };
+    body.entry[0].changes = [
+      { field: "messages", value: igMessaging({ mid: "m2", text: "dos", from: "igsid-2" }) },
+      { field: "message_echoes", value: igMessaging({ mid: "m3", echo: true, text: "eco" }) },
+    ];
+    expect(parse(body).map((m) => [m.providerMessageId, m.text])).toEqual([["m1", "uno"], ["m2", "dos"]]);
+  });
+
+  it("adjuntos sin texto, mensajes borrados y valores raros", () => {
+    expect(parse(igPayloadChanges({ attachments: ["audio"] }))[0]).toMatchObject({ kind: "unsupported", originalType: "audio" });
+    expect(parse(igPayloadChanges({ story: true, text: "¿hay?" }))[0]).toMatchObject({ originalType: "story_reply", text: "[respuesta a una historia] ¿hay?" });
+    const del = igPayloadChanges({ text: "x" });
+    (del.entry[0].changes[0].value.message as Record<string, unknown>).is_deleted = true;
+    expect(parse(del)).toEqual([]);
+    for (const value of [null, 5, "x", [], {}]) expect(parse({ object: "instagram", entry: [{ id: "ig-1", changes: [{ field: "messages", value }] }] })).toEqual([]);
   });
 });
 
@@ -96,6 +143,23 @@ describe("Instagram: leer el webhook", () => {
       expect(m).toMatchObject({ kind: "unsupported", originalType: type });
       expect(m.text).toBeUndefined();
     }
+  });
+
+  it("evento `template` sin texto (lo genera Instagram, p. ej. tras datos de contacto): se ignora en silencio, en las dos formas", () => {
+    expect(parse(igPayload({ attachments: ["template"] }))).toEqual([]);
+    expect(parse(igPayloadChanges({ attachments: ["template"] }))).toEqual([]);
+    expect(parse(igPayload({ attachments: ["template", "template"] }))).toEqual([]);
+  });
+
+  it("texto con un adjunto `template`: se atiende como texto", () => {
+    expect(parse(igPayload({ text: "hola", attachments: ["template"] }))[0]).toMatchObject({ kind: "text", text: "hola" });
+    expect(parse(igPayloadChanges({ text: "hola", attachments: ["template"] }))[0]).toMatchObject({ kind: "text", text: "hola" });
+  });
+
+  it("regla: solo se ignora si TODOS los adjuntos son `template`; con cualquier otro tipo presente hay aviso", () => {
+    expect(parse(igPayload({ attachments: ["template", "image"] }))[0]).toMatchObject({ kind: "unsupported" });
+    expect(parse(igPayloadChanges({ attachments: ["image", "template"] }))[0]).toMatchObject({ kind: "unsupported" });
+    expect(parse(igPayload({ attachments: ["image"] }))[0]).toMatchObject({ kind: "unsupported", originalType: "image" });
   });
 
   it("un tipo de adjunto desconocido o larguísimo no llega al historial: queda como 'archivo'", () => {
