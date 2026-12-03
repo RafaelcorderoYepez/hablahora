@@ -855,7 +855,7 @@ test.describe.serial("Instagram", () => {
     await expect(page.getByText(`@${IG_USER}`)).toBeVisible();
     await expect(page.getByRole("region", { name: /^Instagram/ }).getByText("Conectado", { exact: true })).toBeVisible();
     // sin renovación ni vencimiento; sí el recordatorio de "Permitir acceso a los mensajes"
-    await expect(page.getByText(/Permitir acceso a los mensajes/)).toBeVisible();
+    await expect(page.getByText(/Sin eso, Instagram no entrega/)).toBeVisible();
     await expect(page.getByRole("button", { name: "Renovar ahora" })).toHaveCount(0);
     await expect(page.getByText(/Acceso válido hasta/)).toHaveCount(0);
     await shot(page, "instagram-conectado");

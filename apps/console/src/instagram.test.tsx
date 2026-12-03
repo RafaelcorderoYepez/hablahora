@@ -101,6 +101,7 @@ describe("Instagram: menú y tarjeta", () => {
     expect(screen.getByText("Sin conectar")).toBeTruthy();
     expect(screen.queryByText("Aurora Centro")).toBeNull();
     expect(screen.getByText(/cuenta profesional de Instagram/)).toBeTruthy();
+    expect(screen.getByText(/Requisitos de la cuenta: profesional, vinculada a una página de Facebook/)).toBeTruthy();
     expect(screen.getByText(/dentro de las 24 horas/)).toBeTruthy();
     expect(screen.getByText(/pide amablemente que escriba/)).toBeTruthy();
     expect(screen.getByText(/agente del sitio/)).toBeTruthy();
@@ -132,7 +133,7 @@ describe("Instagram: estados", () => {
     await openSection("Instagram");
     expect(await screen.findByText("@salon.aurora", {}, SLOW)).toBeTruthy();
     expect(screen.getByText("Conectado")).toBeTruthy();
-    expect(screen.getByText(/Permitir acceso a los mensajes/)).toBeTruthy();
+    expect(screen.getAllByText(/Permitir acceso a los mensajes/).length).toBeGreaterThan(0);
     expect(screen.queryByText("Vence pronto")).toBeNull();
     expect(screen.queryByText(/Acceso válido hasta/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Renovar ahora" })).toBeNull();
@@ -160,7 +161,7 @@ describe("Instagram: estados", () => {
     await openSection("Instagram");
     expect(await screen.findByText("Con error", {}, SLOW)).toBeTruthy();
     expect(screen.getByText("No se pudo suscribir a los mensajes de la cuenta: vuelve a conectar Instagram.")).toBeTruthy();
-    expect(screen.getByText(/Permitir acceso a los mensajes/)).toBeTruthy();
+    expect(screen.getAllByText(/Permitir acceso a los mensajes/).length).toBeGreaterThan(0);
     cleanup();
     status = { configured: true, sites: [live({ status: "error", lastError: "Instagram API 400 (190): texto-crudo" })] };
     api();
@@ -340,6 +341,7 @@ describe("Instagram: staff e inglés", () => {
       expect(screen.queryByRole("button", { name })).toBeNull();
     }
     expect(screen.getByText(/Tu rol es staff/)).toBeTruthy();
+    expect(screen.queryByText(/Requisitos de la cuenta/)).toBeNull();
   }, 30_000);
 
   it("en inglés", async () => {
@@ -353,6 +355,7 @@ describe("Instagram: staff e inglés", () => {
     expect(screen.getAllByText(/Allow access to messages/).length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
     expect(screen.getByText(/within 24 hours/)).toBeTruthy();
+    expect(screen.getByText(/Account requirements: professional, linked to a Facebook Page/)).toBeTruthy();
   }, 30_000);
 });
 

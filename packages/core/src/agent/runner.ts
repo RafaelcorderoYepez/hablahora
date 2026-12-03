@@ -692,6 +692,17 @@ function byLocale(texts: { es: string; en: string }, locale: string): string {
   return locale.startsWith("en") ? texts.en : texts.es;
 }
 
+/**
+ * Lo único que se registra de un fallo del modelo: clase, estado HTTP y tipo del error. Nunca el objeto (el del SDK trae
+ * cabeceras, ids de organización y el cuerpo de la respuesta) ni su mensaje.
+ */
+export function describeAgentFailure(err: unknown): string {
+  if (!(err instanceof Error)) return "error desconocido";
+  const e = err as { status?: unknown; type?: unknown; error?: { error?: { type?: unknown }; type?: unknown } };
+  const type = [e.type, e.error?.error?.type, e.error?.type].find((t) => typeof t === "string");
+  return [err.name, typeof e.status === "number" ? `status=${e.status}` : "", type ? `type=${String(type).slice(0, 60)}` : ""].filter(Boolean).join(" ");
+}
+
 /** Lo que recibe el cliente si el modelo o la API fallan. La conversación sigue con el agente. */
 export function errorReplyText(locale: string): string {
   return byLocale(ERROR_REPLY, locale);

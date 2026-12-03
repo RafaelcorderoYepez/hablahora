@@ -104,6 +104,7 @@ export const integrationsEs = {
   ig: {
     title: "Instagram",
     hint: "Responde con el agente los mensajes directos de la cuenta de Instagram de cada sitio.",
+    requirements: "Requisitos de la cuenta: profesional, vinculada a una página de Facebook y con \"Permitir acceso a los mensajes\" activado.",
     status: { none: "Sin conectar", ok: "Conectado", expired: "Vencido", error: "Con error", disabled: "Desactivado" } as Record<string, string>,
     permissionHint:
       "En Instagram, activa \"Permitir acceso a los mensajes\" (en la app de Instagram: Configuración y privacidad → Mensajes y respuestas a historias → Solicitudes de mensajes → Herramientas conectadas → Permitir acceso a los mensajes). Sin eso, Instagram no entrega los mensajes.",
@@ -426,6 +427,7 @@ export const integrationsEn: typeof integrationsEs = {
   ig: {
     title: "Instagram",
     hint: "Answer the direct messages of each site's Instagram account with the assistant.",
+    requirements: "Account requirements: professional, linked to a Facebook Page, and with \"Allow access to messages\" turned on.",
     status: { none: "Not connected", ok: "Connected", expired: "Expired", error: "Error", disabled: "Disabled" },
     permissionHint:
       "In Instagram, turn on \"Allow access to messages\" (in the Instagram app: Settings and privacy → Messages and story replies → Message requests → Connected tools → Allow access to messages). Without it, Instagram doesn't deliver the messages.",

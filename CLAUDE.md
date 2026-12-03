@@ -333,6 +333,14 @@ sigue fuera está en `docs/ROADMAP.md`.
 - **Nada de Meta se guarda ni se devuelve como texto**: `last_error` son textos fijos (`INSTAGRAM_LAST_ERRORS`); en logs, solo estado y códigos; la
   URL registrada no lleva la cadena de consulta (códigos de OAuth, `hub.verify_token`). Antes de una respuesta del equipo ya enviada, si
   falla guardar: `message_sent_not_saved` (no reenviar). Anti-inundación: tope por conexión y avisos fijos una vez por cliente cada 24 h.
+- **Instagram verificado con Meta real (dic. 2026):** la configuración de conexión (`META_IG_CONFIG_ID`, de Facebook Login for Business) debe pedir la
+  **página** vinculada además de la cuenta (permisos `instagram_basic`, `instagram_manage_messages` y `pages_show_list`); con solo la cuenta, "Probar"
+  llega pero los mensajes reales no se entregan (limitación temporal documentada por Meta). La cuenta debe ser profesional, vinculada a una página y
+  con "Permitir acceso a los mensajes"; en desarrollo, la cuenta del negocio y la que escribe son probadoras. El token de usuario del sistema con
+  vencimiento "Nunca" no vence. El webhook acepta `entry[].messaging[]` (real) y `entry[].changes[]` (Probar); `is_echo` y los eventos `template`
+  generados por Instagram se ignoran.
+- **Si el agente falla en un canal** (`inbound.ts`): un aviso fijo (`agentError`, es/en, sin detalles del error), a lo más uno por cliente cada 30 min,
+  guardado como mensaje del agente; sin traspaso automático. El log solo lleva `describeAgentFailure` (clase, estado HTTP y tipo), nunca el objeto del SDK.
 - **Messenger** (adaptador sobre la misma base; README "Messenger (páginas de Facebook)"): webhook de objeto `page` (la cuenta es el id de la
   **página**, el cliente un PSID que nunca llega al modelo); mensajes de menos de 2000 **caracteres**, partidos por caracteres
   (`splitByChars`, sin cortar un emoji), no por bytes. Misma ventana de 24 h sin etiqueta Human Agent y mismo aviso fijo para lo que no es texto.

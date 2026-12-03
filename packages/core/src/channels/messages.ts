@@ -16,6 +16,11 @@ export const CHANNEL_TEXTS = {
     es: "Me estás escribiendo muy rápido y no alcanzo a responder todo. Espera unos minutos y sigo contigo.",
     en: "You're writing faster than I can answer. Please wait a few minutes and I'll pick this up with you.",
   },
+  // el modelo o la API fallaron al contestar: sin detalles del error, una vez por cliente cada 30 min
+  agentError: {
+    es: "Tuvimos un problema para responderte ahora. Intenta de nuevo en unos minutos; si es urgente, el equipo te contactará.",
+    en: "We had a problem replying just now. Please try again in a few minutes; if it's urgent, the team will get in touch.",
+  },
   // "BAJA" / "STOP" y "ALTA" / "START" por WhatsApp (avisos por plantilla); no pasan por el modelo
   optout: {
     es: 'Listo, no te enviaremos más avisos por WhatsApp. Si cambias de idea, escríbenos "ALTA".',

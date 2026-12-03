@@ -563,6 +563,7 @@ function InstagramSection({ sites, forceOpen }: { sites: InstagramSiteStatus[]; 
   return (
     <Disclosure name={i.title} summary={summary} mark={c.attention > 0 ? "attention" : c.ok > 0 ? "ok" : "none"} forceOpen={forceOpen || c.attention > 0}>
     <Card hint={i.hint} className="border-0 bg-transparent p-0 sm:p-0">
+      {canEdit ? <p className="text-sm text-muted">{i.requirements}</p> : null}
       <ul className="flex flex-col divide-y divide-line rounded-lg border border-line">
         {sites.map((site) => (
           <InstagramRow

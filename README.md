@@ -333,6 +333,12 @@ guardar nada):
   Se aplica después de la deduplicación: un reintento no cuenta dos veces.
 - **Avisos fijos una vez por cliente**: los de "límite del plan" y "no disponible" llegan a un mismo cliente a lo más una vez cada
   24 h (`NoticeThrottle`, en memoria y acotado), para que el spam no gaste el cupo de envío del negocio en Meta.
+- **Si el agente falla** (el modelo o la API lanzan un error: saldo agotado, 5xx, tiempo): el cliente recibe un aviso fijo (`agentError`, es/en:
+  "Tuvimos un problema para responderte ahora. Intenta de nuevo en unos minutos; si es urgente, el equipo te contactará.") sin ningún detalle del
+  error, **a lo más uno por cliente y sitio cada 30 minutos** (`agentErrorNoticeIntervalMs`, otro `NoticeThrottle` en memoria); dentro de la ventana
+  no se envía nada. El aviso queda en la conversación como mensaje del agente (la bandeja lo muestra) y el mensaje del cliente queda guardado; no hay
+  traspaso automático. En el log solo quedan la clase, el estado HTTP y el tipo del error (`describeAgentFailure`), nunca el objeto del SDK (trae
+  cabeceras e ids de organización). El chat web no cambia (muestra su propio texto de error), salvo el log.
 - **Canal activo del sitio** = la cuenta resuelve a un sitio: una conexión `ok` en `channel_connections`. Una conexión
   vencida, con error o desactivada no resuelve y el mensaje se ignora. **Los canales no usan `locations.chat_enabled`** (ese
   interruptor es solo del chat web): lo que los enciende o apaga es el estado de la conexión del sitio.
@@ -469,45 +475,81 @@ Flujo (`apps/api/src/routes/instagram-connect.ts`, `meta-oauth.ts`, `messenger-s
    conexión. Errores: `{ error, reason, message }`. **No hay `/refresh`** ni trabajo de renovación: el trabajo de canales
    (`apps/api/src/channel-jobs.ts`) solo purga `inbound_events`.
 
-**Configurar la app de Meta (en este orden)**
-1. En developers.facebook.com crea una app (tipo Empresa) **asociada a un portafolio de empresa** (Business portfolio): Unified
-   Login lo exige. Déjala en **modo de desarrollo**: sin revisión funciona con cuentas administradoras, desarrolladoras o probadoras.
-   Su **ID de la app** y su **clave secreta** (Configuración de la app → Básica) son `META_APP_ID` y `META_APP_SECRET`: los de la app de
-   Meta, **no** los de un panel "Instagram" (los mismos que usa Messenger).
-2. Casos de uso → **Administrar mensajes y contenido en Instagram** (*Manage messaging and content on Instagram*) → **Personalizar**
-   → pestaña **"API setup with Unified login"**.
-3. En esa pestaña, crea la **configuración** (*configuration*): permisos `instagram_basic` e `instagram_manage_messages`; elige el
-   vencimiento del token (lo más largo, o "no vence"); copia su **`config_id`** a `META_IG_CONFIG_ID`.
-4. En la misma configuración registra la **URL de redirección** (debe coincidir carácter a carácter):
-   `{origen de CONSOLE_URL}/api/merchant/integrations/instagram/callback`. Con el túnel de abajo, la URL https del túnel.
-5. En la misma pestaña, **Configure webhooks**: URL de devolución `https://<host público>/api/webhooks/instagram`, token de
+**Configurar la app de Meta (en este orden)** (verificado en una prueba real con Meta, dic. 2026; el nombre exacto de los menús y botones
+puede variar entre versiones del panel)
+
+Por qué tanto: las apps nuevas de Meta **no pueden usar "API setup with Instagram login"**, solo el flujo unificado (*Unified Login*). Una
+configuración que comparte **solo la cuenta de Instagram** (la que crea la pestaña "Unified" del caso de uso de Instagram: permisos
+`instagram_basic` e `instagram_manage_messages`) hace que el botón **Probar** de Meta llegue al webhook, pero **los mensajes directos
+reales no se entregan**. Meta lo documenta como una limitación temporal (página de webhooks, "Temporary limitation for messaging
+webhooks"): el cliente debe compartir **también la página de Facebook vinculada** a la cuenta, con una configuración aparte que pida la página
+e incluya `pages_show_list`. La receta de abajo es la que funcionó.
+
+1. En developers.facebook.com crea una app (tipo Empresa) **asociada a un portafolio de empresa** (Business portfolio). Déjala en **modo de
+   desarrollo**. Su **ID de la app** y su **clave secreta** (Configuración de la app → Básica) son `META_APP_ID` y `META_APP_SECRET`: los de la
+   app de Meta, **no** los de un panel "Instagram" (los mismos que usa Messenger).
+2. Agrega el caso de uso **Administrar mensajes y contenido en Instagram** (*Manage messaging and content on Instagram*). Sirve para
+   registrar los **webhooks** (paso 5); su lista de permisos para crear configuraciones **no ofrece `pages_show_list`**, por eso la
+   configuración se crea en el paso 3.
+3. Crea la configuración que HablaHora usa. En el menú izquierdo de la app: **Inicio de sesión con Facebook para empresas** (*Facebook Login
+   for Business*) → **Configuraciones** → **Crear configuración**:
+   - Variación: **General**.
+   - Productos: deja **sin marcar** "API de conversiones con Meta".
+   - Token: **Token de acceso de usuario del sistema**, con vencimiento **Nunca** (no se puede cambiar después).
+   - Activos: **Páginas** (activo requerido) y **Cuentas de Instagram** (activo requerido). Deja sin marcar cuentas publicitarias,
+     catálogos y píxeles.
+   - Permisos: exactamente `instagram_basic`, `instagram_manage_messages` y `pages_show_list`.
+   - Copia el **ID de la configuración** a `META_IG_CONFIG_ID`.
+4. En los ajustes de **Inicio de sesión con Facebook para empresas**, registra en **URI de redireccionamiento de OAuth válidos** la URL de
+   redirección (debe coincidir carácter a carácter): `{origen de CONSOLE_URL}/api/merchant/integrations/instagram/callback`. Con el
+   túnel de abajo, la URL https del túnel.
+5. En el caso de uso de Instagram, **Configure webhooks**: URL de devolución `https://<host público>/api/webhooks/instagram`, token de
    verificación igual a `META_VERIFY_TOKEN`, y suscribe el campo **`messages`** (objeto `instagram`). Es a nivel de la app, una vez; la
    suscripción de cada cuenta la hace HablaHora al conectarla.
-6. Roles → agrega tu cuenta de Instagram como **probadora de Instagram** (*Instagram tester*) y **acepta la invitación** en Instagram
-   (versión web) → Configuración → Apps y sitios web → Invitaciones de probador. En modo desarrollo solo escriben cuentas con rol
-   en la app.
-7. La cuenta debe ser **profesional** (negocio o creador) y estar **vinculada a una página de Facebook** (Meta avisa que, sin la página
-   vinculada, los mensajes pueden no llegar al webhook; si la configuración pide la página, el consentimiento la incluirá).
-8. En Instagram, activa **Permitir acceso a los mensajes** (en la app de Instagram: Configuración y privacidad → Mensajes y
-   respuestas a historias → Solicitudes de mensajes → Herramientas conectadas → Permitir acceso a los mensajes). Si no, Meta responde `#200`.
-9. Expón la API con un túnel público (p. ej. `ngrok http 3000`) y usa su URL https como `CONSOLE_URL` (y para el webhook y la
-   redirección de los pasos 4 y 5). En `.env`: `META_APP_ID`, `META_APP_SECRET`, `META_VERIFY_TOKEN` (un texto largo cualquiera),
-   `META_IG_CONFIG_ID` e `INTEGRATIONS_KEY` (`openssl rand -base64 32`); arranca con `npm run dev`, entra a Integraciones y pulsa
-   "Conectar Instagram". Escribe a la cuenta desde otro perfil y mira la conversación.
+6. **Roles** → *Agregar personas* → **Evaluador de Instagram** (*Instagram tester*), para **dos** cuentas: la cuenta del negocio **y la
+   cuenta que escribirá** (en modo desarrollo solo entregan mensajes cuentas con rol en la app). Cada una acepta la invitación en Instagram
+   (versión web) → Configuración → Apps y sitios web → Invitaciones de probador.
+7. La cuenta del negocio debe ser **profesional** (negocio o creador) y estar **vinculada a una página de Facebook**. Sin la página vinculada
+   no hay forma de compartirla y los mensajes no llegan.
+8. En Instagram, activa **Permitir acceso a los mensajes** (en la app de Instagram: Configuración y privacidad → Mensajes y respuestas a
+   historias → Solicitudes de mensajes → Herramientas conectadas → Permitir acceso a los mensajes). Si no, Meta responde `#200`.
+9. Expón la consola con un túnel público. Con **ngrok** (dominio estático) apunta al puerto de la **consola, 5174** (la consola reenvía
+   `/api`; `apps/console/vite.config.ts` ya acepta los dominios de ngrok): `ngrok http --url=<dominio> 5174`. Usa ese dominio https como
+   `CONSOLE_URL` (y para el webhook y la redirección de los pasos 4 y 5). En `.env`: `META_APP_ID`, `META_APP_SECRET`,
+   `META_VERIFY_TOKEN` (un texto largo cualquiera), `META_IG_CONFIG_ID` e `INTEGRATIONS_KEY` (`openssl rand -base64 32`). Con un
+   `CONSOLE_URL` que no es local, la API **no acepta `LLM_PROVEEDOR=suscripcion`**: hace falta `ANTHROPIC_API_KEY` con saldo. VS Code inyecta el
+   `.env` en las terminales: tras cambiarlo, abre una terminal **nueva**. Arranca con `npm run dev`, entra a Integraciones y pulsa
+   "Conectar Instagram".
+10. Al conectar, el diálogo de Meta pide iniciar sesión con Facebook y elegir el **portafolio**, la **cuenta de Instagram** y la **página**
+    (según la configuración puede insistir en crear una cuenta publicitaria; es inofensivo). Después escribe a la cuenta desde la otra
+    cuenta probadora y mira la conversación en la consola.
 
-**Puntos sin verificar con Meta real** (los falsos de los tests no los prueban; se confirman en la primera prueba real). Si algo
-falla, copia del log de la API **solo** estado HTTP, códigos de error (`code`/`error_subcode`) y el nombre del campo del webhook (la API
-no registra texto de Meta):
-- Cuerpo de la respuesta del canje del código y si Meta pide `redirect_uri` en él (se envía, como en Facebook Login). Si el callback
-  vuelve con `reason=exchange_failed`, mira el estado y el código del canje.
-- Cuerpo exacto y límites de `POST /{ig-id}/messages` con Unified Login (la página de Meta para este flujo no existe: se mantienen
-  1000 bytes) y el código de error de la ventana de 24 h. Si un envío falla, copia el estado y el `code`/`error_subcode`.
-- ~~Si los mensajes llegan en `messaging[]` o en `changes[]`~~: resuelto, la muestra de Meta usa `entry[].changes[]` (campo `messages`,
-  API v27.0) y el adaptador acepta ambas formas. Si el webhook responde 200 pero el agente no contesta, busca en el log el aviso con el
-  nombre del campo recibido.
-- Si, al compartir la cuenta sin su página de Facebook vinculada, el webhook no recibe `messages` (paso 7; es lo primero a revisar si
-  no llega nada).
-- El refresco o revocación del token de usuario del sistema (no se usa: por defecto no vence).
+**Cómo llegan los mensajes**: los reales vienen como `entry[].messaging[]`; el botón *Probar* de Meta envía `entry[].changes[]`. El adaptador acepta
+ambas. Los ecos de lo que envía la propia cuenta llegan con `is_echo` y se ignoran. Instagram puede agregar un evento `template` generado
+(la tarjeta del número de teléfono): también se ignora.
+
+**Si algo falla**
+
+| Síntoma | Qué revisar |
+| --- | --- |
+| "Probar" de Meta funciona pero un mensaje real no llega | La configuración (paso 3) debe incluir la **página** y `pages_show_list`; la cuenta debe estar vinculada a esa página (paso 7); reconecta tras corregir. |
+| No llega nada, ni "Probar" | Inspector de ngrok `http://127.0.0.1:4040`: ¿Meta llamó al webhook? Si no, revisa la URL y el token de verificación del paso 5 y que el campo `messages` esté suscrito. |
+| El webhook responde 401 | La firma: `META_APP_SECRET` debe ser el de esa app. |
+| Llega al webhook pero el agente no contesta | Que ambas cuentas sean probadoras y hayan aceptado la invitación (paso 6); que **Permitir acceso a los mensajes** esté activo (paso 8); en el log, el aviso con el nombre del campo recibido. |
+| El cliente recibe "Tuvimos un problema para responderte" | El modelo falló. El log solo trae la clase, el estado y el tipo (`status=400 type=invalid_request_error` suele ser saldo o clave de Anthropic). Las respuestas de error de Anthropic traen en sus cabeceras el id de la organización, útil para saber qué clave está en uso. |
+| Al conectar vuelve `exchange_failed` | `META_APP_ID`/`META_APP_SECRET`/`META_IG_CONFIG_ID` de la misma app y la URL de redirección idéntica y registrada (paso 4). |
+| Vuelve `no_accounts` | La configuración no comparte la cuenta: vuelve a conectar y elígela; debe ser profesional. |
+| Error `#200` al enviar | Falta **Permitir acceso a los mensajes**. |
+| La API no arranca con `LLM_PROVEEDOR=suscripcion` | Con un `CONSOLE_URL` no local no se permite; usa `ANTHROPIC_API_KEY`. |
+| Cambié el `.env` y nada cambia | Abre una terminal nueva (VS Code inyecta el `.env` anterior) y reinicia `npm run dev`. |
+
+**Puntos verificados con Meta real** (dic. 2026) y lo que sigue pendiente. Si algo falla, copia del log de la API **solo** estado HTTP, códigos
+de error (`code`/`error_subcode`) y el nombre del campo del webhook (la API no registra texto de Meta):
+- Verificado: la redirección y el canje del código funcionan con la configuración del paso 3.
+- Verificado: el envío funciona con `Authorization: Bearer` en `graph.facebook.com`.
+- Verificado: los mensajes reales llegan como `entry[].messaging[]` (y *Probar*, como `changes[]`); el adaptador acepta ambas.
+- Verificado: con "Nunca" el token del usuario del sistema no vence (no hay renovación ni trabajo de refresco).
+- Pendiente: el código de error exacto de la ventana de 24 h y los límites de `POST /{ig-id}/messages` con este flujo (se mantienen 1000 bytes).
 
 Para tests y e2e, `META_FB_API_BASE` (canje del código, `assigned_instagram_accounts`, suscripción y envío) y `META_FB_OAUTH_BASE`
 (pantalla de consentimiento) apuntan a un Meta falso; **no se permiten en un entorno desplegado** (config.ts los rechaza con

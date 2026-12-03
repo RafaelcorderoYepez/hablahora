@@ -1,5 +1,5 @@
 import { appendMessage, findConversation, upsertConversation, type Channel, type ConversationRow } from "../agent/conversations.js";
-import { errorReplyText, type AgentRunner } from "../agent/runner.js";
+import { describeAgentFailure, type AgentRunner } from "../agent/runner.js";
 import { withTenant, type Db } from "../db/tenant.js";
 import { conversationsThisMonth, currentTenantGate, monthKey, USAGE_WARNING_RATIO } from "../platform/limits.js";
 import { KeyedQueue } from "../util/keyed-queue.js";
@@ -8,7 +8,7 @@ import type { ChannelConnectionService } from "./connections.js";
 import { channelText, type ChannelTextKey } from "./messages.js";
 import { hasOwnConnection } from "./whatsapp-connection.js";
 import { recordChatOptIn, recordOptOut, recordReOptIn, whatsappConsentCommand } from "./whatsapp-consent.js";
-import { DEFAULT_CONNECTION_CAP, DEFAULT_NOTICE_INTERVAL_MS, DEFAULT_SENDER_RATE_LIMIT, NoticeThrottle, SenderRateLimiter } from "./rate-limit.js";
+import { DEFAULT_AGENT_ERROR_NOTICE_INTERVAL_MS, DEFAULT_CONNECTION_CAP, DEFAULT_NOTICE_INTERVAL_MS, DEFAULT_SENDER_RATE_LIMIT, NoticeThrottle, SenderRateLimiter } from "./rate-limit.js";
 
 /**
  * Conexión ya identificada por el webhook (WhatsApp por sitio: la clave de la URL). Con ella el pipeline no resuelve
@@ -34,6 +34,8 @@ export interface ChannelInboundOptions {
   connectionCap?: { max: number; windowMs: number };
   /** cada aviso fijo ('limit', 'unavailable') llega a un mismo cliente a lo más una vez en este tiempo (por defecto 24 h) */
   noticeIntervalMs?: number;
+  /** el aviso fijo de "tuvimos un problema" (el agente falló) llega a un mismo cliente a lo más una vez en este tiempo (por defecto 30 min) */
+  agentErrorNoticeIntervalMs?: number;
   /** el negocio llegó al 80 % de las conversaciones de su plan (una vez por mes) */
   onUsageWarning?: (u: { tenantId: string; used: number; limit: number }) => void | Promise<void>;
 }
@@ -64,6 +66,7 @@ export class ChannelInbound {
   private limiter: SenderRateLimiter;
   private connectionCap: SenderRateLimiter;
   private notices: NoticeThrottle;
+  private errorNotices: NoticeThrottle;
   private clock: () => Date;
   private log: Pick<Console, "info" | "warn" | "error">;
 
@@ -73,6 +76,7 @@ export class ChannelInbound {
     this.limiter = new SenderRateLimiter(opts.rateLimit ?? DEFAULT_SENDER_RATE_LIMIT);
     this.connectionCap = new SenderRateLimiter(opts.connectionCap ?? DEFAULT_CONNECTION_CAP);
     this.notices = new NoticeThrottle(opts.noticeIntervalMs ?? DEFAULT_NOTICE_INTERVAL_MS);
+    this.errorNotices = new NoticeThrottle(opts.agentErrorNoticeIntervalMs ?? DEFAULT_AGENT_ERROR_NOTICE_INTERVAL_MS);
   }
 
   async process(adapter: ChannelAdapter, msg: ChannelInboundMessage, pinned?: PinnedConnection): Promise<void> {
@@ -222,8 +226,19 @@ export class ChannelInbound {
             waMessageId: msg.providerMessageId,
           });
         } catch (err) {
-          this.log.error("[agent] falló la conversación", conv.id, err);
-          replies = [errorReplyText(locale)];
+          // en el log solo la clase, el estado HTTP y el tipo del error (el objeto del SDK trae cabeceras e ids de la organización)
+          this.log.error("[agent] falló la conversación", conv.id, describeAgentFailure(err));
+          // aviso fijo, sin detalles, a lo más uno por cliente cada 30 min; queda en la conversación como mensaje del agente
+          const convLocale = conv.locale ?? locale;
+          if (this.errorNotices.shouldSend(`${provider}:${locationId}:${msg.senderId}:agentError`, this.clock().getTime())) {
+            const text = channelText("agentError", convLocale);
+            try {
+              await withTenant(db, tenantId, (tx) => appendMessage(tx, conv, { role: "assistant", content: text }, "agent"));
+            } catch (saveErr) {
+              this.log.error(`${tag} no se pudo guardar el aviso de error`, describeAgentFailure(saveErr));
+            }
+            replies = [text];
+          } else replies = [];
         }
       }
       if (!replies.length) return;

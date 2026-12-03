@@ -311,8 +311,8 @@ describe("robustez", () => {
     await receive("hola");
     await settle();
     expect(sent).toHaveLength(1);
-    // no promete pasar con una persona: no lo hizo, y una caída pasajera no lo amerita
-    expect(sent[0].body).toContain("Tuve un problema para responderte");
+    // aviso fijo de los canales (sin detalles del error); no pasa a una persona: una caída pasajera no lo amerita
+    expect(sent[0].body).toContain("Tuvimos un problema para responderte");
     expect(handoffs).toEqual([]);
     const { rows } = await admin.query("SELECT handoff FROM conversations");
     expect(rows).toEqual([{ handoff: false }]);

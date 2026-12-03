@@ -6,6 +6,8 @@ export const DEFAULT_CONNECTION_CAP = { max: 300, windowMs: 10 * 60_000 };
 
 /** Un mismo cliente recibe cada aviso fijo ('limit', 'unavailable') a lo más una vez cada 24 h: el spam no gasta el cupo de envío del negocio. */
 export const DEFAULT_NOTICE_INTERVAL_MS = 24 * 3600_000;
+/** El aviso de "tuvimos un problema" cuando el agente falla: a lo más uno por cliente cada 30 minutos (un fallo repetido no inunda). */
+export const DEFAULT_AGENT_ERROR_NOTICE_INTERVAL_MS = 30 * 60_000;
 /** Tope de claves en memoria del control de avisos (se barre lo vencido y, si aún sobra, lo más antiguo). */
 export const NOTICE_THROTTLE_MAX_KEYS = 20_000;
 

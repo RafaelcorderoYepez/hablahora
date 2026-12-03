@@ -19,7 +19,7 @@ import {
   type WhatsAppSender,
 } from "@hablahora/core";
 import { FakeChannelAdapter } from "../../../../test/support/fake-channel.js";
-import { FAKE_MODEL, FakeLlm, say } from "../../../../test/support/fake-llm.js";
+import { FAKE_MODEL, FakeLlm, fail, say } from "../../../../test/support/fake-llm.js";
 import { clearBookings, IDS, seed } from "../../../../test/support/fixtures.js";
 import { ADMIN_URL, APP_URL } from "../../../../test/support/global-setup.js";
 import { waPayload } from "../../../../test/support/wa-payload.js";
@@ -152,6 +152,82 @@ describe("pipeline común (canal falso)", () => {
     expect(adapter.sent).toHaveLength(0);
     expect(await count("SELECT count(*)::int AS n FROM conversations")).toBe(0);
     expect(await count("SELECT count(*)::int AS n FROM inbound_events")).toBe(0);
+  });
+});
+
+describe("aviso fijo cuando el agente falla", () => {
+  const MIN = 60_000;
+  /** el error imita al del SDK: cabeceras, ids de organización y cuerpo, que no deben salir ni al cliente ni al log */
+  const sdkError = () =>
+    Object.assign(new Error("400 credit balance is too low org-secret-123", { cause: "intencional" }), {
+      name: "BadRequestError",
+      status: 400,
+      headers: { "anthropic-organization-id": "org-secret-123", "x-api-key": "sk-ant-secret" },
+      error: { type: "error", error: { type: "invalid_request_error", message: "credit balance is too low" } },
+    });
+  const boom = () => () => {
+    throw sdkError();
+  };
+
+  async function withLog(extra: { locB?: boolean } = {}) {
+    const adapter = new FakeChannelAdapter("instagram", 24);
+    const svc = connections();
+    await svc.upsert(IDS.tenantA, { locationId: IDS.locA, provider: "instagram", accountId: "ig-1", token: "tok-1" });
+    if (extra.locB) await svc.upsert(IDS.tenantB, { locationId: IDS.locB, provider: "instagram", accountId: "ig-2", token: "tok-2" });
+    const logs: string[] = [];
+    const cap = (...a: unknown[]) => void logs.push(a.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join(" "));
+    const pipeline = new ChannelInbound({ db: app, runner, connections: svc, clock: () => now, log: { info() {}, warn() {}, error: cap } });
+    return { adapter, pipeline, logs };
+  }
+
+  it("un solo aviso por cliente en la ventana de 30 min; pasada la ventana, otro; sin detalles del error y con log mínimo", async () => {
+    const { adapter, pipeline, logs } = await withLog();
+    llm.script = [boom(), boom(), boom()];
+    await pipeline.process(adapter, FakeChannelAdapter.text("m1", "igsid-1", "Hola"));
+    expect(adapter.sent.map((s) => s.text)).toEqual([
+      "Tuvimos un problema para responderte ahora. Intenta de nuevo en unos minutos; si es urgente, el equipo te contactará.",
+    ]);
+
+    now = new Date(now.getTime() + 10 * MIN);
+    await pipeline.process(adapter, FakeChannelAdapter.text("m2", "igsid-1", "¿Hola?"));
+    expect(adapter.sent).toHaveLength(1); // dentro de la ventana: silencio
+
+    now = new Date(now.getTime() + 25 * MIN); // 35 min desde el primero
+    await pipeline.process(adapter, FakeChannelAdapter.text("m3", "igsid-1", "¿Hay alguien?"));
+    expect(adapter.sent).toHaveLength(2);
+
+    for (const s of adapter.sent) expect(s.text).not.toMatch(/credit|org-|sk-ant|400|anthropic|claude/i);
+    // el mensaje del cliente queda guardado y el aviso, como mensaje del agente (lo ve la bandeja)
+    const { rows } = await admin.query("SELECT role, author, content FROM conversation_messages WHERE author IN ('customer','agent') ORDER BY created_at, id");
+    expect(rows.map((r) => `${r.role}:${r.author}`)).toEqual([
+      "user:customer", "assistant:agent", "user:customer", "user:customer", "assistant:agent",
+    ]);
+    // el log solo lleva clase, estado y tipo
+    expect(logs).toHaveLength(3);
+    for (const l of logs) {
+      expect(l).toContain("BadRequestError status=400 type=invalid_request_error");
+      expect(l).not.toMatch(/org-secret|sk-ant|anthropic-organization|headers|credit/i);
+    }
+    const handoff = await admin.query("SELECT handoff FROM conversations");
+    expect(handoff.rows).toEqual([{ handoff: false }]);
+  });
+
+  it("el límite es por cliente y por negocio, y el aviso sale en el idioma del sitio", async () => {
+    const { adapter, pipeline } = await withLog({ locB: true });
+    await admin.query("UPDATE locations SET default_locale = 'en' WHERE id = $1", [IDS.locB]);
+    try {
+      llm.script = [fail(), fail(), fail(), fail()];
+      await pipeline.process(adapter, FakeChannelAdapter.text("a1", "igsid-1", "Hola")); // negocio A
+      await pipeline.process(adapter, { ...FakeChannelAdapter.text("b1", "igsid-1", "Hi"), accountId: "ig-2" }); // mismo id de cliente, negocio B
+      await pipeline.process(adapter, FakeChannelAdapter.text("a2", "igsid-2", "Hola")); // otro cliente de A
+      expect(adapter.sent.map((s) => [s.to, s.text.slice(0, 20)])).toEqual([
+        ["igsid-1", "Tuvimos un problema "],
+        ["igsid-1", "We had a problem rep"],
+        ["igsid-2", "Tuvimos un problema "],
+      ]);
+    } finally {
+      await admin.query("UPDATE locations SET default_locale = 'es' WHERE id = $1", [IDS.locB]);
+    }
   });
 });
 

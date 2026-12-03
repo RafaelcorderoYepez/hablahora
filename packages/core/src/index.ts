@@ -50,7 +50,7 @@ export {
   type OrderNoticeItem,
 } from "./email/order-notice.js";
 export { bookingTools, orderTools, saveCustomerContactTool, emailCodeTools, searchBusinessInfoTool, NO_KNOWLEDGE_NOTE, handleBookingTool, dateContextLine, siteKeysFor, withSiteParam, SITE_TOOLS } from "./agent/tools.js";
-export { AgentRunner, requestHumanTool, errorReplyText, type LlmClient, type AgentEvent, type Effort } from "./agent/runner.js";
+export { AgentRunner, requestHumanTool, errorReplyText, describeAgentFailure, type LlmClient, type AgentEvent, type Effort } from "./agent/runner.js";
 export {
   normalizeHistory,
   forModel,

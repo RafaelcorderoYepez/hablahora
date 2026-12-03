@@ -6,7 +6,7 @@ import {
   touchConversation,
   type Locale,
 } from "../agent/conversations.js";
-import { errorReplyText, type AgentEvent, type AgentRunner } from "../agent/runner.js";
+import { describeAgentFailure, errorReplyText, type AgentEvent, type AgentRunner } from "../agent/runner.js";
 import { withTenant, type Db } from "../db/tenant.js";
 import { parseChatSettings } from "../merchant/config.js";
 import { logoUrl, logoVersion } from "../merchant/logo.js";
@@ -201,7 +201,7 @@ export class WebChatProcessor {
           onEvent,
         });
       } catch (err) {
-        this.log.error("[agent] falló la conversación", session.conversationId, err);
+        this.log.error("[agent] falló la conversación", session.conversationId, describeAgentFailure(err));
         onEvent({ type: "text", text: errorReplyText(current) });
       }
     });
