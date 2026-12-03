@@ -9,6 +9,8 @@ export default defineConfig({
   server: {
     port: 5174,
     strictPort: true,
+    // para probar con Meta a través de un túnel de ngrok (solo desarrollo)
+    allowedHosts: [".ngrok-free.app", ".ngrok-free.dev", ".ngrok.app"],
     proxy: { "/api": { target: "http://localhost:3000", changeOrigin: false } },
   },
   build: { outDir: "dist", sourcemap: true },
