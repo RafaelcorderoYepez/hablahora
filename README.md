@@ -334,7 +334,7 @@ guardar nada):
 - **Avisos fijos una vez por cliente**: los de "límite del plan" y "no disponible" llegan a un mismo cliente a lo más una vez cada
   24 h (`NoticeThrottle`, en memoria y acotado), para que el spam no gaste el cupo de envío del negocio en Meta.
 - **Si el agente falla** (el modelo o la API lanzan un error: saldo agotado, 5xx, tiempo): el cliente recibe un aviso fijo (`agentError`, es/en:
-  "Tuvimos un problema para responderte ahora. Intenta de nuevo en unos minutos; si es urgente, el equipo te contactará.") sin ningún detalle del
+  "Tuvimos un problema para responderte ahora. Intenta de nuevo en unos minutos.") sin ningún detalle del
   error, **a lo más uno por cliente y sitio cada 30 minutos** (`agentErrorNoticeIntervalMs`, otro `NoticeThrottle` en memoria); dentro de la ventana
   no se envía nada. El aviso queda en la conversación como mensaje del agente (la bandeja lo muestra) y el mensaje del cliente queda guardado; no hay
   traspaso automático. En el log solo quedan la clase, el estado HTTP y el tipo del error (`describeAgentFailure`), nunca el objeto del SDK (trae
@@ -514,7 +514,7 @@ e incluya `pages_show_list`. La receta de abajo es la que funcionó.
 8. En Instagram, activa **Permitir acceso a los mensajes** (en la app de Instagram: Configuración y privacidad → Mensajes y respuestas a
    historias → Solicitudes de mensajes → Herramientas conectadas → Permitir acceso a los mensajes). Si no, Meta responde `#200`.
 9. Expón la consola con un túnel público. Con **ngrok** (dominio estático) apunta al puerto de la **consola, 5174** (la consola reenvía
-   `/api`; `apps/console/vite.config.ts` ya acepta los dominios de ngrok): `ngrok http --url=<dominio> 5174`. Usa ese dominio https como
+   `/api`; `apps/console/vite.config.ts` ya acepta los dominios de ngrok): `ngrok http 5174 --url https://<dominio>`. Usa ese dominio https como
    `CONSOLE_URL` (y para el webhook y la redirección de los pasos 4 y 5). En `.env`: `META_APP_ID`, `META_APP_SECRET`,
    `META_VERIFY_TOKEN` (un texto largo cualquiera), `META_IG_CONFIG_ID` e `INTEGRATIONS_KEY` (`openssl rand -base64 32`). Con un
    `CONSOLE_URL` que no es local, la API **no acepta `LLM_PROVEEDOR=suscripcion`**: hace falta `ANTHROPIC_API_KEY` con saldo. VS Code inyecta el

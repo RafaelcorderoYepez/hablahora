@@ -18,8 +18,8 @@ export const CHANNEL_TEXTS = {
   },
   // el modelo o la API fallaron al contestar: sin detalles del error, una vez por cliente cada 30 min
   agentError: {
-    es: "Tuvimos un problema para responderte ahora. Intenta de nuevo en unos minutos; si es urgente, el equipo te contactará.",
-    en: "We had a problem replying just now. Please try again in a few minutes; if it's urgent, the team will get in touch.",
+    es: "Tuvimos un problema para responderte ahora. Intenta de nuevo en unos minutos.",
+    en: "We had a problem replying just now. Please try again in a few minutes.",
   },
   // "BAJA" / "STOP" y "ALTA" / "START" por WhatsApp (avisos por plantilla); no pasan por el modelo
   optout: {

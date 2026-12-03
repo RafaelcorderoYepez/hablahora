@@ -185,7 +185,7 @@ describe("aviso fijo cuando el agente falla", () => {
     llm.script = [boom(), boom(), boom()];
     await pipeline.process(adapter, FakeChannelAdapter.text("m1", "igsid-1", "Hola"));
     expect(adapter.sent.map((s) => s.text)).toEqual([
-      "Tuvimos un problema para responderte ahora. Intenta de nuevo en unos minutos; si es urgente, el equipo te contactará.",
+      "Tuvimos un problema para responderte ahora. Intenta de nuevo en unos minutos.",
     ]);
 
     now = new Date(now.getTime() + 10 * MIN);
