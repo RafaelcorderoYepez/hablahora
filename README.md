@@ -373,6 +373,10 @@ token no tiene vencimiento conocido y **no hay renovación**.
 > `graph.instagram.com`, permisos `instagram_business_*`): ese flujo se **reemplazó** por Unified Login. Nada de lo de abajo
 > usa `graph.instagram.com`.
 
+Meta puede enviar un evento `template` generado por Instagram (sin texto, p. ej. tras datos de contacto que dejó el cliente): se ignora en
+silencio (no se guarda, no hay aviso fijo ni modelo, no cuenta para los límites); el webhook igual responde 200. Solo vale si **todos** los
+adjuntos son `template`; con otro tipo presente (imagen, audio...) se avisa como siempre, y con texto se atiende como texto.
+
 **Reglas del canal (verificadas en la documentación de Meta salvo lo marcado como no verificado; revisar de nuevo antes de pedir la revisión de la app)**
 - **Ventana de 24 horas**: solo se responde dentro de las 24 h siguientes al último mensaje del cliente. El agente nunca
   escribe primero ni manda recordatorios por aquí (los avisos de reservas van por correo si el cliente dejó el suyo). La

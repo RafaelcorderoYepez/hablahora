@@ -230,6 +230,22 @@ describe("mensajes que no son texto de un cliente", () => {
     expect(graph[0]).toMatchObject({ url: `${GRAPH}/ig-1/messages`, auth: "Bearer tok-1", body: { recipient: { id: "igsid-1" } } });
   });
 
+  it("un evento `template` sin texto que genera Instagram tras el mensaje del cliente se ignora: una sola respuesta, sin aviso ni mensaje extra", async () => {
+    llm.script = [say("Anotado, gracias")];
+    const t = (body: object) => post(main.server, JSON.stringify(body));
+    expect((await t(igPayload({ mid: "mid.c1", text: "Soy Ana, 912345678, ana@example.com" }))).statusCode).toBe(200);
+    await main.server.background.idle();
+    expect((await t(igPayload({ mid: "mid.c2", attachments: ["template"] }))).statusCode).toBe(200);
+    expect((await t(igPayloadChanges({ mid: "mid.c3", attachments: ["template"] }))).statusCode).toBe(200);
+    await main.server.background.idle();
+    expect(llm.calls).toHaveLength(1);
+    expect(sentTexts()).toEqual(["Anotado, gracias"]);
+    expect(sentTexts().join("\n")).not.toContain("solo puedo leer");
+    const msgs = (await admin.query("SELECT role, content FROM conversation_messages WHERE conversation_id = $1 AND role = 'user'", [await convId()])).rows;
+    expect(msgs).toHaveLength(1);
+    expect(JSON.stringify(msgs)).not.toContain("no soportado");
+  });
+
   it("respuesta a una historia: el modelo la recibe con su nota", async () => {
     const [c] = await dm("¿Tienen de esas?", [say("Sí, cuéntame")], { story: true });
     expect(JSON.stringify(c.messages)).toContain("[respuesta a una historia] ¿Tienen de esas?");

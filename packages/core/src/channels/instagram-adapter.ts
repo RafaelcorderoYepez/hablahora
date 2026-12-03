@@ -187,6 +187,9 @@ export class InstagramAdapter implements ChannelAdapter {
       return { ...base, kind: "text", text, originalType: storyReply ? "story_reply" : "story_mention" };
     }
     if (typed) return { ...base, kind: "text", text: typed, originalType: "text" };
+    // sin texto y con adjuntos que son TODOS `template`: lo genera Instagram (p. ej. tras datos de contacto); un cliente no puede enviar plantillas.
+    // Se ignora en silencio (sin mensaje guardado, sin aviso fijo, sin modelo). Con cualquier otro tipo de adjunto presente, se avisa como siempre.
+    if (attachmentTypes.length > 0 && attachmentTypes.every((t) => t === "template")) return null;
     // sin texto: audio, imagen, video, archivo, publicación compartida, sticker...
     return { ...base, kind: "unsupported", originalType: attachmentTypes[0] ?? "unknown" };
   }
