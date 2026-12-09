@@ -466,6 +466,11 @@ describe("prompt con inventario de vehículos", () => {
     expect(p).toMatch(/Fotos: si el cliente pide fotos/);
     expect(p).toMatch(/campo photos/);
     expect(p).toMatch(/SOLO en su propia línea, sin numeración/);
+    // financiamiento: primero las fuentes (si la herramienta existe), sin calcular ni prometer
+    expect(p).toMatch(/si tienes la herramienta search_business_info, consúltala PRIMERO/);
+    expect(p).toMatch(/cita el título de la fuente/);
+    expect(p).toMatch(/Nunca calcules ni prometas cuotas, tasas de interés, aprobaciones de crédito, descuentos/);
+    expect(p).not.toMatch(/Nunca prometas ni calcules financiamiento/);
     // el bloque no lleva datos del inventario ni cifras: no cambia dentro de una conversación
     expect(p).not.toMatch(/\$\d/);
   });
