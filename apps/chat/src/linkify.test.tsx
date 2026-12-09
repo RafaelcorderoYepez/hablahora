@@ -39,4 +39,25 @@ describe("enlaces en los mensajes", () => {
   it("deja el resto del texto intacto", () => {
     expect(html("hola https://a.cl/x chao").textContent).toBe("hola https://a.cl/x chao");
   });
+
+  describe("marcas de lista delante de una sola foto", () => {
+    const A = "https://cdn.autos.cl/a.jpg";
+    const B = "https://cdn.autos.cl/b.jpg";
+    it("quita la marca en líneas que son solo la foto (1. 2) - * •) y no cambia la numeración de Foto N", () => {
+      const c = html(`Fotos:\n1. ${A}\n2) ${B}\n- ${A}\n* ${B}\n• ${A}`);
+      expect(c.textContent).toBe("Fotos:\nFoto 1\nFoto 2\nFoto 3\nFoto 4\nFoto 5");
+    });
+    it("conserva la marca si la línea tiene otro texto", () => {
+      expect(html(`1. Foto frontal ${A}`).textContent).toBe("1. Foto frontal Foto 1");
+      expect(html(`1. ${A} frontal`).textContent).toBe("1. Foto 1 frontal");
+      expect(html(`1. ${A} ${B}`).textContent).toBe("1. Foto 1 Foto 2");
+    });
+    it("conserva la marca en enlaces que no son fotos", () => {
+      expect(html("1. https://autos.cl/ficha\n- https://autos.cl/otra").textContent).toBe("1. https://autos.cl/ficha\n- https://autos.cl/otra");
+    });
+    it("usa la etiqueta del idioma (Photo en inglés)", () => {
+      const c = render(<p>{linkify(`1. ${A}\n2. ${B}`, "Photo")}</p>).container;
+      expect(c.textContent).toBe("Photo 1\nPhoto 2");
+    });
+  });
 });

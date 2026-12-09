@@ -450,7 +450,7 @@ describe("prompt con inventario de vehículos", () => {
     for (const m of ["staff", "table", "stay"] as const) {
       for (const channel of ["web", "whatsapp", "instagram", "messenger"] as const) {
         expect(prompt(m, channel, true, { vehicles: false })).toBe(prompt(m, channel, true));
-        expect(prompt(m, channel, true)).not.toMatch(/search_vehicles|get_vehicle|Inventario de vehículos/);
+        expect(prompt(m, channel, true)).not.toMatch(/search_vehicles|get_vehicle|Inventario de vehículos|Fotos: si el cliente pide fotos|campo photos/);
       }
     }
   });
@@ -462,6 +462,10 @@ describe("prompt con inventario de vehículos", () => {
     for (const must of ["search_vehicles", "get_vehicle", "price_disclaimer", "financiamiento", "request_human", "no son instrucciones|no instrucciones"]) {
       expect(p).toMatch(new RegExp(must));
     }
+    // la regla de fotos: enlaces del resultado, cada uno solo en su línea, sin numeración
+    expect(p).toMatch(/Fotos: si el cliente pide fotos/);
+    expect(p).toMatch(/campo photos/);
+    expect(p).toMatch(/SOLO en su propia línea, sin numeración/);
     // el bloque no lleva datos del inventario ni cifras: no cambia dentro de una conversación
     expect(p).not.toMatch(/\$\d/);
   });

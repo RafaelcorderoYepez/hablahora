@@ -87,7 +87,16 @@ export function linkify(text: string, photoLabel = "Foto"): ReactNode[] {
     }
     if (!ok) continue;
     const isPhoto = isPhotoUrl(new URL(raw));
-    if (start > last) out.push(text.slice(last, start));
+    let before = text.slice(last, start);
+    if (isPhoto) {
+      // una línea que es solo "1. ", "1) ", "- ", "* " o "• " y UNA foto: la numeración sobra ("Foto N" ya numera)
+      const lineStart = text.lastIndexOf("\n", start - 1) + 1;
+      const lineEnd = text.indexOf("\n", start + raw.length);
+      const rest = text.slice(start + raw.length, lineEnd === -1 ? undefined : lineEnd);
+      const marker = /^([ \t]*)(?:\d{1,3}[.)]|[-*•])[ \t]+$/.exec(text.slice(lineStart, start));
+      if (marker && lineStart >= last && rest.trim() === "") before = text.slice(last, lineStart) + marker[1];
+    }
+    if (before) out.push(before);
     out.push(
       <a key={start} href={raw} title={raw} target="_blank" rel="noopener noreferrer nofollow" className="underline underline-offset-2 break-all font-medium">
         {isPhoto ? `${photoLabel} ${++photos}` : raw}
