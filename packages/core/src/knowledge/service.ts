@@ -88,6 +88,7 @@ function mapSource(r: any): KnowledgeSource {
 }
 
 const notFound = () => new MerchantError("not_found", "Fuente no encontrada", "knowledge_not_found");
+const notEditable = () => new MerchantError("unprocessable", "Solo las notas se pueden editar", "knowledge_not_editable");
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) : s);
 
 /** Título por defecto de un enlace: su dirección sin esquema. */
@@ -447,18 +448,58 @@ export class KnowledgeService {
     });
   }
 
-  /** Título y alcance. Cambiar el alcance mueve también los fragmentos, en la misma transacción. */
-  async update(tenantId: string, id: string, patch: KnowledgeUpdate): Promise<KnowledgeSource> {
+  /**
+   * Texto completo de una nota, rearmado desde sus fragmentos sin el solape (para editarla). Solo las notas: un
+   * archivo o un enlace se revisa con `getText`, pero no se edita.
+   */
+  async getNoteText(tenantId: string, id: string): Promise<string> {
     return withTenant(this.db, tenantId, async (tx) => {
-      const { rows } = await tx.query("SELECT 1 FROM knowledge_sources WHERE id = $1 FOR UPDATE", [id]);
-      if (!rows[0]) throw notFound();
+      const src = await this.getIn(tx, id);
+      if (src.kind !== "note") throw notEditable();
+      const { rows } = await tx.query("SELECT char_start, text FROM knowledge_chunks WHERE source_id = $1 ORDER BY position", [id]);
+      let cursor = 0;
+      let out = "";
+      for (const r of rows) {
+        const start = r.char_start as number;
+        const t = r.text as string;
+        if (start > cursor || start + t.length <= cursor) continue; // (no ocurre: los fragmentos cubren todo el texto)
+        out += t.slice(cursor - start);
+        cursor = start + t.length;
+      }
+      return out;
+    });
+  }
+
+  /**
+   * Título, alcance y, solo en una nota, su texto. Cambiar el alcance mueve también los fragmentos; cambiar el texto
+   * los reemplaza (DELETE + INSERT en la misma transacción: quien busca ve el texto viejo o el nuevo, nunca una fuente
+   * vacía). La fila de la fuente se bloquea (`FOR UPDATE`), así que dos ediciones de la misma fuente se serializan.
+   * Un texto igual al guardado (mismo hash) no toca nada.
+   */
+  async update(tenantId: string, id: string, patch: KnowledgeUpdate): Promise<KnowledgeSource> {
+    let text: string | undefined;
+    if (patch.text !== undefined) {
+      text = cleanText(patch.text);
+      if (!text) throw new KnowledgeError("knowledge_empty", "el texto está vacío");
+      if (text.length > MAX_KNOWLEDGE_CHARS) throw new KnowledgeError("knowledge_too_large", "el texto es demasiado largo (máximo 400.000 caracteres)");
+    }
+    return withTenant(this.db, tenantId, async (tx) => {
+      const { rows } = await tx.query("SELECT kind, location_id, content_hash FROM knowledge_sources WHERE id = $1 FOR UPDATE", [id]);
+      const cur = rows[0];
+      if (!cur) throw notFound();
+      if (text !== undefined && cur.kind !== "note") throw notEditable();
+      let locationId = cur.location_id as string | null;
       if (patch.locationId !== undefined) {
         if (patch.locationId) await this.assertLocation(tx, patch.locationId);
+        locationId = patch.locationId;
         await tx.query("UPDATE knowledge_sources SET location_id = $2, updated_at = $3 WHERE id = $1", [id, patch.locationId, this.clock()]);
         await tx.query("UPDATE knowledge_chunks SET location_id = $2 WHERE source_id = $1", [id, patch.locationId]);
       }
       if (patch.title !== undefined) {
         await tx.query("UPDATE knowledge_sources SET title = $2, updated_at = $3 WHERE id = $1", [id, patch.title.trim(), this.clock()]);
+      }
+      if (text !== undefined && createHash("sha256").update(text).digest("hex") !== cur.content_hash) {
+        await this.writeContent(tx, tenantId, id, locationId, text, this.clock(), { autoSync: false });
       }
       return this.getIn(tx, id);
     });

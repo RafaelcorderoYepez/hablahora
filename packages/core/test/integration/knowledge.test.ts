@@ -599,6 +599,122 @@ describe("texto extraído paginado", () => {
   });
 });
 
+describe("editar el texto de una nota", () => {
+  const OLD = "El estacionamiento cuesta dos mil pesos.\n\nLa piscina abre en verano.";
+  const chunkRows = async (id: string) => q("SELECT position, text FROM knowledge_chunks WHERE source_id = $1 ORDER BY position", [id]);
+
+  it("reemplaza los fragmentos: se busca el texto nuevo y ya no el viejo, con los conteos al día", async () => {
+    const s = await note(A.tenantId, "Info", OLD);
+    const other = await note(A.tenantId, "Otra", "La lavandería funciona todo el año.");
+    const otherChunks = await chunkRows(other.id);
+    expect(await titles(A.tenantId, A.locationId, "estacionamiento")).toEqual(["Info"]);
+
+    now = new Date("2026-11-27T09:00:00Z");
+    const next = "Ahora hay ñoquis los jueves.\n\n" + "El niño comió piñas. ".repeat(150).trim();
+    const upd = await svc.update(A.tenantId, s.id, { text: next });
+    expect(upd).toMatchObject({ status: "ready", error: null, charCount: next.length, title: "Info", updatedAt: now.toISOString() });
+    expect(upd.chunkCount).toBeGreaterThan(1);
+    expect((await chunkRows(s.id)).length).toBe(upd.chunkCount);
+    expect(await titles(A.tenantId, A.locationId, "estacionamiento")).toEqual([]);
+    expect(await titles(A.tenantId, A.locationId, "ñoquis")).toEqual(["Info"]);
+    expect(await svc.getNoteText(A.tenantId, s.id)).toBe(next);
+    expect((await q("SELECT content_hash FROM knowledge_sources WHERE id = $1", [s.id]))[0].content_hash).toMatch(/^[0-9a-f]{64}$/);
+    // la otra fuente no se tocó
+    expect(await chunkRows(other.id)).toEqual(otherChunks);
+    expect(await titles(A.tenantId, A.locationId, "lavandería")).toEqual(["Otra"]);
+  });
+
+  it("un texto igual no toca los fragmentos (ni sus ids)", async () => {
+    const s = await note(A.tenantId, "Info", OLD);
+    const ids = await q("SELECT id FROM knowledge_chunks WHERE source_id = $1 ORDER BY position", [s.id]);
+    const upd = await svc.update(A.tenantId, s.id, { text: `\r\n${OLD}  \n`, title: "Info 2" });
+    expect(upd).toMatchObject({ title: "Info 2", chunkCount: s.chunkCount, charCount: s.charCount });
+    expect(await q("SELECT id FROM knowledge_chunks WHERE source_id = $1 ORDER BY position", [s.id])).toEqual(ids);
+  });
+
+  it("solo notas: un archivo o un enlace no se editan (ni siquiera su título junto al texto)", async () => {
+    const buf = Buffer.from("Horario especial en Navidad");
+    const f = await svc.registerFile(A.tenantId, { title: "Notas", filename: "notas.md", mime: "text/markdown", bytes: buf.length });
+    await svc.processFile(A.tenantId, f.id, buf);
+    pages.set("https://x.test/p", page(html("Página", "Aceptamos tarjetas")));
+    const l = await svc.registerLink(A.tenantId, { url: "https://x.test/p", autoSync: false });
+    await svc.processLink(A.tenantId, l.id);
+    for (const src of [await svc.get(A.tenantId, f.id), await svc.get(A.tenantId, l.id)]) {
+      await expect(svc.update(A.tenantId, src.id, { text: "otro", title: "Cambio" })).rejects.toMatchObject({ code: "unprocessable", reason: "knowledge_not_editable" });
+      await expect(svc.getNoteText(A.tenantId, src.id)).rejects.toMatchObject({ reason: "knowledge_not_editable" });
+      expect((await svc.get(A.tenantId, src.id)).title).toBe(src.title);
+    }
+    // el título y el alcance de un archivo siguen editándose
+    expect((await svc.update(A.tenantId, f.id, { title: "Nuevo" })).title).toBe("Nuevo");
+  });
+
+  it("texto vacío o demasiado largo se rechaza y deja la nota intacta", async () => {
+    const s = await note(A.tenantId, "Info", OLD);
+    await expect(svc.update(A.tenantId, s.id, { text: " \n " })).rejects.toMatchObject({ reason: "knowledge_empty" });
+    await expect(svc.update(A.tenantId, s.id, { text: "a ".repeat(200_001) })).rejects.toMatchObject({ reason: "knowledge_too_large" });
+    expect(await svc.getNoteText(A.tenantId, s.id)).toBe(OLD);
+  });
+
+  it("cambiar texto y alcance a la vez deja los fragmentos nuevos en el alcance nuevo", async () => {
+    const s = await note(A.tenantId, "Info", OLD);
+    await svc.update(A.tenantId, s.id, { text: "Texto nuevo del sitio dos", locationId: A.location2 });
+    expect((await q("SELECT DISTINCT location_id FROM knowledge_chunks WHERE source_id = $1", [s.id]))).toEqual([{ location_id: A.location2 }]);
+    expect(await titles(A.tenantId, A.locationId, "sitio")).toEqual([]);
+    expect(await titles(A.tenantId, A.location2, "sitio")).toEqual(["Info"]);
+  });
+
+  it("no hay duplicados ni topes por texto: editar no cambia cuántas fuentes hay (el tope del plan cuenta fuentes)", async () => {
+    const plan = await newPlan(2);
+    const biz = await newBusiness(plan);
+    const a = await svc.createNote(biz.tenantId, { title: "A", text: "mismo texto" });
+    const b = await svc.createNote(biz.tenantId, { title: "B", text: "otro texto" });
+    // con el plan lleno, editar sigue permitido (no agrega fuentes) y dos notas pueden tener el mismo texto
+    const upd = await svc.update(biz.tenantId, b.id, { text: "mismo texto" });
+    expect(upd.charCount).toBe("mismo texto".length);
+    expect((await svc.list(biz.tenantId)).length).toBe(2);
+    expect(await svc.getNoteText(biz.tenantId, a.id)).toBe("mismo texto");
+  });
+
+  it("ediciones concurrentes de la misma nota: gana una completa, sin mezclar fragmentos", async () => {
+    const s = await note(A.tenantId, "Info", OLD);
+    const texts = Array.from({ length: 6 }, (_, i) => `Versión ${i}: ` + `palabra${i} `.repeat(300).trim());
+    await Promise.all(texts.map((t) => svc.update(A.tenantId, s.id, { text: t })));
+    const final = await svc.getNoteText(A.tenantId, s.id);
+    expect(texts).toContain(final);
+    const src = await svc.get(A.tenantId, s.id);
+    expect(src.charCount).toBe(final.length);
+    expect(src.chunkCount).toBe((await chunkRows(s.id)).length);
+    expect(new Set((await chunkRows(s.id)).map((r) => r.position)).size).toBe(src.chunkCount);
+  });
+
+  it("quien busca mientras se edita ve el texto viejo o el nuevo, nunca la fuente vacía", async () => {
+    const s = await note(A.tenantId, "Info", "marcador " + "relleno ".repeat(400));
+    let stop = false;
+    let empty = 0;
+    const reader = (async () => {
+      while (!stop) {
+        if (!(await svc.search(A.tenantId, A.locationId, "marcador")).length) empty++;
+        await new Promise((ok) => setTimeout(ok, 5));
+      }
+    })();
+    try {
+      for (let i = 0; i < 5; i++) await svc.update(A.tenantId, s.id, { text: `marcador ${i} ` + "relleno ".repeat(400 + i) });
+    } finally {
+      stop = true;
+      await reader;
+    }
+    expect(empty).toBe(0);
+  });
+
+  it("otro negocio no puede leer ni editar la nota (404 uniforme) y no se altera", async () => {
+    const s = await note(A.tenantId, "Info", OLD);
+    await expect(svc.getNoteText(B.tenantId, s.id)).rejects.toMatchObject({ reason: "knowledge_not_found" });
+    await expect(svc.update(B.tenantId, s.id, { text: "intruso" })).rejects.toMatchObject({ reason: "knowledge_not_found" });
+    await expect(svc.getNoteText(A.tenantId, randomUUID())).rejects.toMatchObject({ reason: "knowledge_not_found" });
+    expect(await svc.getNoteText(A.tenantId, s.id)).toBe(OLD);
+  });
+});
+
 describe("borrar", () => {
   it("borra la fuente y sus fragmentos", async () => {
     const s = await note(A.tenantId, "Borrar", "texto ".repeat(500));

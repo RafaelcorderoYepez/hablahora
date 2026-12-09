@@ -196,6 +196,16 @@ export const knowledgeTextQuery = (id: string) =>
     getNextPageParam: (last) => (last.text.offset + last.text.text.length < last.text.total && last.text.text.length > 0 ? last.text.offset + last.text.text.length : undefined),
   });
 
+/** El texto completo de una nota, para editarla (nunca se guarda en caché: es el texto vigente). */
+export const knowledgeNoteTextQuery = (id: string) =>
+  queryOptions({
+    queryKey: ["knowledge", "note-text", id],
+    queryFn: () => api<{ text: string }>(`/api/merchant/knowledge/${encodeURIComponent(id)}/text`),
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  });
+
 // ---------- carta y pedidos (por sitio: se vuelven a pedir al cambiar de sitio) ----------
 
 /** La carta completa del sitio, también lo inactivo. */

@@ -228,6 +228,8 @@ Detalle en el README ("Base de conocimiento"). Lo que no se rompe:
 - Enlaces: IP validada al conectar, redirecciones revalidadas, tiempo y tamaño acotados, sin credenciales. La variable
   `KNOWLEDGE_ALLOW_PRIVATE_URLS` es solo para desarrollo y tests; la API no arranca con ella en un entorno desplegado. Los candados de las opciones solo de desarrollo (`LLM_PROVEEDOR=suscripcion`, esta variable) usan `deployedReason` de `apps/api/src/config.ts`: `NODE_ENV=production`, URLs que no son localhost o `SENTRY_ENVIRONMENT` desplegado; una opción solo-desarrollo nueva debe usarla, no `NODE_ENV` a secas.
 - Solo se guarda el texto extraído; los archivos originales no se guardan ni se sirven.
+- Las notas se pueden editar (título, alcance y texto: `KnowledgeService.update`, una transacción con la fila bloqueada que reemplaza los
+  fragmentos; el texto se lee con `getNoteText`, solo `merchant_admin`, sin caché); los archivos y los enlaces no (`knowledge_not_editable`).
 
 ## Información por sitio y de la empresa (convenciones)
 - Los datos propios de un sitio (teléfono, cómo llegar, estacionamiento, horario público, web, redes) van en la **ficha del sitio**

@@ -129,7 +129,18 @@ export function knowledgeRoutes(app: FastifyInstance, o: KnowledgeRoutesOptions)
     return { ...source, text: await knowledge.getText(tenantId, params.data.id, q) };
   });
 
-  app.patch(`${PREFIX}/:id`, async (req, reply) => {
+  // el texto completo de una nota, para editarla: solo administradores (la guardia), nunca en caché ni en el log
+  app.get(`${PREFIX}/:id/text`, async (req, reply) => {
+    if (req.merchant.role !== "merchant_admin") {
+      return reply.code(403).send({ error: "forbidden", message: "Solo un administrador del negocio puede cambiar esto" });
+    }
+    const params = IdParam.safeParse(req.params);
+    if (!params.success) return notFound(reply);
+    const text = await knowledge.getNoteText(req.merchant.tenantId, params.data.id);
+    return reply.header("Cache-Control", "no-store").send({ text });
+  });
+
+  app.patch(`${PREFIX}/:id`, { bodyLimit: NOTE_BODY_LIMIT }, async (req, reply) => {
     const params = IdParam.safeParse(req.params);
     if (!params.success) return notFound(reply);
     const patch = parse(KnowledgeUpdate, req.body, reply);
@@ -186,7 +197,8 @@ export function knowledgeErrorReply(err: unknown, req: FastifyRequest, reply: Fa
   const code = (err as { code?: string }).code;
   const status = (err as { statusCode?: number }).statusCode;
   if (code === "FST_ERR_CTP_BODY_TOO_LARGE" || status === 413) {
-    const note = req.url.split("?")[0].endsWith("/notes");
+    const path = req.url.split("?")[0];
+    const note = path.endsWith("/notes") || req.method === "PATCH";
     return send(413, "too_large", "knowledge_too_large", note ? `El texto puede tener hasta ${MAX_KNOWLEDGE_CHARS.toLocaleString("es")} caracteres` : "El archivo puede pesar hasta 10 MB");
   }
   if (code === "FST_ERR_CTP_INVALID_MEDIA_TYPE" || status === 415) {

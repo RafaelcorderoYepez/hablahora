@@ -457,6 +457,87 @@ describe("texto pegado y texto extraído", () => {
   });
 });
 
+describe("editar el texto de una nota (API)", () => {
+  const TEXT = "Café ☕ con ñandú y acentos: áéíóú.\n\nSegundo párrafo,\ncon salto simple.\n  Sangría al inicio de línea.";
+
+  it("GET /:id/text devuelve el texto exacto, sin caché; PATCH lo reemplaza", async () => {
+    const v = await valeria();
+    const long = Array.from({ length: 60 }, (_, i) => `Línea ${i}: el niño comió piñas.`).join("\n\n");
+    for (const text of [TEXT, long]) {
+      const src = await addNote(v, "Mi nota", text);
+      const res = await v.get(`${KB}/${src.id}/text`);
+      expect(res.statusCode).toBe(200);
+      expect(res.headers["cache-control"]).toBe("no-store");
+      expect(res.json()).toEqual({ text });
+    }
+    const src = await addNote(v, "Otra", "texto viejo de la nota");
+    const upd = await v.patch(`${KB}/${src.id}`, { text: "texto nuevo\ny\n\nmás" });
+    expect(upd.statusCode).toBe(200);
+    expect(KnowledgeSource.parse(upd.json())).toMatchObject({ title: "Otra", charCount: "texto nuevo\ny\n\nmás".length, status: "ready" });
+    expect((await v.get(`${KB}/${src.id}/text`)).json()).toEqual({ text: "texto nuevo\ny\n\nmás" });
+    expect(KnowledgeDetail.parse((await v.get(`${KB}/${src.id}`)).json()).text.text).toBe("texto nuevo\ny\n\nmás");
+    // un texto grande (más de 1 MB de JSON) cabe en el PATCH, como en el alta
+    const big = "palabra ".repeat(49_000).trim();
+    expect((await v.patch(`${KB}/${src.id}`, { text: big })).statusCode).toBe(200);
+  });
+
+  it("permisos: anónimo 401, sin origen 403 al escribir, el personal 403 (lee el resto, no el texto)", async () => {
+    const v = await valeria();
+    const src = await addNote(v, "Mi nota", "texto original");
+    expect((await publicServer.app.inject({ method: "GET", url: `${KB}/${src.id}/text`, headers: { origin: ORIGIN } })).statusCode).toBe(401);
+    expect((await publicServer.app.inject({ method: "PATCH", url: `${KB}/${src.id}`, headers: { origin: ORIGIN }, payload: { text: "x" } })).statusCode).toBe(401);
+    for (const origin of ["https://malo.example", null]) {
+      expect((await v.send("PATCH", `${KB}/${src.id}`, { text: "x" }, origin)).statusCode).toBe(403);
+    }
+    const c = await camila();
+    expect((await c.get(`${KB}/${src.id}/text`)).statusCode).toBe(403);
+    expect((await c.patch(`${KB}/${src.id}`, { text: "x" })).statusCode).toBe(403);
+    expect((await v.get(`${KB}/${src.id}/text`)).json()).toEqual({ text: "texto original" });
+  });
+
+  it("validación: vacío, demasiado largo, claves ajenas; id que no es uuid 404", async () => {
+    const v = await valeria();
+    const src = await addNote(v, "Mi nota", "texto original");
+    expect((await v.patch(`${KB}/${src.id}`, { text: "" })).statusCode).toBe(400);
+    expect((await v.patch(`${KB}/${src.id}`, { text: "a".repeat(400_001) })).statusCode).toBe(400);
+    expect((await v.patch(`${KB}/${src.id}`, { text: 42 })).statusCode).toBe(400);
+    expect((await v.patch(`${KB}/${src.id}`, { text: "x", kind: "link" })).statusCode).toBe(400);
+    const blank = await v.patch(`${KB}/${src.id}`, { text: "   \n  " });
+    expect(blank.statusCode).toBe(422);
+    expect(blank.json()).toMatchObject({ reason: "knowledge_empty" });
+    expect((await v.get(`${KB}/no-es-uuid/text`)).statusCode).toBe(404);
+    expect((await v.get(`${KB}/${src.id}/text`)).json()).toEqual({ text: "texto original" });
+  });
+
+  it("archivos y enlaces no se editan: 422 knowledge_not_editable (también el texto)", async () => {
+    const v = await valeria();
+    const up = await v.upload("filename=notas.txt", "Horario especial", "text/plain");
+    const file = KnowledgeSource.parse(up.json());
+    for (const url of [`${KB}/${file.id}/text`]) {
+      const r = await v.get(url);
+      expect(r.statusCode).toBe(422);
+      expect(r.json()).toMatchObject({ error: "unprocessable", reason: "knowledge_not_editable" });
+    }
+    const p = await v.patch(`${KB}/${file.id}`, { text: "otro" });
+    expect(p.statusCode).toBe(422);
+    expect(p.json()).toMatchObject({ reason: "knowledge_not_editable" });
+    expect((await v.patch(`${KB}/${file.id}`, { title: "Solo el título" })).statusCode).toBe(200);
+  });
+
+  it("aislamiento: otro negocio recibe 404 uniforme al leer o editar, y la nota no cambia", async () => {
+    const v = await valeria();
+    const src = await addNote(v, "Mi nota", "texto original");
+    const o = await otra();
+    for (const r of [await o.get(`${KB}/${src.id}/text`), await o.patch(`${KB}/${src.id}`, { text: "intruso" })]) {
+      expect(r.statusCode).toBe(404);
+      expect(r.json()).toMatchObject({ error: "not_found", reason: "knowledge_not_found" });
+    }
+    const missing = await o.get(`${KB}/${randomUUID()}/text`);
+    expect(missing.json()).toEqual((await o.get(`${KB}/${src.id}/text`)).json());
+    expect((await v.get(`${KB}/${src.id}/text`)).json()).toEqual({ text: "texto original" });
+  });
+});
+
 describe("límite del plan y listo para chatear", () => {
   it("plan_limit_knowledge (409) al pasar el máximo del plan, en las tres vías", async () => {
     const v = await valeria(localServer);
