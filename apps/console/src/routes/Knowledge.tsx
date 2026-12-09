@@ -8,7 +8,7 @@ import { errorText, upload } from "../api.js";
 import { PageHeader, useSite } from "../components/AppShell.js";
 import { Card, Loaded, ReadOnlyNote, useCanEdit } from "../components/common.js";
 import { useI18n, type Locale } from "../i18n.js";
-import { knowledgeQuery, knowledgeTextQuery, locationsQuery, readinessQuery, write } from "../queries.js";
+import { knowledgeNoteTextQuery, knowledgeQuery, knowledgeTextQuery, locationsQuery, readinessQuery, write } from "../queries.js";
 
 // Límites de la API (los mismos de packages/contracts/src/knowledge.ts; aquí van sin Zod para no cargarlo en el navegador).
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -469,8 +469,23 @@ function EditSheet({ source, sites, multiSite, onClose }: { source: KnowledgeSou
   const [title, setTitle] = useState(source.title);
   const [scope, setScope] = useState(source.locationId ?? "");
   const [error, setError] = useState("");
+  const isNote = source.kind === "note";
+  // el texto vigente de una nota; `draft` es lo que el negocio escribió (null = sin tocar)
+  const current = useQuery({ ...knowledgeNoteTextQuery(source.id), enabled: isNote });
+  const [draft, setDraft] = useState<string | null>(null);
+  const [textError, setTextError] = useState("");
+  const loaded = current.data?.text;
+  const text = draft ?? loaded ?? "";
+  const textChanged = isNote && loaded !== undefined && draft !== null && draft !== loaded;
+  const titleChanged = title.trim() !== source.title;
+  const scopeChanged = (scope || null) !== source.locationId;
   const save = useKnowledgeMutation(
-    () => write("PATCH", `/api/merchant/knowledge/${source.id}`, { title: title.trim(), locationId: scope || null }),
+    () =>
+      write("PATCH", `/api/merchant/knowledge/${source.id}`, {
+        ...(titleChanged ? { title: title.trim() } : {}),
+        ...(scopeChanged ? { locationId: scope || null } : {}),
+        ...(textChanged ? { text } : {}),
+      }),
     k.saved,
     onClose,
   );
@@ -483,12 +498,33 @@ function EditSheet({ source, sites, multiSite, onClose }: { source: KnowledgeSou
           e.preventDefault();
           if (!title.trim()) return setError(k.titleMissing);
           setError("");
+          if (isNote && textChanged && !text.trim()) return setTextError(k.noteMissing);
+          setTextError("");
+          if (!titleChanged && !scopeChanged && !textChanged) return onClose();
           save.mutate(undefined);
         }}
       >
         <Field id="knowledge-edit-title" label={k.titleLabel} error={error}>
           <Input id="knowledge-edit-title" value={title} maxLength={MAX_TITLE} aria-invalid={!!error} onChange={(e) => setTitle(e.target.value)} />
         </Field>
+        {isNote ? (
+          current.isPending ? (
+            <p className="text-sm text-muted" role="status">
+              {k.editTextLoading}
+            </p>
+          ) : current.isError ? (
+            <p className="text-sm text-danger" role="alert">
+              {k.editTextError}
+            </p>
+          ) : (
+            <Field id="knowledge-edit-text" label={k.noteLabel} hint={k.editTextHint} error={textError}>
+              <Textarea id="knowledge-edit-text" rows={10} value={text} maxLength={MAX_CHARS} aria-invalid={!!textError} aria-describedby="knowledge-edit-counter" onChange={(e) => setDraft(e.target.value)} />
+              <p id="knowledge-edit-counter" className="text-right text-xs text-muted tabular-nums">
+                {k.noteCounter(text.length, MAX_CHARS)}
+              </p>
+            </Field>
+          )
+        ) : null}
         {multiSite ? (
           <Field id="knowledge-edit-scope" label={k.scopeLabel} hint={k.scopeHint}>
             <Select id="knowledge-edit-scope" value={scope} onChange={(e) => setScope(e.target.value)}>
@@ -502,7 +538,7 @@ function EditSheet({ source, sites, multiSite, onClose }: { source: KnowledgeSou
           </Field>
         ) : null}
         <div>
-          <Button type="submit" variant="brand" disabled={save.isPending}>
+          <Button type="submit" variant="brand" disabled={save.isPending || (isNote && current.isPending)}>
             {k.save}
           </Button>
         </div>

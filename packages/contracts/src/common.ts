@@ -124,6 +124,7 @@ export const ErrorReason = z.enum([
   "knowledge_empty",
   "knowledge_not_found",
   "knowledge_processing",
+  "knowledge_not_editable",
   "plan_limit_knowledge",
   // pedidos
   "orders_disabled",

@@ -62,6 +62,9 @@ export const knowledgeEs = {
   editTitle: "Editar fuente",
   save: "Guardar",
   saved: "Fuente actualizada.",
+  editTextLoading: "Cargando el texto…",
+  editTextError: "No pudimos cargar el texto. Cierra e inténtalo de nuevo.",
+  editTextHint: "Al guardar, el agente usa el texto nuevo. Los archivos y los enlaces no se editan.",
   resync: "Volver a leer",
   resyncStarted: "Volviendo a leer el enlace.",
   delete: "Eliminar",
@@ -134,6 +137,9 @@ export const knowledgeEn: typeof knowledgeEs = {
   editTitle: "Edit source",
   save: "Save",
   saved: "Source updated.",
+  editTextLoading: "Loading the text…",
+  editTextError: "We couldn't load the text. Close and try again.",
+  editTextHint: "Once saved, the assistant uses the new text. Files and links can't be edited.",
   resync: "Re-read",
   resyncStarted: "Re-reading the link.",
   delete: "Delete",
@@ -154,6 +160,7 @@ export const knowledgeErrorsEs = {
   knowledge_empty: "No encontramos texto para leer. Si es un PDF escaneado, no se puede leer.",
   knowledge_not_found: "Esa fuente ya no existe. Recarga la página.",
   knowledge_processing: "La fuente se está leyendo. Espera a que termine.",
+  knowledge_not_editable: "Solo los textos se pueden editar; los archivos y los enlaces no.",
   plan_limit_knowledge: "Llegaste al límite de fuentes de tu plan. Elimina alguna o escríbenos para cambiar de plan.",
 };
 
@@ -165,5 +172,6 @@ export const knowledgeErrorsEn = {
   knowledge_empty: "We found no text to read. A scanned PDF can't be read.",
   knowledge_not_found: "That source no longer exists. Reload the page.",
   knowledge_processing: "The source is being read. Wait for it to finish.",
+  knowledge_not_editable: "Only texts can be edited; files and links can't.",
   plan_limit_knowledge: "You've reached your plan's limit of sources. Delete one or contact us to change plans.",
 };

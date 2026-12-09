@@ -257,6 +257,7 @@ describe("conocimiento: agregar", () => {
     expect(screen.queryByRole("tab", { name: "Archivo" })).toBeNull();
     for (const name of ["Editar", "Eliminar", "Volver a leer"]) expect(screen.queryByRole("button", { name })).toBeNull();
     expect(screen.getAllByRole("button", { name: "Ver texto" })).toHaveLength(2);
+    expect(sent("GET", `/api/merchant/knowledge/${NOTE.id}/text`)).toHaveLength(0);
     expect(screen.getByText(/Eres staff|You're staff|puedes ver/i)).toBeTruthy();
   });
 });
@@ -281,16 +282,94 @@ describe("conocimiento: una fuente", () => {
   });
 
   it("editar título y alcance", async () => {
-    api({ [`PATCH /api/merchant/knowledge/${NOTE.id}`]: (b) => ({ ...NOTE, ...b }) }, { sites: true });
+    api({ [`GET /api/merchant/knowledge/${NOTE.id}/text`]: () => ({ text: "Texto" }), [`PATCH /api/merchant/knowledge/${NOTE.id}`]: (b) => ({ ...NOTE, ...b }) }, { sites: true });
     renderAt("/conocimiento");
     fireEvent.click((await screen.findAllByRole("button", { name: "Editar" }))[0]);
     const dialog = await screen.findByRole("dialog");
+    await waitFor(() => expect((within(dialog).getByLabelText("Texto") as HTMLTextAreaElement).value).toBe("Texto"));
     fireEvent.change(within(dialog).getByLabelText("Título"), { target: { value: "Cancelaciones" } });
     fireEvent.change(within(dialog).getByLabelText("¿Dónde la usa el agente?"), { target: { value: BRICKELL } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
     await waitFor(() => expect(sent("PATCH", `/api/merchant/knowledge/${NOTE.id}`)).toHaveLength(1));
     expect(sent("PATCH", `/api/merchant/knowledge/${NOTE.id}`)[0].body).toEqual({ title: "Cancelaciones", locationId: BRICKELL });
     expect(await screen.findByText("Fuente actualizada.")).toBeTruthy();
+  });
+
+  it("editar una nota: el texto llega precargado y solo se envía lo que cambió", async () => {
+    const TEXT = "Primera línea con ñ y acentos.\n\nSegundo párrafo.";
+    api({
+      [`GET /api/merchant/knowledge/${NOTE.id}/text`]: () => ({ text: TEXT }),
+      [`PATCH /api/merchant/knowledge/${NOTE.id}`]: (b) => ({ ...NOTE, ...b, charCount: 5 }),
+    });
+    renderAt("/conocimiento");
+    fireEvent.click((await screen.findAllByRole("button", { name: "Editar" }))[0]);
+    const dialog = await screen.findByRole("dialog");
+    const box = (await within(dialog).findByLabelText("Texto")) as HTMLTextAreaElement;
+    await waitFor(() => expect(box.value).toBe(TEXT));
+    expect(within(dialog).getByText(`${TEXT.length} de 400.000 caracteres`)).toBeTruthy();
+    // sin cambios: no se envía nada
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(sent("PATCH", `/api/merchant/knowledge/${NOTE.id}`)).toHaveLength(0);
+
+    const listBefore = listCalls();
+    fireEvent.click((await screen.findAllByRole("button", { name: "Editar" }))[0]);
+    const d2 = await screen.findByRole("dialog");
+    const box2 = (await within(d2).findByLabelText("Texto")) as HTMLTextAreaElement;
+    await waitFor(() => expect(box2.value).toBe(TEXT));
+    fireEvent.change(box2, { target: { value: "Solo esto" } });
+    fireEvent.click(within(d2).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(sent("PATCH", `/api/merchant/knowledge/${NOTE.id}`)).toHaveLength(1));
+    expect(sent("PATCH", `/api/merchant/knowledge/${NOTE.id}`)[0].body).toEqual({ text: "Solo esto" });
+    expect(await screen.findByText("Fuente actualizada.")).toBeTruthy();
+    await waitFor(() => expect(listCalls()).toBeGreaterThan(listBefore));
+  });
+
+  it("editar una nota: texto vacío no se envía; si el texto no carga, avisa", async () => {
+    api({ [`GET /api/merchant/knowledge/${NOTE.id}/text`]: () => ({ text: "Algo" }) });
+    renderAt("/conocimiento");
+    fireEvent.click((await screen.findAllByRole("button", { name: "Editar" }))[0]);
+    const dialog = await screen.findByRole("dialog");
+    const box = (await within(dialog).findByLabelText("Texto")) as HTMLTextAreaElement;
+    await waitFor(() => expect(box.value).toBe("Algo"));
+    fireEvent.change(box, { target: { value: "  \n " } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    expect(await within(dialog).findByText("Escribe el texto.")).toBeTruthy();
+    expect(sent("PATCH", `/api/merchant/knowledge/${NOTE.id}`)).toHaveLength(0);
+    cleanup();
+
+    api({ [`GET /api/merchant/knowledge/${NOTE.id}/text`]: () => json({ error: "x", message: "x" }, 500) });
+    renderAt("/conocimiento");
+    fireEvent.click((await screen.findAllByRole("button", { name: "Editar" }))[0]);
+    expect(await screen.findByText("No pudimos cargar el texto. Cierra e inténtalo de nuevo.", {}, { timeout: 4000 })).toBeTruthy();
+  });
+
+  it("un enlace o un archivo no tienen campo de texto ni lo piden", async () => {
+    api({ [`PATCH /api/merchant/knowledge/${LINK.id}`]: (b) => ({ ...LINK, ...b }) });
+    renderAt("/conocimiento");
+    fireEvent.click((await screen.findAllByRole("button", { name: "Editar" }))[1]);
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).queryByLabelText("Texto")).toBeNull();
+    fireEvent.change(within(dialog).getByLabelText("Título"), { target: { value: "Carta nueva" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(sent("PATCH", `/api/merchant/knowledge/${LINK.id}`)).toHaveLength(1));
+    expect(sent("PATCH", `/api/merchant/knowledge/${LINK.id}`)[0].body).toEqual({ title: "Carta nueva" });
+    expect(sent("GET", `/api/merchant/knowledge/${LINK.id}/text`)).toHaveLength(0);
+  });
+
+  it("editar una nota en inglés", async () => {
+    Object.defineProperty(navigator, "languages", { value: ["en-US"], configurable: true });
+    api({ [`GET /api/merchant/knowledge/${NOTE.id}/text`]: () => ({ text: "Opening hours" }) });
+    renderAt("/conocimiento");
+    fireEvent.click((await screen.findAllByRole("button", { name: "Edit" }))[0]);
+    const dialog = await screen.findByRole("dialog");
+    const box = (await within(dialog).findByLabelText("Text")) as HTMLTextAreaElement;
+    await waitFor(() => expect(box.value).toBe("Opening hours"));
+    expect(within(dialog).getByText("13 of 400,000 characters")).toBeTruthy();
+    fireEvent.change(box, { target: { value: "" } });
+    fireEvent.change(box, { target: { value: " " } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await within(dialog).findByText("Write the text.")).toBeTruthy();
   });
 
   it("volver a leer: solo enlaces, deshabilitado mientras se procesa", async () => {

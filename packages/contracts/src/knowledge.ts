@@ -66,10 +66,12 @@ export const KnowledgeUrl = z
     }
   }, "Escribe una dirección web válida (http o https, sin usuario ni clave)");
 
+const NoteText = z.string().min(1, "Escribe el texto").max(MAX_KNOWLEDGE_CHARS);
+
 export const KnowledgeNoteCreate = z
   .object({
     title: Title,
-    text: z.string().min(1, "Escribe el texto").max(MAX_KNOWLEDGE_CHARS),
+    text: NoteText,
     locationId: Id.optional(),
   })
   .strict();
@@ -90,6 +92,8 @@ export const KnowledgeUpdate = z
     title: Title.optional(),
     /** null = todos los sitios */
     locationId: Id.nullable().optional(),
+    /** solo las notas: reemplaza el texto (mismos límites que al crearla) */
+    text: NoteText.optional(),
   })
   .strict();
 export type KnowledgeUpdate = z.infer<typeof KnowledgeUpdate>;
@@ -101,6 +105,10 @@ export const KnowledgeText = z.object({
   total: z.number().int(),
 });
 export type KnowledgeText = z.infer<typeof KnowledgeText>;
+
+/** GET /knowledge/:id/text: el texto completo de una nota, para editarla. */
+export const KnowledgeNoteText = z.object({ text: z.string() });
+export type KnowledgeNoteText = z.infer<typeof KnowledgeNoteText>;
 
 /** Lo que la búsqueda le entrega al agente. */
 export const KnowledgePassage = z.object({

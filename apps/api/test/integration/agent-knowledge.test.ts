@@ -124,13 +124,16 @@ describe("la herramienta solo existe si hay fuentes", () => {
 
 describe("responder desde una fuente", () => {
   it("encuentra el pasaje, lo cita por su título y queda en la traza", async () => {
-    await note("Carta de postres", "Los postres de la casa son tiramisú y panna cotta. El tiramisú no lleva alcohol.");
+    const n = await note("Carta de postres", "Los postres de la casa son flan y arroz con leche.");
+    // editada antes de preguntar: la herramienta debe traer el texto nuevo y no el viejo (solo el cableado; un guion no mide al modelo real)
+    await knowledge.update(AURORA.tenant, n.id, { text: "Los postres de la casa son tiramisú y panna cotta. El tiramisú no lleva alcohol." });
     const { reply, calls, session } = await ask("¿qué postres tienen?", [
       call("search_business_info", { query: "postres" }),
       (p) => {
         const r = lastToolResult(p);
         expect(r.passages).toHaveLength(1);
         expect(r.passages[0]).toEqual({ source: "Carta de postres", text: expect.stringContaining("tiramisú") });
+        expect(JSON.stringify(r)).not.toContain("arroz con leche");
         expect(Object.keys(r.passages[0]).sort()).toEqual(["source", "text"]); // sin ids internos
         return say("Según «Carta de postres»: tiramisú y panna cotta.")(p);
       },

@@ -1036,6 +1036,10 @@ cita la fuente cuando el cliente escribe "conocimiento e2e …").
   `text` original, `norm` sin acentos y `tsv_es`/`tsv_en` generadas con índice GIN). Las dos con RLS forzado.
   `location_id` nulo = vale para todos los sitios de la empresa. **Solo se guarda el texto extraído**: nunca los bytes del
   archivo, y nada de lo subido se sirve de vuelta (para reprocesar, se vuelve a subir).
+- **Editar.** Las notas se pueden editar (título, alcance y **texto**); los archivos y los enlaces no (solo título y alcance; para
+  cambiar su contenido se vuelve a subir o a leer). El texto se lee con `GET /api/merchant/knowledge/:id/text` (solo administradores,
+  sin caché) y se guarda con `PATCH`: los fragmentos se reemplazan en una sola transacción, así que el agente ve el texto viejo o el
+  nuevo, nunca una fuente vacía. Un texto igual al guardado no reindexa.
 - **Límites.** Archivo ≤ 10 MB, texto extraído ≤ 400.000 caracteres, HTML ≤ 2 MB, título ≤ 160, dirección ≤ 2.048.
   `plans.max_knowledge_sources` (nulo = sin límite; Inicial 5, Profesional 25) se aplica en el motor al crear una fuente
   (`plan_limit_knowledge`), con un candado por negocio para que altas simultáneas no lo pasen.
