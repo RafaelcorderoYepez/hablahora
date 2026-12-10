@@ -6,6 +6,8 @@ services:
   postgres:
     image: postgres:17
     container_name: hablahora-postgres
+    # arranca solo cuando arranca Docker (salvo que lo hayas detenido a mano)
+    restart: unless-stopped
     environment:
       POSTGRES_DB: hablahora
       POSTGRES_USER: postgres
