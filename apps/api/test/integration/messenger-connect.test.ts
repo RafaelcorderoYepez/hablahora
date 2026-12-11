@@ -180,7 +180,7 @@ describe("connect", () => {
     expect(u.searchParams.get("client_id")).toBe("app-1");
     expect(u.searchParams.get("redirect_uri")).toBe(CALLBACK);
     expect(u.searchParams.get("response_type")).toBe("code");
-    expect(u.searchParams.get("scope")).toBe("pages_show_list,pages_messaging,pages_manage_metadata");
+    expect(u.searchParams.get("scope")).toBe("pages_show_list,pages_messaging,pages_manage_metadata,business_management");
     expect(u.searchParams.get("state")).toMatch(/^[\w-]+\.[\w-]+$/);
     expect(res.body).not.toContain("msecret");
   });

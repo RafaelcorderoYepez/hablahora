@@ -613,7 +613,7 @@ cliente se identifica con un id de página (PSID): igual que en Instagram, el ag
   un emoji (`splitByChars`).
 - Se responde dentro de las **24 h** del último mensaje del cliente (la etiqueta Human Agent no está implementada). Si Meta dice
   que la ventana ya pasó (código 10, subcódigo 2018278) el equipo recibe `reply_window_expired`; no es un fallo de la conexión.
-- Se conecta con **Facebook Login**, con permisos `pages_show_list`, `pages_messaging` y `pages_manage_metadata`; no
+- Se conecta con **Facebook Login**, con permisos `pages_show_list`, `pages_messaging`, `pages_manage_metadata` y `business_management` (este último hace que `me/accounts` incluya las páginas que pertenecen a un portafolio comercial; sin él la lista llega vacía y el callback vuelve con `no_pages`); no
   hay renovación: el token de página sacado de uno de usuario de larga duración se trata como **sin vencimiento conocido**
   (`token_expires_at` NULL). No hay trabajo de renovación (ni para Instagram, que usa Unified Login con token sin vencimiento conocido). Si Meta rechaza el token (HTTP
   400/401, código 190: subcódigos 458/459/460/463/467) la conexión pasa a "vencida" o "con error" con un texto fijo (nunca el de
@@ -624,7 +624,7 @@ cliente se identifica con un id de página (PSID): igual que en Instagram, el ag
 **Conectar una página (Facebook Login).** En Integraciones → Messenger, el administrador pulsa "Conectar con Facebook" en un sitio:
 1. `POST /api/merchant/integrations/messenger/connect {locationId}` (administrador, origen de confianza, el sitio se valida bajo
    RLS) devuelve la URL del diálogo `https://www.facebook.com/{version}/dialog/oauth?client_id&redirect_uri&state&response_type=code&
-   scope=pages_show_list,pages_messaging,pages_manage_metadata`. El `state` es un token firmado (HMAC con una clave derivada de
+   scope=pages_show_list,pages_messaging,pages_manage_metadata,business_management`. El `state` es un token firmado (HMAC con una clave derivada de
    `INTEGRATIONS_KEY` y **su propia etiqueta de dominio**: uno de Instagram no vale aquí ni al revés), ligado a negocio, usuario
    y sitio, de un solo uso y de 10 minutos.
 2. Facebook vuelve a `GET /api/merchant/integrations/messenger/callback` (la única ruta fuera de la guardia: verifica sesión,
@@ -655,7 +655,7 @@ Motivos con los que el callback vuelve a la consola (`?messenger=error&reason=`,
    `https` fuera de localhost: usa un túnel y pon su URL en `CONSOLE_URL`).
 3. Messenger → Webhooks: objeto **Página**, URL `…/api/webhooks/messenger`, el token de verificación (`META_VERIFY_TOKEN`) y el
    campo **`messages`**. La suscripción de cada página la hace HablaHora al conectarla.
-4. Permisos: `pages_show_list`, `pages_messaging` y `pages_manage_metadata`. En modo desarrollo valen para los roles de la app
+4. Permisos: `pages_show_list`, `pages_messaging`, `pages_manage_metadata` y `business_management` (agrégalos en el caso de uso de Messenger → Permisos y funciones). En modo desarrollo valen para los roles de la app
    (administradores, desarrolladores, probadores); para clientes reales hacen falta **acceso avanzado** y la revisión de Meta.
 5. Roles: quien conecta debe ser administrador de la página de Facebook y tener un rol en la app (desarrollador o probador) mientras
    esté en modo desarrollo.
@@ -690,7 +690,7 @@ Con la app en modo de desarrollo basta con los roles de la app (administradores,
 **otros negocios** hay que pasar la revisión de Meta:
 - **Verificación del negocio** y la app en modo **en vivo**.
 - **Permisos**: `pages_messaging` con **acceso avanzado** (responder los mensajes de la página), `pages_show_list` (listar las páginas
-  que la persona administra para elegir una) y `pages_manage_metadata` (suscribir la página a los webhooks), cada uno con su
+  que la persona administra para elegir una) `pages_manage_metadata` (suscribir la página a los webhooks) y `business_management` (listar las páginas de un portafolio comercial; es un permiso amplio, así que su justificación debe ser clara), cada uno con su
   justificación.
 - **Screencast** por permiso, en inglés o con subtítulos: Facebook Login y la elección de página, un cliente que escribe a la página,
   la respuesta del agente y la del equipo desde la bandeja; desconectar.

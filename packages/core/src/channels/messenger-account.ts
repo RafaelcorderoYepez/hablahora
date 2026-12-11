@@ -5,7 +5,7 @@ import { META_FACEBOOK_WWW_BASE, META_GRAPH_FACEBOOK_BASE } from "./meta-bases.j
  * DOCUMENTACIÓN VIGENTE DE META antes de pedir la revisión de la app):
  *
  * - Diálogo: `https://www.facebook.com/{version}/dialog/oauth?client_id&redirect_uri&state&response_type=code&scope=
- *   pages_show_list,pages_messaging,pages_manage_metadata`. La `redirect_uri` debe ser EXACTAMENTE una de las "URI de
+ *   pages_show_list,pages_messaging,pages_manage_metadata,business_management`. La `redirect_uri` debe ser EXACTAMENTE una de las "URI de
  *   redireccionamiento de OAuth válidos" del producto Inicio de sesión con Facebook.
  * - Código a token de usuario: `GET https://graph.facebook.com/{version}/oauth/access_token?client_id&client_secret&
  *   redirect_uri&code` (solo servidor: lleva el secreto de la app).
@@ -22,7 +22,12 @@ import { META_FACEBOOK_WWW_BASE, META_GRAPH_FACEBOOK_BASE } from "./meta-bases.j
  * escribe en logs.
  */
 
-export const FACEBOOK_SCOPES = ["pages_show_list", "pages_messaging", "pages_manage_metadata"] as const;
+/**
+ * `business_management` es necesario para que `me/accounts` incluya las páginas que pertenecen a un portafolio comercial
+ * (verificado con Meta real en dic. 2026: sin él la lista llega vacía y la conexión vuelve con `no_pages`, aunque la persona
+ * haya autorizado la página).
+ */
+export const FACEBOOK_SCOPES = ["pages_show_list", "pages_messaging", "pages_manage_metadata", "business_management"] as const;
 /** Tope de páginas que se leen de una persona (en bloques de 100). */
 export const FACEBOOK_MAX_PAGES = 200;
 const PAGE_SIZE = 100;
