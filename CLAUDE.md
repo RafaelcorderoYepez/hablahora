@@ -373,7 +373,10 @@ pipeline nuevo.
 - **Conexión propia por sitio** (`channel_connections.mode = 'own'`): cada negocio usa **su propia app de Meta**, así que cada conexión guarda **su**
   App Secret, su token de verificación y su token del usuario del sistema, **cifrados** (AES-256-GCM con `INTEGRATIONS_KEY`, AAD = id de la
   conexión), y tiene una **clave de webhook** de 256 bits en la URL (`/api/webhooks/whatsapp/:clave`). Nunca en logs, respuestas ni `last_error`;
-  solo `GET .../setup` (administradores, sin caché) devuelve la URL y el token de verificación. Se valida contra Meta antes de guardar.
+  solo `GET .../setup` (administradores, sin caché) devuelve la URL y el token de verificación. Se valida contra Meta antes de guardar y **al conectar se suscribe la app a la cuenta**
+  (`POST /{cuenta}/subscribed_apps`): sin eso el webhook queda verificado pero Meta no entrega ningún mensaje (visto con Meta real, dic. 2026).
+- **Para apartar, WhatsApp exige el nombre** (lo hace cumplir el motor; el teléfono lo da el canal y el correo no se pide). `not_offered_that_day`
+  distingue "el local está cerrado" de "ese día no atiende quien hace el servicio" y trae los días en que sí.
 - **La firma se verifica con el secreto de ESA conexión, sobre el cuerpo crudo y ANTES de procesar nada.** La clave de la URL solo elige la
   conexión (función `SECURITY DEFINER` que devuelve ids); clave desconocida, conexión que no está `ok` o firma mala dan la misma respuesta (401 en
   POST, 403 en GET). El pipeline queda **fijado a la conexión**: un cuerpo bien firmado para otro número se ignora (200, nada se atiende).

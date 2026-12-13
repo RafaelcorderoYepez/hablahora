@@ -24,7 +24,7 @@ const ctxA = (phone: string): ConversationContext => ({
   channel: "whatsapp",
 });
 const hold = (phone: string, time = "20:00", partySize = 2) =>
-  svc.holdSlot(ctxA(phone), { serviceId: IDS.cena, date: TUE, time, partySize });
+  svc.holdSlot(ctxA(phone), { customerName: "Cliente", serviceId: IDS.cena, date: TUE, time, partySize });
 
 beforeAll(async () => {
   admin = new pg.Pool({ connectionString: ADMIN_URL });

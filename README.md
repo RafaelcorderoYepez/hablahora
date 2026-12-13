@@ -176,8 +176,9 @@ POST /api/webhooks/whatsapp/<clave> ──► channel_connection_by_webhook_key(
   de WhatsApp; un número, un sitio en el mundo (`account_in_use`, sin decir de quién es).
 - **Conectar** (`WhatsAppConnectionService.connect`): el negocio da el id del número, el id de su cuenta de WhatsApp Business, el token y el
   App Secret. **Se valida contra Meta antes de guardar** (`GET /{número}?fields=display_phone_number,verified_name,quality_rating` con el
-  token, y `GET /{cuenta}/phone_numbers` para comprobar que el número es de esa cuenta). Motivos fijos: `invalid_token` (401, 190, 102),
-  `number_not_found` (100, 10, 200-299), `waba_mismatch`, `unavailable` (red, 429, 5xx), `invalid_input`, `account_in_use`,
+  token, y `GET /{cuenta}/phone_numbers` para comprobar que el número es de esa cuenta). Después **suscribe la app a la cuenta**
+  (`POST /{cuenta}/subscribed_apps`; sin eso Meta verifica el webhook pero no entrega los mensajes) y solo entonces guarda. Motivos fijos: `invalid_token` (401, 190, 102),
+  `number_not_found` (100, 10, 200-299), `waba_mismatch`, `subscribe_failed` (el token no puede suscribir la app), `unavailable` (red, 429, 5xx), `invalid_input`, `account_in_use`,
   `encryption_unavailable`. El texto de Meta nunca se guarda ni se devuelve. Devuelve el camino del webhook y el token de verificación
   (que se pegan en la app de Meta); `readSetup` los vuelve a leer (solo administradores) y `rotateWebhook` cambia la clave y el token.
   Reconectar un sitio con credenciales nuevas conserva su URL y su token de verificación.

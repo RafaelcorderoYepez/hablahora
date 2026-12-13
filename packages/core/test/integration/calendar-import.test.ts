@@ -532,7 +532,7 @@ describe("trigger de booking_resources y carreras", () => {
         [IDS.tenantB, IDS.ana, linkAna, ny(TUE, "14:00"), ny(TUE, "15:00")],
       );
       let settled = false;
-      const hold = svc.holdSlot(ctx("+13055550044"), { serviceId: IDS.corte, date: TUE, time: "14:00", partySize: 1 }).finally(() => {
+      const hold = svc.holdSlot(ctx("+13055550044"), { customerName: "Cliente", serviceId: IDS.corte, date: TUE, time: "14:00", partySize: 1 }).finally(() => {
         settled = true;
       });
       await new Promise((r) => setTimeout(r, 400));
@@ -582,7 +582,7 @@ describe("trigger de booking_resources y carreras", () => {
         "INSERT INTO external_busy (tenant_id, resource_id, link_id, external_event_id, period) VALUES ($1, $2, $3, 'r1', tstzrange($4, $5, '[)'))",
         [IDS.tenantA, IDS.mesa1, l1, ny(day, "20:00"), ny(day, "21:00")],
       );
-      const hold = svc.holdSlot({ tenantId: IDS.tenantA, locationId: IDS.locA, verifiedPhone: "+13055550045", channel: "whatsapp" }, { serviceId: IDS.cena, date: day, time: "20:00", partySize: 2 });
+      const hold = svc.holdSlot({ tenantId: IDS.tenantA, locationId: IDS.locA, verifiedPhone: "+13055550045", channel: "whatsapp" }, { customerName: "Cliente", serviceId: IDS.cena, date: day, time: "20:00", partySize: 2 });
       await new Promise((r) => setTimeout(r, 400));
       await importer.query("COMMIT");
       const r = await hold;

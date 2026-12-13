@@ -62,7 +62,7 @@ async function newBusiness(key: string) {
 const check = (serviceId: string, checkIn: string, checkOut: string, guests = 2, phone = "+56911110000") =>
   svc.checkStayAvailability(ctx(phone), { serviceId, checkIn, checkOut, guests });
 const hold = (serviceId: string, checkIn: string, checkOut: string, guests = 2, phone = "+56911110001", conversationId?: string) =>
-  svc.holdStay(ctx(phone, conversationId), { serviceId, checkIn, checkOut, guests });
+  svc.holdStay(ctx(phone, conversationId), { customerName: "Cliente", serviceId, checkIn, checkOut, guests });
 const q = async (sql: string, params: unknown[] = []) => (await admin.query(sql, params)).rows;
 
 beforeAll(async () => {
@@ -264,7 +264,7 @@ describe("apartar, confirmar y cancelar", () => {
       },
     } as unknown as pg.Pool;
     const flakySvc = new BookingService(flaky, () => now);
-    const r = await flakySvc.holdStay(ctx("+56944440001"), { serviceId: type.Familiar, checkIn: "2026-12-20", checkOut: "2026-12-22", guests: 3 });
+    const r = await flakySvc.holdStay(ctx("+56944440001"), { customerName: "Cliente", serviceId: type.Familiar, checkIn: "2026-12-20", checkOut: "2026-12-22", guests: 3 });
     expect(injected).toBe(1);
     expect(r.ok).toBe(true); // la segunda familiar
     if (r.ok) expect(r.booking.resourceNames).toHaveLength(1);
@@ -485,12 +485,12 @@ describe("aislamiento y modelos", () => {
     const [corte] = await q("SELECT id FROM services WHERE tenant_id = $1 LIMIT 1", [salon.tenantId]);
     const salonCtx: ConversationContext = { tenantId: salon.tenantId, locationId: salon.locationId, verifiedPhone: "+56988880001", channel: "whatsapp" };
     await expect(svc.checkStayAvailability(salonCtx, { serviceId: corte.id, checkIn: "2026-12-10", checkOut: "2026-12-12", guests: 1 })).rejects.toMatchObject({ code: "invalid_input" });
-    await expect(svc.holdStay(salonCtx, { serviceId: corte.id, checkIn: "2026-12-10", checkOut: "2026-12-12", guests: 1 })).rejects.toMatchObject({ code: "invalid_input" });
+    await expect(svc.holdStay(salonCtx, { customerName: "Cliente", serviceId: corte.id, checkIn: "2026-12-10", checkOut: "2026-12-12", guests: 1 })).rejects.toMatchObject({ code: "invalid_input" });
     await expect(
       svc.staffCreateStay({ tenantId: salon.tenantId, locationId: salon.locationId, userId: randomUUID() }, { serviceId: corte.id, checkIn: "2026-12-10", checkOut: "2026-12-12", guests: 1, customer: { name: "X", phone: "+56988880002" } }),
     ).rejects.toMatchObject({ code: "invalid_input" });
     // y a la inversa: el motor de horas no reserva habitaciones
-    await expect(svc.holdSlot(ctx("+56911110001"), { serviceId: type.Doble, date: "2026-12-10", time: "15:00", partySize: 2 })).rejects.toMatchObject({ code: "invalid_input" });
+    await expect(svc.holdSlot(ctx("+56911110001"), { customerName: "Cliente", serviceId: type.Doble, date: "2026-12-10", time: "15:00", partySize: 2 })).rejects.toMatchObject({ code: "invalid_input" });
   });
 
   it("los ids de otro negocio no existen (RLS)", async () => {
@@ -600,7 +600,7 @@ describe("reservar una estadía en otro sitio de la empresa desde la conversaci�
     // el tipo de un sitio no se pide con el sitio equivocado
     await expect(svc.checkStayAvailability(c, { serviceId: norte.doble, checkIn: "2026-12-10", checkOut: "2026-12-12", guests: 2 })).rejects.toMatchObject({ code: "service_not_found" });
 
-    const held = await svc.holdStay(c, { site: NORTE, serviceId: norte.doble, checkIn: "2026-12-10", checkOut: "2026-12-12", guests: 2 });
+    const held = await svc.holdStay(c, { customerName: "Cliente", site: NORTE, serviceId: norte.doble, checkIn: "2026-12-10", checkOut: "2026-12-12", guests: 2 });
     expect(held).toMatchObject({ ok: true, site: { slug: NORTE }, booking: { nights: 2, unitPrice: 70000, totalPrice: 140000, site: { name: "Hotel Norte", slug: NORTE } } });
     if (!held.ok) return;
     expect(await q("SELECT location_id, conversation_id FROM bookings WHERE id = $1", [held.booking.id])).toEqual([
@@ -612,7 +612,7 @@ describe("reservar una estadía en otro sitio de la empresa desde la conversaci�
   it("mover la estadía de B desde la conversación de A la deja en B; cancelar también funciona", async () => {
     const conv = randomUUID();
     const c = ctx("+56955550002", conv);
-    const held = await svc.holdStay(c, { site: NORTE, serviceId: norte.doble, checkIn: "2026-12-10", checkOut: "2026-12-12", guests: 2 });
+    const held = await svc.holdStay(c, { customerName: "Cliente", site: NORTE, serviceId: norte.doble, checkIn: "2026-12-10", checkOut: "2026-12-12", guests: 2 });
     if (!held.ok) throw new Error("no apartó");
     await svc.confirmBooking(c, held.booking.id);
     const moved = await svc.rescheduleStay(c, held.booking.id, { checkIn: "2026-12-14", checkOut: "2026-12-17" });
@@ -627,8 +627,8 @@ describe("reservar una estadía en otro sitio de la empresa desde la conversaci�
 
   it("mis reservas junta las estadías de los dos sitios", async () => {
     const c = ctx("+56955550003", randomUUID());
-    expect((await svc.holdStay(c, { serviceId: type.Doble, checkIn: "2026-12-20", checkOut: "2026-12-21", guests: 2 })).ok).toBe(true);
-    expect((await svc.holdStay(c, { site: NORTE, serviceId: norte.doble, checkIn: "2026-12-22", checkOut: "2026-12-23", guests: 2 })).ok).toBe(true);
+    expect((await svc.holdStay(c, { customerName: "Cliente", serviceId: type.Doble, checkIn: "2026-12-20", checkOut: "2026-12-21", guests: 2 })).ok).toBe(true);
+    expect((await svc.holdStay(c, { customerName: "Cliente", site: NORTE, serviceId: norte.doble, checkIn: "2026-12-22", checkOut: "2026-12-23", guests: 2 })).ok).toBe(true);
     const mine = await svc.listMyBookings(c);
     expect(mine.map((m) => m.site.slug)).toEqual([expect.any(String), NORTE]);
     expect(mine[0].site.slug).not.toBe(NORTE);
@@ -636,7 +636,7 @@ describe("reservar una estadía en otro sitio de la empresa desde la conversaci�
 
   it("otro cliente no puede confirmar, cancelar ni mover la estadía de B", async () => {
     const c = ctx("+56955550004", randomUUID());
-    const held = await svc.holdStay(c, { site: NORTE, serviceId: norte.doble, checkIn: "2026-12-10", checkOut: "2026-12-12", guests: 2 });
+    const held = await svc.holdStay(c, { customerName: "Cliente", site: NORTE, serviceId: norte.doble, checkIn: "2026-12-10", checkOut: "2026-12-12", guests: 2 });
     if (!held.ok) throw new Error("no apartó");
     await svc.confirmBooking(c, held.booking.id);
     const other = ctx("+56955559999", randomUUID());
@@ -650,11 +650,11 @@ describe("reservar una estadía en otro sitio de la empresa desde la conversaci�
     const conv = randomUUID();
     const c = ctx("+56955550005", conv);
     for (let i = 0; i < 2; i++) {
-      expect((await svc.holdStay(c, { serviceId: type.Doble, checkIn: `2026-12-${10 + i * 3}`, checkOut: `2026-12-${11 + i * 3}`, guests: 2 })).ok).toBe(true);
-      expect((await svc.holdStay(c, { site: NORTE, serviceId: norte.doble, checkIn: `2026-12-${10 + i * 3}`, checkOut: `2026-12-${11 + i * 3}`, guests: 2 })).ok).toBe(true);
+      expect((await svc.holdStay(c, { customerName: "Cliente", serviceId: type.Doble, checkIn: `2026-12-${10 + i * 3}`, checkOut: `2026-12-${11 + i * 3}`, guests: 2 })).ok).toBe(true);
+      expect((await svc.holdStay(c, { customerName: "Cliente", site: NORTE, serviceId: norte.doble, checkIn: `2026-12-${10 + i * 3}`, checkOut: `2026-12-${11 + i * 3}`, guests: 2 })).ok).toBe(true);
     }
-    expect(await svc.holdStay(c, { site: NORTE, serviceId: norte.doble, checkIn: "2026-12-25", checkOut: "2026-12-26", guests: 2 })).toMatchObject({ ok: false, reason: "too_many_holds" });
-    expect(await svc.holdStay(c, { serviceId: type.Doble, checkIn: "2026-12-25", checkOut: "2026-12-26", guests: 2 })).toMatchObject({ ok: false, reason: "too_many_holds" });
+    expect(await svc.holdStay(c, { customerName: "Cliente", site: NORTE, serviceId: norte.doble, checkIn: "2026-12-25", checkOut: "2026-12-26", guests: 2 })).toMatchObject({ ok: false, reason: "too_many_holds" });
+    expect(await svc.holdStay(c, { customerName: "Cliente", serviceId: type.Doble, checkIn: "2026-12-25", checkOut: "2026-12-26", guests: 2 })).toMatchObject({ ok: false, reason: "too_many_holds" });
   });
 
   it("clave de otra empresa o de un sitio con el chat apagado: site_not_found igual", async () => {
@@ -665,7 +665,7 @@ describe("reservar una estadía en otro sitio de la empresa desde la conversaci�
     try {
       for (const site of [NORTE, other.web_chat_slug, "no-existe"]) {
         const err = await svc
-          .holdStay(c, { site, serviceId: norte.doble, checkIn: "2026-12-10", checkOut: "2026-12-12", guests: 2 })
+          .holdStay(c, { customerName: "Cliente", site, serviceId: norte.doble, checkIn: "2026-12-10", checkOut: "2026-12-12", guests: 2 })
           .then(() => null, (e) => e);
         expect(err).toBeInstanceOf(BookingError);
         expect(err.code).toBe("site_not_found");

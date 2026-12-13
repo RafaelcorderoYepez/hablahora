@@ -92,17 +92,17 @@ describe("un profesional en dos sitios", () => {
   });
 
   it("una reserva en un sitio ocupa esa hora en el otro", async () => {
-    const held = await svc.holdSlot(ctx(IDS.locB, "+1001"), { serviceId: IDS.corte, date: TUE, time: "14:00", partySize: 1 });
+    const held = await svc.holdSlot(ctx(IDS.locB, "+1001"), { customerName: "Cliente", serviceId: IDS.corte, date: TUE, time: "14:00", partySize: 1 });
     expect(held.ok).toBe(true);
 
     expect(await times(locB2, corteB2)).not.toContain("14:00");
-    const other = await svc.holdSlot(ctx(locB2, "+1002"), { serviceId: corteB2, date: TUE, time: "14:00", partySize: 1 });
+    const other = await svc.holdSlot(ctx(locB2, "+1002"), { customerName: "Cliente", serviceId: corteB2, date: TUE, time: "14:00", partySize: 1 });
     expect(other.ok).toBe(false);
     if (!other.ok) expect(other.reason).toBe("slot_unavailable");
   });
 
   it("el equipo tampoco puede encimarla, ni marcándola fuera de horario", async () => {
-    await svc.holdSlot(ctx(IDS.locB, "+1001"), { serviceId: IDS.corte, date: TUE, time: "14:00", partySize: 1 });
+    await svc.holdSlot(ctx(IDS.locB, "+1001"), { customerName: "Cliente", serviceId: IDS.corte, date: TUE, time: "14:00", partySize: 1 });
     const input = { serviceId: corteB2, date: TUE, time: "14:00", staffId: IDS.ana, customer: { name: "Luz", phone: "+13055559999" } };
     const inHours = await svc.staffCreateBooking(staff(locB2), input);
     expect(inHours).toEqual({ ok: false, reason: "slot_unavailable" });
@@ -111,9 +111,9 @@ describe("un profesional en dos sitios", () => {
   });
 
   it("un apartado vencido en otro sitio no bloquea", async () => {
-    await svc.holdSlot(ctx(IDS.locB, "+1001"), { serviceId: IDS.corte, date: TUE, time: "14:00", partySize: 1 });
+    await svc.holdSlot(ctx(IDS.locB, "+1001"), { customerName: "Cliente", serviceId: IDS.corte, date: TUE, time: "14:00", partySize: 1 });
     now = new Date(now.getTime() + 10 * 60_000); // el hold dura 5 min
-    const held = await svc.holdSlot(ctx(locB2, "+1002"), { serviceId: corteB2, date: TUE, time: "14:00", partySize: 1 });
+    const held = await svc.holdSlot(ctx(locB2, "+1002"), { customerName: "Cliente", serviceId: corteB2, date: TUE, time: "14:00", partySize: 1 });
     expect(held.ok).toBe(true);
   });
 
@@ -187,7 +187,7 @@ describe("reservar en otro sitio desde la conversación de este", () => {
   it("aparta y confirma en el otro sitio (profesionales): la reserva queda en B con la conversación de A", async () => {
     const convId = randomUUID();
     const c = conv(IDS.locB, "+1101", convId);
-    const held = await svc.holdSlot(c, { site: CORAL, serviceId: corteB2, date: TUE, time: "13:00", partySize: 1 });
+    const held = await svc.holdSlot(c, { customerName: "Cliente", site: CORAL, serviceId: corteB2, date: TUE, time: "13:00", partySize: 1 });
     expect(held.ok).toBe(true);
     if (!held.ok) return;
     expect(held.site).toMatchObject({ id: locB2, slug: CORAL });
@@ -204,7 +204,7 @@ describe("reservar en otro sitio desde la conversación de este", () => {
     const c: ConversationContext = { tenantId: IDS.tenantA, locationId: IDS.locA, verifiedPhone: "+1201", channel: "whatsapp", conversationId: convId };
     const services = await svc.listServices(c, "trattoria-norte");
     expect(services.map((s) => s.id)).toEqual([cenaN]);
-    const held = await svc.holdSlot(c, { site: "trattoria-norte", serviceId: cenaN, date: TUE, time: "19:00", partySize: 3 });
+    const held = await svc.holdSlot(c, { customerName: "Cliente", site: "trattoria-norte", serviceId: cenaN, date: TUE, time: "19:00", partySize: 3 });
     expect(held.ok).toBe(true);
     if (!held.ok) return;
     expect(held.site).toMatchObject({ id: locA2, publicName: "Trattoria Norte", address: "Calle Norte 1" });
@@ -247,9 +247,9 @@ describe("reservar en otro sitio desde la conversación de este", () => {
     for (const site of [...keys, 123 as unknown as string, {} as unknown as string]) {
       await fail(svc.listServices(c, site));
       await fail(svc.checkAvailability(c, { site, serviceId: corteB2, date: TUE, partySize: 1 }));
-      await fail(svc.holdSlot(c, { site, serviceId: corteB2, date: TUE, time: "13:00", partySize: 1 }));
+      await fail(svc.holdSlot(c, { customerName: "Cliente", site, serviceId: corteB2, date: TUE, time: "13:00", partySize: 1 }));
       await fail(svc.checkStayAvailability(c, { site, serviceId: corteB2, checkIn: "2026-12-01", checkOut: "2026-12-02", guests: 1 }));
-      await fail(svc.holdStay(c, { site, serviceId: corteB2, checkIn: "2026-12-01", checkOut: "2026-12-02", guests: 1 }));
+      await fail(svc.holdStay(c, { customerName: "Cliente", site, serviceId: corteB2, checkIn: "2026-12-01", checkOut: "2026-12-02", guests: 1 }));
     }
     expect(messages.size).toBe(1);
     expect(await rows("SELECT count(*)::int AS n FROM locations WHERE tenant_id = $1", [IDS.tenantB])).toEqual([{ n: 3 }]);
@@ -257,20 +257,20 @@ describe("reservar en otro sitio desde la conversación de este", () => {
   });
 
   it("el profesional compartido no se puede reservar dos veces, ni desde A hacia B ni directo en A", async () => {
-    const first = await svc.holdSlot(conv(IDS.locB, "+1101"), { site: CORAL, serviceId: corteB2, date: TUE, time: "14:00", partySize: 1 });
+    const first = await svc.holdSlot(conv(IDS.locB, "+1101"), { customerName: "Cliente", site: CORAL, serviceId: corteB2, date: TUE, time: "14:00", partySize: 1 });
     expect(first.ok).toBe(true);
-    const direct = await svc.holdSlot(conv(IDS.locB, "+1102"), { serviceId: IDS.corte, date: TUE, time: "14:00", partySize: 1 });
+    const direct = await svc.holdSlot(conv(IDS.locB, "+1102"), { customerName: "Cliente", serviceId: IDS.corte, date: TUE, time: "14:00", partySize: 1 });
     expect(direct).toMatchObject({ ok: false, reason: "slot_unavailable" });
 
-    const second = await svc.holdSlot(conv(IDS.locB, "+1103"), { serviceId: IDS.corte, date: TUE, time: "15:00", partySize: 1 });
+    const second = await svc.holdSlot(conv(IDS.locB, "+1103"), { customerName: "Cliente", serviceId: IDS.corte, date: TUE, time: "15:00", partySize: 1 });
     expect(second.ok).toBe(true);
-    const cross = await svc.holdSlot(conv(IDS.locB, "+1104"), { site: CORAL, serviceId: corteB2, date: TUE, time: "15:00", partySize: 1 });
+    const cross = await svc.holdSlot(conv(IDS.locB, "+1104"), { customerName: "Cliente", site: CORAL, serviceId: corteB2, date: TUE, time: "15:00", partySize: 1 });
     expect(cross).toMatchObject({ ok: false, reason: "slot_unavailable" });
   });
 
   it("mover desde la conversación de A una reserva de B la deja en B", async () => {
     const c = conv(IDS.locB, "+1101");
-    const held = await svc.holdSlot(c, { site: CORAL, serviceId: corteB2, date: TUE, time: "13:00", partySize: 1 });
+    const held = await svc.holdSlot(c, { customerName: "Cliente", site: CORAL, serviceId: corteB2, date: TUE, time: "13:00", partySize: 1 });
     if (!held.ok) throw new Error("no apartó");
     await svc.confirmBooking(c, held.booking.id);
     const moved = await svc.rescheduleBooking(c, held.booking.id, { date: TUE, time: "14:00" });
@@ -286,18 +286,18 @@ describe("reservar en otro sitio desde la conversación de este", () => {
 
   it("cancelar desde A una reserva de B", async () => {
     const c = conv(IDS.locB, "+1101");
-    const held = await svc.holdSlot(c, { site: CORAL, serviceId: corteB2, date: TUE, time: "13:00", partySize: 1 });
+    const held = await svc.holdSlot(c, { customerName: "Cliente", site: CORAL, serviceId: corteB2, date: TUE, time: "13:00", partySize: 1 });
     if (!held.ok) throw new Error("no apartó");
     await svc.confirmBooking(c, held.booking.id);
     expect(await svc.cancelBooking(c, held.booking.id)).toMatchObject({ ok: true, booking: { status: "cancelled", site: { slug: CORAL } } });
     // el horario queda libre para todos
-    expect((await svc.holdSlot(conv(IDS.locB, "+1102"), { site: CORAL, serviceId: corteB2, date: TUE, time: "13:00", partySize: 1 })).ok).toBe(true);
+    expect((await svc.holdSlot(conv(IDS.locB, "+1102"), { customerName: "Cliente", site: CORAL, serviceId: corteB2, date: TUE, time: "13:00", partySize: 1 })).ok).toBe(true);
   });
 
   it("mis reservas muestra las de todos los sitios, cada una con su sitio", async () => {
     const c = conv(IDS.locB, "+1101");
-    const a = await svc.holdSlot(c, { serviceId: IDS.corte, date: TUE, time: "10:00", partySize: 1 });
-    const b = await svc.holdSlot(c, { site: CORAL, serviceId: corteB2, date: TUE, time: "13:00", partySize: 1 });
+    const a = await svc.holdSlot(c, { customerName: "Cliente", serviceId: IDS.corte, date: TUE, time: "10:00", partySize: 1 });
+    const b = await svc.holdSlot(c, { customerName: "Cliente", site: CORAL, serviceId: corteB2, date: TUE, time: "13:00", partySize: 1 });
     expect(a.ok && b.ok).toBe(true);
     for (const cc of [c, conv(locB2, "+1101")]) {
       const mine = await svc.listMyBookings(cc);
@@ -311,8 +311,8 @@ describe("reservar en otro sitio desde la conversación de este", () => {
 
   it("no se puede confirmar, cancelar ni mover la reserva de otro cliente, en ningún sitio", async () => {
     const mine = conv(IDS.locB, "+1101");
-    const atA = await svc.holdSlot(mine, { serviceId: IDS.corte, date: TUE, time: "10:00", partySize: 1 });
-    const atB = await svc.holdSlot(mine, { site: CORAL, serviceId: corteB2, date: TUE, time: "13:00", partySize: 1 });
+    const atA = await svc.holdSlot(mine, { customerName: "Cliente", serviceId: IDS.corte, date: TUE, time: "10:00", partySize: 1 });
+    const atB = await svc.holdSlot(mine, { customerName: "Cliente", site: CORAL, serviceId: corteB2, date: TUE, time: "13:00", partySize: 1 });
     if (!atA.ok || !atB.ok) throw new Error("no apartó");
     await svc.confirmBooking(mine, atB.booking.id);
     for (const other of [conv(IDS.locB, "+1555"), conv(locB2, "+1555")]) {
@@ -336,12 +336,12 @@ describe("reservar en otro sitio desde la conversación de este", () => {
       [CORAL, corteB2, "13:00"],
     ] as const;
     for (const [site, serviceId, time] of times) {
-      expect((await svc.holdSlot(c, { site, serviceId, date: TUE, time, partySize: 1 })).ok).toBe(true);
+      expect((await svc.holdSlot(c, { customerName: "Cliente", site, serviceId, date: TUE, time, partySize: 1 })).ok).toBe(true);
     }
-    expect(await svc.holdSlot(c, { site: CORAL, serviceId: corteB2, date: TUE, time: "15:00", partySize: 1 })).toMatchObject({ ok: false, reason: "too_many_holds", site: { slug: CORAL } });
-    expect(await svc.holdSlot(c, { serviceId: IDS.corte, date: TUE, time: "11:00", partySize: 1 })).toMatchObject({ ok: false, reason: "too_many_holds" });
+    expect(await svc.holdSlot(c, { customerName: "Cliente", site: CORAL, serviceId: corteB2, date: TUE, time: "15:00", partySize: 1 })).toMatchObject({ ok: false, reason: "too_many_holds", site: { slug: CORAL } });
+    expect(await svc.holdSlot(c, { customerName: "Cliente", serviceId: IDS.corte, date: TUE, time: "11:00", partySize: 1 })).toMatchObject({ ok: false, reason: "too_many_holds" });
     // otra conversación del mismo cliente tiene su propio tope
-    expect((await svc.holdSlot(conv(IDS.locB, "+1101"), { serviceId: IDS.corte, date: TUE, time: "11:00", partySize: 1 })).ok).toBe(true);
+    expect((await svc.holdSlot(conv(IDS.locB, "+1101"), { customerName: "Cliente", serviceId: IDS.corte, date: TUE, time: "11:00", partySize: 1 })).ok).toBe(true);
   });
 
   it("apartados simultáneos en dos sitios sobre la misma profesional: sin interbloqueo ni doble reserva", async () => {
@@ -349,10 +349,10 @@ describe("reservar en otro sitio desde la conversación de este", () => {
     for (let round = 0; round < 6; round++) {
       const time = `${String(13 + round).padStart(2, "0")}:00`;
       const results = await Promise.all([
-        svc.holdSlot(conv(IDS.locB, `+1${600 + round}1`), { serviceId: IDS.corte, date: TUE, time, partySize: 1 }),
-        svc.holdSlot(conv(IDS.locB, `+1${600 + round}2`), { site: CORAL, serviceId: corteB2, date: TUE, time, partySize: 1 }),
-        svc.holdSlot(conv(locB2, `+1${600 + round}3`), { serviceId: corteB2, date: TUE, time, partySize: 1 }),
-        svc.holdSlot(conv(locB2, `+1${600 + round}4`), { site: "salon-demo", serviceId: IDS.corte, date: TUE, time, partySize: 1 }),
+        svc.holdSlot(conv(IDS.locB, `+1${600 + round}1`), { customerName: "Cliente", serviceId: IDS.corte, date: TUE, time, partySize: 1 }),
+        svc.holdSlot(conv(IDS.locB, `+1${600 + round}2`), { customerName: "Cliente", site: CORAL, serviceId: corteB2, date: TUE, time, partySize: 1 }),
+        svc.holdSlot(conv(locB2, `+1${600 + round}3`), { customerName: "Cliente", serviceId: corteB2, date: TUE, time, partySize: 1 }),
+        svc.holdSlot(conv(locB2, `+1${600 + round}4`), { customerName: "Cliente", site: "salon-demo", serviceId: IDS.corte, date: TUE, time, partySize: 1 }),
       ]);
       // nunca dos ganadores; con dos inserciones que se pisan Postgres puede abortar a ambas (interbloqueo
       // o choque simultáneo): el cliente recibe slot_taken y reintenta, sin excepciones

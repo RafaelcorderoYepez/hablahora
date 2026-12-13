@@ -546,7 +546,7 @@ ${clean(s.companyInstructionsEn)}`);
         : contact;
     }
     return conv.customerProfileName
-      ? `El nombre de perfil de WhatsApp del cliente es "${conv.customerProfileName}"; confírmalo antes de usarlo para una reserva.`
+      ? `El nombre de perfil de WhatsApp del cliente es "${conv.customerProfileName}"; confírmalo antes de usarlo para una reserva y pásalo como customer_name al apartar.`
       : "No conoces el nombre del cliente; pídelo antes de apartar una reserva.";
   }
 }
