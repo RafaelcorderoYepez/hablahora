@@ -290,12 +290,14 @@ export const Metrics = z.object({
   /** reservas que empiezan en el período; `booked` = todas menos las canceladas */
   totals: StatusCounts.extend({ booked: z.number().int() }),
   days: z.array(StatusCounts.extend({ date: LocalDate })),
-  /** reservas no canceladas por origen (web, whatsapp, staff) */
+  /** reservas no canceladas HECHAS en el período, por origen (web, whatsapp, instagram, messenger, staff) */
   bySource: z.array(z.object({ source: z.string(), count: z.number().int() })),
   topServices: z.array(z.object({ id: Id, name: z.string(), count: z.number().int() })),
   chat: z.object({
     /** conversaciones con algún mensaje del cliente, empezadas en el período */
     conversations: z.number().int(),
+    /** las mismas conversaciones, por canal */
+    byChannel: z.array(z.object({ channel: z.string(), count: z.number().int() })),
     withBooking: z.number().int(),
     handedOff: z.number().int(),
     /** mediana de lo que tardó el equipo en responder tras el paso a humano */

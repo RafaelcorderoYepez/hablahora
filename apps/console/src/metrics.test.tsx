@@ -44,7 +44,7 @@ function metrics(url: URL) {
       { source: "staff", count: 12 },
     ],
     topServices: [{ id: "00000000-0000-4000-8000-000000000201", name: "Corte de mujer", count: 22 }],
-    chat: { conversations: 50, withBooking: 28, handedOff: 4, medianTeamReplyMin: 75 },
+    chat: { byChannel: [{ channel: "whatsapp", count: 31 }, { channel: "web", count: 19 }], conversations: 50, withBooking: 28, handedOff: 4, medianTeamReplyMin: 75 },
     occupancy: [
       { staffId: "00000000-0000-4000-8000-000000000101", name: "Valeria", bookedMin: 5400, availableMin: 18000, ratio: 0.3 },
       { staffId: "00000000-0000-4000-8000-000000000103", name: "Diego", bookedMin: 0, availableMin: 0, ratio: null },
@@ -84,6 +84,9 @@ describe("métricas", () => {
     expect(screen.getByText("8 %")).toBeTruthy(); // 3 no vinieron de 40
     expect(screen.getByText("56 %")).toBeTruthy(); // 28 de 50 conversaciones
     expect(screen.getByText("1 h 15 min")).toBeTruthy();
+    const channels = screen.getByRole("heading", { name: "Chats por canal" }).closest("section")!;
+    expect(within(channels).getByText("WhatsApp")).toBeTruthy();
+    expect(within(channels).getByText("31")).toBeTruthy();
     const sources = screen.getByRole("heading", { name: "Por origen" }).closest("section")!;
     expect(within(sources).getByText("Chat web")).toBeTruthy();
     expect(within(sources).getByText("28")).toBeTruthy();
