@@ -116,13 +116,20 @@ describe("métricas", () => {
     // fuera del período: no cuenta
     await conversation({ createdAt: at("2026-10-20", "10:00") });
 
+    // "por origen" mira el día en que se hizo la reserva (la base usa su reloj, no el del test): se hicieron dos días antes
+    // de la cita, así que en el período de la cita no aparecen y en el día en que se hicieron, sí
+    await admin.query("UPDATE bookings SET created_at = $1", [at("2026-10-12", "12:00")]);
+
     const b = browser(server.app);
     await b.signIn(AURORA_USERS.camila.email, DEV_PASSWORD); // el staff también las ve
     const m = Metrics.parse((await b.get(`/api/merchant/metrics?from=${WED}&to=${WED}`)).json());
 
     expect(m.totals).toEqual({ pending: 0, confirmed: 3, completed: 0, noShow: 1, cancelled: 1, booked: 4 });
     expect(m.days).toEqual([{ date: WED, pending: 0, confirmed: 3, completed: 0, noShow: 1, cancelled: 1 }]);
-    expect(m.bySource).toEqual([
+    expect(m.bySource).toEqual([]);
+    const made = Metrics.parse((await b.get("/api/merchant/metrics?from=2026-10-12&to=2026-10-12")).json());
+    expect(made.totals.booked).toBe(0); // las citas son el miércoles
+    expect(made.bySource).toEqual([
       { source: "staff", count: 3 },
       { source: "whatsapp", count: 1 },
     ]);
@@ -131,7 +138,7 @@ describe("métricas", () => {
       ["Color", 1],
       ["Manicure", 1],
     ]);
-    expect(m.chat).toEqual({ conversations: 3, withBooking: 1, handedOff: 1, medianTeamReplyMin: 4 });
+    expect(m.chat).toEqual({ byChannel: [{ channel: "web", count: 3 }], conversations: 3, withBooking: 1, handedOff: 1, medianTeamReplyMin: 4 });
     expect(m.occupancy).toEqual([
       // corte 60 + color 120 (la limpieza del color no cuenta)
       { staffId: P.valeria, name: "Valeria", bookedMin: 180, availableMin: 600, ratio: 0.3 },
@@ -146,7 +153,7 @@ describe("métricas", () => {
     await b.signIn(AURORA_USERS.valeria.email, DEV_PASSWORD);
     const m = Metrics.parse((await b.get("/api/merchant/metrics?from=2026-10-01&to=2026-10-07")).json());
     expect(m.days.map((d) => d.date)).toEqual(["2026-10-01", "2026-10-02", "2026-10-03", "2026-10-04", "2026-10-05", "2026-10-06", "2026-10-07"]);
-    expect(m.chat).toEqual({ conversations: 0, withBooking: 0, handedOff: 0, medianTeamReplyMin: null });
+    expect(m.chat).toEqual({ byChannel: [], conversations: 0, withBooking: 0, handedOff: 0, medianTeamReplyMin: null });
     // Valeria trabaja martes a sábado 9–19: 5 días × 600 min
     expect(m.occupancy[0]).toMatchObject({ name: "Valeria", availableMin: 3000, bookedMin: 0, ratio: 0 });
     expect((await b.get("/api/merchant/metrics?from=2026-01-01&to=2026-10-07")).statusCode).toBe(400);

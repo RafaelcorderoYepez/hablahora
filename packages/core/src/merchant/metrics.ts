@@ -9,7 +9,7 @@ import { nextLocalDay, currentLocation, startOfLocalDay } from "./common.js";
 
 /**
  * Métricas del negocio entre dos fechas locales (inclusive): reservas por día
- * y estado, por origen, servicios más pedidos, el chat (conversaciones, cuántas
+ * y estado (por fecha de la cita), por origen y chats por canal (por el día en que se hicieron), servicios más pedidos, el chat (conversaciones, cuántas
  * terminaron en reserva, cuántas pasaron al equipo y cuánto tardó en responder)
  * y ocupación de cada profesional. Sin costos del modelo (son de la plataforma).
  *
@@ -45,9 +45,10 @@ export async function getMetrics(tx: Tx, q: MetricsQuery): Promise<Metrics> {
     totals[key] += r.n;
   }
 
+  // por el día en que se HIZO la reserva, no el de la cita: así se ve qué canal trae reservas, también las futuras
   const bySource = await tx.query(
     `SELECT b.source, count(*)::int AS n FROM bookings b
-      WHERE b.location_id = $1 AND b.starts_at >= $2 AND b.starts_at < $3 AND b.status NOT IN ('hold', 'expired', 'cancelled')
+      WHERE b.location_id = $1 AND b.created_at >= $2 AND b.created_at < $3 AND b.status NOT IN ('hold', 'expired', 'cancelled')
       GROUP BY 1 ORDER BY 2 DESC`,
     [loc.id, from, to],
   );
@@ -80,6 +81,14 @@ export async function getMetrics(tx: Tx, q: MetricsQuery): Promise<Metrics> {
   );
   const c = chat.rows[0];
 
+  const byChannel = await tx.query(
+    `SELECT c.channel, count(*)::int AS n FROM conversations c
+      WHERE c.location_id = $1 AND c.created_at >= $2 AND c.created_at < $3
+        AND EXISTS (SELECT 1 FROM conversation_messages m WHERE m.conversation_id = c.id AND m.author = 'customer')
+      GROUP BY 1 ORDER BY 2 DESC, 1`,
+    [loc.id, from, to],
+  );
+
   return {
     from: q.from,
     to: q.to,
@@ -88,6 +97,7 @@ export async function getMetrics(tx: Tx, q: MetricsQuery): Promise<Metrics> {
     bySource: bySource.rows.map((r) => ({ source: r.source, count: r.n })),
     topServices: services.rows.map((r) => ({ id: r.id, name: r.name, count: r.n })),
     chat: {
+      byChannel: byChannel.rows.map((r) => ({ channel: r.channel, count: r.n })),
       conversations: c.total,
       withBooking: c.with_booking,
       handedOff: c.handed_off,

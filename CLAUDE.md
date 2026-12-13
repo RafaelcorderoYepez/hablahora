@@ -180,7 +180,7 @@ Archivos estáticos: `@fastify/static`. Pruebas de punta a punta: Playwright (`e
   el negocio no lo ve; solo de añadir: `app_user` no puede modificarlo ni borrarlo, migración 0024). Los cambios de usuarios de la organización (invitar, rol, quitar, renombrar)
   se bloquean en los hooks de Better Auth según `tenants.status`, que `auth_user` lee con la función
   `organization_status()`; aceptar una invitación solo se bloquea si el negocio está dado de baja.
-- Métricas (`core/src/merchant/metrics.ts`): reservas por fecha de la cita; ocupación = minutos de
+- Métricas (`core/src/merchant/metrics.ts`): reservas por fecha de la cita (por origen y chats por canal, por el día en que se hicieron); ocupación = minutos de
   atención reservados sobre minutos de horario (con `dayWindows`). Recharts con `react-is` forzado a la
   versión de React (`overrides` en el `package.json` raíz). Horas y fechas siempre en hora local del negocio.
 - Cada cambio de esquema es una migración nueva en `packages/db/migrations/`

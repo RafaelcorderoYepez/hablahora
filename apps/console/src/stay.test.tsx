@@ -512,7 +512,7 @@ describe("inicio, reservas y métricas de un hotel", () => {
         days: [],
         bySource: [],
         topServices: [{ id: TYPE, name: "Doble", count: 3 }],
-        chat: { conversations: 0, withBooking: 0, handedOff: 0, medianTeamReplyMin: null },
+        chat: { byChannel: [], conversations: 0, withBooking: 0, handedOff: 0, medianTeamReplyMin: null },
         occupancy: [
           { staffId: R1, name: "Hab 101", bookedMin: 3 * 1440, availableMin: 30 * 1440, ratio: 0.1 },
           { staffId: R2, name: "Hab 102", bookedMin: 15 * 1440, availableMin: 30 * 1440, ratio: 0.5 },

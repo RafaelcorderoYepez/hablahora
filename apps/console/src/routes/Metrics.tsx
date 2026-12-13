@@ -126,7 +126,10 @@ function Dashboard({ data }: { data: Metrics }) {
             />
           </dl>
         </Card>
-        <Card title={m.bySource}>
+        <Card title={m.byChannel} hint={m.byChannelHint}>
+          <Bars rows={chat.byChannel.map((c) => ({ key: c.channel, label: m.source[c.channel] ?? c.channel, value: c.count }))} empty={m.none} />
+        </Card>
+        <Card title={m.bySource} hint={m.bySourceHint}>
           <Bars rows={data.bySource.map((s) => ({ key: s.source, label: m.source[s.source] ?? s.source, value: s.count }))} empty={m.none} />
         </Card>
         <Card title={stay ? t.stay.metrics.topServices : m.topServices}>
