@@ -194,6 +194,10 @@ const llm = async (params, opts) => {
     if (use.name === "check_availability" && data.options.length) {
       return call("hold_slot", { service_id: use.input.service_id, date, time: data.options[0].time, party_size: 4 });
     }
+    // por WhatsApp no hay save_customer_contact: el motor pide el nombre y va en el apartado
+    if (use.name === "hold_slot" && data.reason === "customer_contact_required" && data.missing?.join() === "name") {
+      return call("hold_slot", { ...use.input, customer_name: "Rosa Pérez" });
+    }
     if (use.name === "hold_slot" && data.held) return call("confirm_booking", { booking_id: data.booking_id });
     if (use.name === "confirm_booking" && data.confirmed) return text("Listo, tu mesa para 4 quedó confirmada.");
     return text("No pude reservar la mesa.");

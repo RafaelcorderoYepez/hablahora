@@ -1447,7 +1447,7 @@ test.describe.serial("WhatsApp por sitio", () => {
     const params = tpl.template!.components![0].parameters.map((p) => p.text);
     expect(tpl.template!.components![0].type).toBe("body");
     expect(params).toHaveLength(5);
-    expect(params[0]).toBe("cliente"); // sin nombre guardado (WhatsApp solo trae el teléfono): el texto de respaldo, nunca el teléfono
+    expect(params[0]).toBe("Rosa"); // el primer nombre con que se apartó (sin nombre el motor no aparta), nunca el teléfono
     expect(params[1]).toBe("Mesa cena");
     expect(params[2]).toMatch(/^\p{L}+ \d{1,2} de \p{L}+$/u); // "miércoles 4 de noviembre"
     expect(params[3]).toMatch(/^\d{2}:\d{2}$/);
