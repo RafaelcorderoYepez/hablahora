@@ -460,6 +460,7 @@ export class BookingService {
         timezone: loaded.query.timezone,
         slots: result.slots.map((s) => offer(s, loaded)),
         reason: result.reason,
+        workingDays: result.workingDays,
       };
     });
   }
@@ -480,9 +481,9 @@ export class BookingService {
       if (!customerId) {
         return { ok: false, reason: "customer_contact_required", alternatives: [], missing: ["name", "phone", "email"], site };
       }
-      // en la web se reserva con nombre, teléfono y email; en Instagram y Messenger, con nombre y teléfono o email
-      // (en WhatsApp el teléfono lo da el canal)
-      if (capturesContact(ctx.channel)) {
+      // en la web se reserva con nombre, teléfono y email; en Instagram y Messenger, con nombre y teléfono o email;
+      // en WhatsApp el teléfono lo da el canal y falta, a lo más, el nombre (llega en `customerName`)
+      if (needsContact(ctx.channel)) {
         const missing = await missingContact(tx, customerId, ctx.channel);
         if (missing.length) return { ok: false, reason: "customer_contact_required", alternatives: [], missing, site };
       }
@@ -1070,7 +1071,7 @@ export class BookingService {
       if (!customerId) {
         return { ok: false, reason: "customer_contact_required", alternatives: [], missing: ["name", "phone", "email"], site };
       }
-      if (capturesContact(ctx.channel)) {
+      if (needsContact(ctx.channel)) {
         const missing = await missingContact(tx, customerId, ctx.channel);
         if (missing.length) return { ok: false, reason: "customer_contact_required", alternatives: [], missing, site };
       }
@@ -1773,13 +1774,17 @@ export async function ownedCustomerIds(tx: Tx, ctx: ConversationContext): Promis
 /**
  * Lo que falta para reservar. Web: nombre, teléfono y email. Instagram y Messenger: nombre y, de teléfono o email,
  * basta uno (el cliente no trae teléfono y pedirle todo ahí espanta; los avisos por correo solo salen si dejó correo).
+ * WhatsApp: solo el nombre (el teléfono ya está probado por el canal).
  * Sin ninguno de los dos devuelve ambos: el agente pide "teléfono o email".
  */
+const needsContact = (channel: ConversationContext["channel"]) => capturesContact(channel) || channel === "whatsapp";
+
 async function missingContact(tx: Tx, customerId: string, channel: ConversationContext["channel"] = "web"): Promise<ContactField[]> {
   const { rows } = await tx.query("SELECT name, phone_e164, email FROM customers WHERE id = $1", [customerId]);
   const c = rows[0] ?? {};
   const missing: ContactField[] = [];
   if (!c.name) missing.push("name");
+  if (channel === "whatsapp") return missing;
   if (channel === "web") {
     if (!c.phone_e164) missing.push("phone");
     if (!c.email) missing.push("email");

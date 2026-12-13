@@ -579,7 +579,7 @@ export async function handleBookingTool(
         const where = multi ? { site: siteOut(r.site) } : {};
         return r.slots.length
           ? { ...where, date: input.date, options: r.slots.map((s) => ({ date: s.date, time: s.time, with: s.resourceName })) }
-          : { ...where, date: input.date, options: [], reason: r.reason };
+          : { ...where, date: input.date, options: [], reason: r.reason, ...(r.workingDays ? notOffered(r.workingDays) : {}) };
       }
       case "hold_slot": {
         const r = await service.holdSlot(ctx, {
@@ -790,6 +790,16 @@ const PRICE_FILTERS_IGNORED_NOTE = "Este negocio no muestra precios en línea: l
 const NO_VEHICLES_NOTE = "No hay unidades disponibles que cumplan esos filtros. Díselo al cliente y, si quiere, ofrece ajustar los filtros o pasar con un asesor; no inventes alternativas.";
 
 /** Texto libre de una unidad para el modelo: una línea, sin controles, acotado. */
+const WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+
+/** El local abre ese día pero nadie hace el servicio: se le dice al modelo para que no diga que está cerrado. */
+function notOffered(days: number[]) {
+  return {
+    working_days: days.map((d) => WEEKDAYS[d - 1]),
+    note: "El local SÍ abre ese día; lo que pasa es que nadie que haga este servicio atiende. No digas que está cerrado: ofrece uno de working_days.",
+  };
+}
+
 function dataText(v: string | null | undefined): string | undefined {
   const t = (v ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
   if (!t) return undefined;

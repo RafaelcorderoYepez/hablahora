@@ -15,7 +15,9 @@ import { asRecord } from "./meta-parse.js";
  *  - `GET /{version}/{phone-number-id}?fields=display_phone_number,verified_name,quality_rating` con el token del usuario
  *    del sistema (`Authorization: Bearer`): confirma que el token ve ese número;
  *  - `GET /{version}/{waba-id}/phone_numbers?fields=id` lista los números de la cuenta de WhatsApp Business: confirma que
- *    el número pertenece a la cuenta que el negocio escribió.
+ *    el número pertenece a la cuenta que el negocio escribió;
+ *  - `POST /{version}/{waba-id}/subscribed_apps` suscribe la app del token a la cuenta. Sin esto Meta NO entrega los
+ *    mensajes, aunque el webhook esté verificado y el campo `messages` suscrito (visto con Meta real, dic. 2026).
  * El App Secret no se puede comprobar contra Meta desde aquí: uno equivocado se nota en el primer webhook (401).
  */
 
@@ -35,6 +37,7 @@ export type WhatsAppConnectReason =
   | "invalid_token"
   | "number_not_found"
   | "waba_mismatch"
+  | "subscribe_failed"
   | "unavailable"
   | "account_in_use"
   | "not_connected";
@@ -75,6 +78,8 @@ export interface WhatsAppGraph {
    * recorre (500 números) y el número no apareció; no se puede afirmar que no pertenece.
    */
   wabaHasPhone(wabaId: string, phoneNumberId: string, token: string): Promise<boolean | "unverifiable">;
+  /** suscribe la app del token a la cuenta, para que Meta entregue sus mensajes (repetirlo no cambia nada) */
+  subscribeApp(wabaId: string, token: string): Promise<void>;
 }
 
 /** Una plantilla de la cuenta de WhatsApp Business tal como la reporta Meta. */
@@ -160,10 +165,21 @@ export class WhatsAppGraphClient implements WhatsAppGraph, WhatsAppTemplateGraph
     return out;
   }
 
-  private async get(url: string, token: string): Promise<unknown> {
+  async subscribeApp(wabaId: string, token: string): Promise<void> {
+    const url = `${this.base}/${this.version}/${encodeURIComponent(wabaId)}/subscribed_apps`;
+    const json = asRecord(await this.request("POST", url, token));
+    if (json?.success !== true) throw new WhatsAppGraphError("WhatsApp: suscripción no confirmada", { httpStatus: 200, transient: false, authProblem: false });
+  }
+
+  private get(url: string, token: string): Promise<unknown> {
+    return this.request("GET", url, token);
+  }
+
+  private async request(method: "GET" | "POST", url: string, token: string): Promise<unknown> {
     let res: Response;
     try {
       res = await (this.o.fetchImpl ?? fetch)(url, {
+        method,
         headers: { Authorization: `Bearer ${token}` },
         signal: AbortSignal.timeout(this.timeoutMs),
         redirect: "error", // la petición lleva el token: jamás se sigue una redirección
@@ -324,7 +340,16 @@ export class WhatsAppConnectionService {
       throw mapped.reason === "number_not_found" ? new WhatsAppConnectError("waba_mismatch", "El token no tiene acceso a esa cuenta de WhatsApp Business") : mapped;
     }
 
-    // 2. Guardar (una conexión por sitio; el id de la fila es el AAD de todo lo cifrado)
+    // 2. Suscribir la app a la cuenta: sin esto la conexión queda "conectada" y no llega ningún mensaje
+    try {
+      await this.o.graph.subscribeApp(wabaId, accessToken);
+    } catch (err) {
+      const mapped = mapGraphError(err);
+      if (mapped.reason === "invalid_token" || mapped.reason === "unavailable") throw mapped;
+      throw new WhatsAppConnectError("subscribe_failed", "Meta no permitió suscribir la app a la cuenta de WhatsApp Business");
+    }
+
+    // 3. Guardar (una conexión por sitio; el id de la fila es el AAD de todo lo cifrado)
     const meta = {
       waba_id: wabaId,
       display_phone_number: phone.displayPhoneNumber,

@@ -61,6 +61,7 @@ const CONNECT_STATUS: Record<Exclude<WhatsAppConnectError["reason"], "invalid_in
   invalid_token: [422, "unprocessable", "whatsapp_invalid_token"],
   number_not_found: [422, "unprocessable", "whatsapp_number_not_found"],
   waba_mismatch: [422, "unprocessable", "whatsapp_waba_mismatch"],
+  subscribe_failed: [422, "unprocessable", "whatsapp_subscribe_failed"],
   unavailable: [502, "bad_gateway", "whatsapp_unavailable"],
   account_in_use: [409, "conflict", "whatsapp_account_in_use"],
   not_connected: [409, "conflict", "whatsapp_not_connected"],

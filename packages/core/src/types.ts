@@ -113,10 +113,14 @@ export type NoSlotsReason =
   | "no_eligible_resources"
   | "outside_booking_window"
   | "closed"
+  /** el local abre ese día, pero nadie que haga el servicio atiende */
+  | "not_offered_that_day"
   | "fully_booked";
 
 export interface SlotResult {
   slots: Slot[];
   /** solo cuando slots está vacío: ayuda al agente a explicar por qué */
   reason?: NoSlotsReason;
+  /** con not_offered_that_day: días de la semana en que sí se atiende este servicio (1 = lunes) */
+  workingDays?: number[];
 }

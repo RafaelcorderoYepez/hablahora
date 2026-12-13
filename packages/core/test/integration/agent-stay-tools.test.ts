@@ -253,7 +253,7 @@ describe("entradas inválidas son errores corregibles", () => {
   it("servicio inexistente, de otro negocio o que no es habitación", async () => {
     expect((await tool(ctx(), "check_stay_availability", { ...base, service_id: "no-es-uuid" })).error).toBe("service_not_found");
     const [foreign] = await q("SELECT id FROM services WHERE tenant_id = $1 LIMIT 1", [other.tenantId]);
-    expect((await tool(ctx(), "hold_stay", { ...base, service_id: foreign.id })).error).toBe("service_not_found");
+    expect((await tool(ctx(), "hold_stay", { ...base, service_id: foreign.id, customer_name: "Ana" })).error).toBe("service_not_found");
   });
 
   it("reschedule_stay con una reserva ajena o inexistente no falla", async () => {

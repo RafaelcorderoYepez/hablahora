@@ -31,7 +31,7 @@ const ctxB = (phone = "+13055550001"): ConversationContext => ({
 });
 
 const hold = (ctx: ConversationContext, time: string, partySize = 2, date = TUE) =>
-  svc.holdSlot(ctx, { serviceId: IDS.cena, date, time, partySize });
+  svc.holdSlot(ctx, { customerName: "Cliente", serviceId: IDS.cena, date, time, partySize });
 
 beforeAll(async () => {
   admin = new pg.Pool({ connectionString: ADMIN_URL });
@@ -48,6 +48,19 @@ afterAll(async () => {
 beforeEach(async () => {
   await clearBookings(admin);
   now = ny("2026-10-12", "12:00");
+});
+
+describe("WhatsApp: el nombre es obligatorio para apartar", () => {
+  it("sin nombre no aparta y pide solo el nombre; con él aparta y queda en el cliente", async () => {
+    const input = { serviceId: IDS.cena, date: TUE, time: "19:00", partySize: 2 };
+    expect(await svc.holdSlot(ctxA(), input)).toMatchObject({ ok: false, reason: "customer_contact_required", missing: ["name"] });
+    expect((await admin.query("SELECT 1 FROM bookings")).rowCount).toBe(0);
+
+    expect((await svc.holdSlot(ctxA(), { ...input, customerName: "Rafael" })).ok).toBe(true);
+    expect((await admin.query("SELECT name FROM customers")).rows).toEqual([{ name: "Rafael" }]);
+    // ya tiene nombre: el siguiente apartado no lo vuelve a pedir
+    expect((await svc.holdSlot(ctxA(), { ...input, time: "20:30" })).ok).toBe(true);
+  });
 });
 
 describe("disponibilidad", () => {
@@ -189,7 +202,7 @@ describe("confirmar y cancelar", () => {
   });
 
   it("negocio con confirmación manual deja la reserva en 'pending'", async () => {
-    const h = await svc.holdSlot(ctxB(), { serviceId: IDS.corte, date: TUE, time: "10:00", partySize: 1 });
+    const h = await svc.holdSlot(ctxB(), { customerName: "Cliente", serviceId: IDS.corte, date: TUE, time: "10:00", partySize: 1 });
     if (!h.ok) throw new Error("hold falló");
     const c = await svc.confirmBooking(ctxB(), h.booking.id);
     expect(c.ok && c.booking.status).toBe("pending");

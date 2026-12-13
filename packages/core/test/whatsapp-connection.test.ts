@@ -106,6 +106,21 @@ describe("conectar: se valida contra Meta antes de guardar", () => {
     expect(await rows()).toHaveLength(0);
   });
 
+  it("suscribe la app a la cuenta al conectar: sin eso Meta no entrega los mensajes", async () => {
+    await svc.connect(IDS.tenantA, IDS.locA, input("111111111111"));
+    expect([...graph.subscribed]).toEqual(["900000000000001"]);
+    expect(graph.stepCalls("subscribe").map((c) => c.method)).toEqual(["POST"]);
+  });
+
+  it("si Meta no deja suscribir la app, no se guarda la conexión", async () => {
+    graph.fail("subscribe", 403, { error: { code: 200, message: "texto de Meta que no debe salir" } });
+    expect(await reasonOf(svc.connect(IDS.tenantA, IDS.locA, input("111111111111")))).toBe("subscribe_failed");
+    graph.failures.clear();
+    graph.fail("subscribe", 500);
+    expect(await reasonOf(svc.connect(IDS.tenantA, IDS.locA, input("111111111111")))).toBe("unavailable");
+    expect(await rows()).toHaveLength(0);
+  });
+
   it("encuentra el número aunque la cuenta tenga más de una página de números", async () => {
     graph.pageSize = 1;
     expect(await reasonOf(svc.connect(IDS.tenantA, IDS.locA, input("333333333333")))).toBe("no-error");

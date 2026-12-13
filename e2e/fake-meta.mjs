@@ -176,6 +176,12 @@ export async function startFakeMeta({ port, appSecret, webhookUrl, messengerWebh
           if (waPhones[1] !== FAKE_WA.wabaId) return unknown();
           return send(res, 200, { data: [{ id: FAKE_WA.phoneNumberId }], paging: { cursors: { before: "0", after: "1" } } });
         }
+        const waSub = /^\/(\d+)\/subscribed_apps$/.exec(path);
+        // las páginas de Messenger usan la misma ruta: solo se toma la de la cuenta de WhatsApp
+        if (waSub && method === "POST" && waSub[1] === FAKE_WA.wabaId) {
+          if (!waOk) return badToken();
+          return send(res, 200, { success: true });
+        }
         const waTpl = /^\/(\d+)\/message_templates$/.exec(path);
         if (waTpl && method === "GET") {
           if (!waOk) return badToken();

@@ -101,6 +101,8 @@ describe("WhatsApp: menú y tarjeta", () => {
     for (const l of [/Número de teléfono/, /Cuenta de WhatsApp Business/, /Token de acceso/, /App Secret/]) expect(screen.getByLabelText(l)).toBeTruthy();
     expect((screen.getByLabelText(/Token de acceso/) as HTMLInputElement).type).toBe("password");
     expect((screen.getByLabelText(/App Secret/) as HTMLInputElement).type).toBe("password");
+    // sin esto el navegador rellena aquí el correo y la contraseña con que se entra a la consola
+    for (const l of [/Token de acceso/, /App Secret/]) expect(screen.getByLabelText(l).getAttribute("autocomplete")).toBe("new-password");
     expect(screen.getByText("Cómo conectarlo")).toBeTruthy();
     expect(screen.getByText(/crea una app de tipo Empresa/)).toBeTruthy();
     // todavía no hay plantillas ni avisos: no hay conexión

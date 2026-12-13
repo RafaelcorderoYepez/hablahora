@@ -166,6 +166,13 @@ describe("citas", () => {
     expect(findAvailableSlots(q)).toEqual({ slots: [], reason: "closed" });
   });
 
+  it("con el local abierto pero sin quien haga el servicio: 'not_offered_that_day' y los días en que sí", () => {
+    // ana solo atiende jueves (4) y viernes (5); se pide un martes
+    const own = [4, 5].map((weekday) => ({ resourceId: "ana", weekday: weekday as 4 | 5, startTime: "12:00", endTime: "17:00" }));
+    const q = salonQuery({ rules: [...allWeek("09:00", "17:00"), ...own] });
+    expect(findAvailableSlots(q)).toEqual({ slots: [], reason: "not_offered_that_day", workingDays: [4, 5] });
+  });
+
   it("devuelve 'outside_booking_window' más allá de max_advance_days", () => {
     const q = salonQuery({ policy: { slotIntervalMin: 15, minLeadTimeMin: 0, maxAdvanceDays: 0 } });
     expect(findAvailableSlots(q).reason).toBe("outside_booking_window");

@@ -186,6 +186,7 @@ export const ErrorReason = z.enum([
   "whatsapp_invalid_token",
   "whatsapp_number_not_found",
   "whatsapp_waba_mismatch",
+  "whatsapp_subscribe_failed",
   "whatsapp_unavailable",
   "whatsapp_account_in_use",
   "whatsapp_encryption_unavailable",

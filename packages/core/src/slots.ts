@@ -69,7 +69,8 @@ export function findAvailableSlots(q: SlotQuery): SlotResult {
     windows.set(r.id, buildResourceWindow(q, r, locationWindow, dayRange));
   }
   if ([...windows.values()].every((w) => w.length === 0)) {
-    return { slots: [], reason: "closed" };
+    if (locationWindow.length === 0) return { slots: [], reason: "closed" };
+    return { slots: [], reason: "not_offered_that_day", workingDays: workingDays(q, candidates) };
   }
 
   // 5. Bloques ocupados por recurso
@@ -237,6 +238,19 @@ function buildResourceWindow(
     : locationWindow;
   const overrides = intersect(exceptionsFor(q, r.id, "open_override"), [dayRange]);
   return subtract(union(base, overrides), exceptionsFor(q, r.id, "closed"));
+}
+
+/** Días de la semana (1 = lunes) con horario para alguno de estos recursos, según la semana que sigue (sin excepciones). */
+function workingDays(q: SlotQuery, resources: Resource[]): number[] {
+  const days = new Set<number>();
+  for (let i = 1; i <= 7; i++) {
+    const day = DateTime.fromISO(q.date, { zone: q.timezone }).startOf("day").plus({ days: i });
+    const sq: SlotQuery = { ...q, date: day.toISODate()!, exceptions: [] };
+    const range: Interval = [day.toMillis(), day.plus({ days: 1 }).toMillis()];
+    const location = buildLocationWindow(sq, range);
+    if (resources.some((r) => buildResourceWindow(sq, r, location, range).length > 0)) days.add(day.weekday);
+  }
+  return [...days].sort((a, b) => a - b);
 }
 
 /**

@@ -10,13 +10,15 @@ export interface FakeWaNumber {
   name: string;
 }
 
-export type FakeWaStep = "phone" | "waba" | "send" | "read" | "templates";
+export type FakeWaStep = "phone" | "waba" | "subscribe" | "send" | "read" | "templates";
 
 export class FakeWhatsAppGraph {
   readonly numbers = new Map<string, FakeWaNumber>();
   readonly calls: { step: FakeWaStep; method: string; path: string; auth: string | null; query: Record<string, string>; body?: any }[] = [];
   /** envíos de mensajes aceptados */
   readonly sends: { phoneNumberId: string; auth: string; body: any }[] = [];
+  /** cuentas a las que se suscribió la app */
+  readonly subscribed = new Set<string>();
   readonly failures = new Map<FakeWaStep, [number, unknown]>();
   /** plantillas de la cuenta (waba) que ve Meta: nombre + idioma -> estado (APPROVED, PENDING...) */
   readonly templates = new Map<string, { waba: string; name: string; language: string; status: string; category: string }>();
@@ -114,6 +116,14 @@ export class FakeWhatsAppGraph {
         data: slice.map(([id]) => ({ id })),
         paging: { cursors: { before: String(start), after: String(end) }, ...(end < inWaba.length ? { next: `https://graph.facebook.com/v23.0/${m![1]}/phone_numbers?after=${end}` } : {}) },
       });
+    }
+    m = /^\/([^/]+)\/subscribed_apps$/.exec(path);
+    if (m && method === "POST") {
+      const failed = record("subscribe");
+      if (failed) return failed;
+      if (![...this.numbers.values()].some((n) => n.waba === m![1] && n.token === auth)) return badToken();
+      this.subscribed.add(m[1]);
+      return this.json({ success: true });
     }
     m = /^\/([^/]+)$/.exec(path);
     if (m && method === "GET") {

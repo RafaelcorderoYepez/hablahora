@@ -208,7 +208,8 @@ function ConnectForm({ site, reconnect, onConnected }: { site: WhatsAppSiteStatu
         value={v[k]}
         type={secret ? "password" : "text"}
         inputMode={secret ? undefined : "numeric"}
-        autoComplete="off"
+        // Chrome ignora "off" en una contraseña y rellena el correo y la clave guardados en estos campos
+        autoComplete={secret ? "new-password" : "off"}
         spellCheck={false}
         aria-invalid={tried && !!problems[k]}
         aria-describedby={tried && problems[k] ? `${id(k)}-error` : `${id(k)}-hint`}
