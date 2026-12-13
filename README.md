@@ -5,7 +5,7 @@ loop del agente con Claude, servicio transaccional de reservas sobre PostgreSQL 
 
 ```bash
 npm install
-npm test             # 2021 tests: unitarios + integración contra un Postgres real embebido
+npm test             # unos 2.270 tests: unitarios + integración contra un Postgres real embebido
 
 # desarrollo (WSL + Docker)
 cp .env.example .env
@@ -32,8 +32,9 @@ curl -N -X POST localhost:3000/api/chat/salon-aurora/sessions/$SESSION/messages 
 ```
 
 La respuesta llega por SSE. El uso y la traza quedan en `llm_usage` y `tool_calls` (`npm run db:psql`).
-El Salón Aurora abre de martes a sábado de 9:00 a 19:00 (America/New_York), con Valeria, Camila
-y Diego; servicios: corte de mujer y de hombre, color, peinado y manicure.
+El Salón Aurora abre de martes a sábado de 9:00 a 19:00 (America/Santiago), con Valeria, Camila
+y Diego; servicios: corte de mujer y de hombre, color, peinado y manicure. No todos hacen todo ni todos los días (el corte de hombre
+solo lo hace Diego, de jueves a sábado): en ese caso el motor responde `not_offered_that_day` con los días en que sí, no `closed`.
 
 ## Modelo en desarrollo
 
@@ -279,6 +280,27 @@ Cada plantilla se crea en Meta con categoría *Utilidad*, el mismo idioma que se
 
 **Límites conocidos.** **Como mucho una vez:** si Meta pudo haber aceptado el envío y no hay certeza (tiempo agotado tras enviar la petición, respuesta 200 sin id, fallo al anotar el resultado o un proceso que murió con la fila en `sending` más de 10 min), el aviso queda en `unconfirmed` y NO se reenvía: un recordatorio puede perderse, pero no se duplica (solo se reintenta un fallo seguro de antes de enviar). **Consentir escribiendo** por WhatsApp vale también para futuras plantillas sin un aviso en ese momento (conviene una frase en la política de privacidad o en el primer mensaje del negocio). El consentimiento preguntado por el agente (`agent_asked`) descansa en un teléfono no verificado; se mitiga con BAJA, no revierte jamás una baja del número (solo su propio ALTA/START por WhatsApp) y **vence a los 60 días**. Un negocio suspendido responde el aviso fijo "no disponible" una vez cada 24 h (y la baja se registra igual), no envía plantillas, y el trabajo de avisos corre cada minuto aunque nadie lo use (una consulta barata). El prompt y las herramientas varían por turno según la configuración del sitio (mismo patrón que la base de conocimiento; la red de seguridad es `drop_block`). `wabaHasPhone` recorre hasta 500 números: en cuentas más grandes un número que no aparece es "no verificable" y se acepta si el token lo lee, en lugar de un falso "no coincide". Conectar se limita a 5 intentos por minuto y negocio. Una sola instancia del trabajo (con varias, pasar a pg-boss; el reclamo de filas evita duplicados); el consentimiento preguntado por el agente se guarda sobre un teléfono **sin verificar** (como todo el contacto del chat web, Instagram y Messenger); no se crean plantillas desde HablaHora; sin campañas ni plantillas de marketing; un solo idioma por evento y sitio; los avisos de confirmación y cancelación también salen aunque el cliente esté conversando dentro de las 24 h.
 
+### Probado con Meta real (13 de diciembre de 2026)
+
+Con una app de Meta propia, el **número de prueba** y un túnel de ngrok funcionaron: conectar desde la consola, verificar el webhook,
+recibir, responder, reservar, mover y cancelar. **Sin probar todavía:** plantillas, recordatorios, estados de entrega, BAJA/ALTA y un número
+propio. Lo que hubo que aprender:
+
+- **Suscribir la app a la cuenta** (`POST /{cuenta}/subscribed_apps`): sin eso el webhook verifica y el botón "Probar" funciona, pero no
+  llega ningún mensaje real. HablaHora lo hace al conectar.
+- **Meta separó dos cuentas:** la *WhatsApp account* (tiene el número) y la *Messaging account* (plantillas, pagos y suscripción; conserva
+  el identificador de siempre, que es el que pide HablaHora). El usuario del sistema necesita acceso total a **las dos**, además de la app.
+  Meta anuncia que hacia 2028 el envío usará el identificador de la cuenta nueva: habrá que adaptar el adaptador antes.
+- **Dónde está el webhook en el panel nuevo:** Casos de uso, Conectar en WhatsApp, Personalizar, Configuración básica, Paso 2.
+- El panel avisa que una app sin publicar solo recibe webhooks de prueba; con el número de prueba los mensajes reales **sí llegaron**.
+- El panel ofrecía la versión v27.0 para los webhooks; las llamadas van con `META_GRAPH_VERSION` (v23.0 por defecto) y funcionaron.
+
+**Para repetirlo en local:** `ngrok http 5174` y arrancar con `CONSOLE_URL=<url del túnel> LLM_PROVEEDOR=api_key npm run dev` (con una URL
+que no es localhost, el modelo por suscripción está bloqueado), con `ANTHROPIC_API_KEY` e `INTEGRATIONS_KEY` en `.env`.
+
+**Tu número actual.** Un número conectado a la API deja de funcionar en la app de WhatsApp. Usar el mismo número en la app de WhatsApp
+Business y en HablaHora ("coexistencia") exige el alta integrada de Meta (ver "Pendiente"); para un piloto conviene un número nuevo.
+
 ### Lista para producción de WhatsApp
 
 Lo que hace falta **fuera de HablaHora** antes de atender clientes reales por WhatsApp propio (todo lo de Meta se debe verificar contra su
@@ -289,7 +311,7 @@ documentación vigente: los pasos y nombres de pantalla cambian):
    Datos que se pegan en la consola: id del número y id de la cuenta (WhatsApp → Configuración de la API) y el **App Secret** (Configuración de la app → Básico).
 3. **Nombre para mostrar aprobado** por Meta (es el "nombre verificado" que HablaHora muestra junto al número).
 4. **Token permanente de un usuario del sistema**: en Meta Business crear un usuario del sistema, darle acceso a la app y a la cuenta de WhatsApp
-   Business con los permisos `whatsapp_business_messaging` y `whatsapp_business_management` y generar un token sin vencimiento. Un token de prueba
+   Business (la cuenta de WhatsApp **y** la de mensajería) con los permisos `whatsapp_business_messaging` y `whatsapp_business_management` y generar un token sin vencimiento. Un token de prueba
    de 24 horas sirve solo para probar.
 5. **Medio de pago en la cuenta de WhatsApp Business.** Los mensajes por plantilla los factura Meta al negocio (por mensaje, categoría y país);
    HablaHora no cobra ni intermedia.
@@ -299,7 +321,7 @@ documentación vigente: los pasos y nombres de pantalla cambian):
 7. **Webhook público con https.** El servidor desplegado con `CONSOLE_URL` público (la URL del webhook se arma con su origen) y
    `INTEGRATIONS_KEY` (obligatoria: cifra token, App Secret y token de verificación). En la app de Meta: WhatsApp → Configuración → Webhook,
    pegar la URL y el token de verificación que muestra la consola, verificar y **suscribir el campo `messages`** (trae también los estados
-   de entrega). En desarrollo hace falta un túnel público y poner su dirección en `CONSOLE_URL`.
+   de entrega). La suscripción de la app a la cuenta la hace HablaHora al conectar. En desarrollo hace falta un túnel público y poner su dirección en `CONSOLE_URL`.
 8. **Política de consentimiento.** Quien escribe por WhatsApp acepta los avisos; en otros canales el agente pregunta una vez. El negocio debe
    tener su propia política de captación de consentimiento (cómo se pidió el permiso) y poder mostrarla a Meta si la pide; BAJA/STOP siempre
    funciona. No se escribe fuera del horario 08:00 a 21:00 locales.
@@ -875,8 +897,9 @@ con la traza (herramientas, qué recibieron y qué devolvieron) y las reservas q
 Cuando el agente pasa una conversación al equipo, el menú muestra el contador y los administradores
 reciben un correo; desde la conversación se responde (el cliente lo ve en su chat, que consulta cada
 5 s mientras el equipo atiende), se toma una que atiende el agente o se devuelve al agente.
-**Métricas** (`/metricas`, Recharts): últimos 7, 30 o 90 días; reservas por día y estado, cancelaciones
-y ausencias, conversaciones que terminan en reserva, paso al equipo y su tiempo de respuesta, origen,
+**Métricas** (`/metricas`, Recharts): últimos 7, 30 o 90 días; reservas por día y estado (por fecha de la cita), cancelaciones
+y ausencias, conversaciones que terminan en reserva, chats por canal, paso al equipo y su tiempo de respuesta, origen
+(por el día en que se **hizo** la reserva, aunque la cita sea después; sin las canceladas),
 servicios más reservados y ocupación de cada profesional. Sin costos del modelo (son de la plataforma).
 
 Chat en el sitio del negocio (lo copia desde Chat web):
@@ -1507,7 +1530,7 @@ docker run --env-file .env.production -p 3000:3000 hablahora
   viven en memoria. Para varias instancias, pasar a pg-boss.
 - **Salud**: `GET /health`.
 
-Pruebas de punta a punta (Playwright): `npm run build && npm run e2e` levanta su propio servidor
+Pruebas de punta a punta (Playwright; córrelas también antes de subir a `main`, el CI las exige): `npm run build && npm run e2e` levanta su propio servidor
 (`e2e/server.mjs`: Postgres embebido, datos de prueba y LLM simulado) en `app.localhost` y
 `chat.localhost`. Con el Chrome instalado: `PW_CHANNEL=chrome npm run e2e`. Contra staging solo las
 de humo: `E2E_CONSOLE_URL=… E2E_CHAT_URL=… E2E_EMAIL=… E2E_PASSWORD=… npm run e2e`. El servidor del e2e también levanta un
@@ -1526,7 +1549,9 @@ existe en `apps/api/src/main.ts` (solo el servidor del e2e lo conecta).
 
 ## Pendiente
 
-- WhatsApp: Embedded Signup (exige ser Tech Provider de Meta; hoy cada negocio pega los datos de su propia cuenta), campañas y
+- Alta de negocios en Meta: hoy WhatsApp es laborioso (cada negocio crea su app, su usuario del sistema y su webhook) y conviene
+  hacerlo como servicio de instalación. Instagram y Messenger son un botón, pero exigen publicar nuestra app y pasar la revisión de Meta.
+- WhatsApp: Embedded Signup (exige ser Tech Provider de Meta; de él depende también la coexistencia con la app de WhatsApp Business), campañas y
   plantillas de marketing, crear plantillas desde HablaHora, medios, botones y listas, varios números por sitio y reintentar
   los avisos `unconfirmed` (hoy son "como máximo una vez": no se reenvían).
 - Recursos con cupo compartido, última hora de ingreso.

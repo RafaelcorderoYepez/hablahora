@@ -422,5 +422,6 @@ negocio (vuelos), un servicio que no existe, horarios imposibles, apartado venci
 
 Están en `docs/ROADMAP.md` (versiones v2 en adelante: WhatsApp y recordatorios, mesas, POS (los pedidos ya están hechos para restaurantes sin pago en línea),
 integración con POS, voz, app). No se construye nada de ahí antes de terminar la v1 y su piloto.
-Pendientes sueltos de WhatsApp: primera prueba real con el número de prueba de Meta y verificar la
-versión vigente de la Graph API (`WA_GRAPH_VERSION`, default v23.0).
+WhatsApp se probó con Meta real (número de prueba, dic. 2026; README "Probado con Meta real"). Sin probar: plantillas, recordatorios,
+estados de entrega y BAJA/ALTA. Antes de 2028 el envío deberá usar el id de la nueva "WhatsApp account" de Meta. Revisar de tanto en
+tanto la versión de la Graph API (`META_GRAPH_VERSION`).
