@@ -10,6 +10,7 @@ import {
   type KnowledgeService,
   type OrderService,
   type VehicleService,
+  type EmailReminderService,
   type WebChatProcessor,
   type WhatsAppConnectionService,
   type WhatsAppReminderService,
@@ -85,6 +86,8 @@ export interface ServerOptions {
     orders?: OrderService;
     /** inventario de vehículos (si no se indica, se crea con db y clock) */
     vehicles?: VehicleService;
+    /** recordatorios de citas por correo (si no se indica, se crea con db y clock) */
+    emailReminders?: EmailReminderService;
     /** consola: enlaces de los correos de alta */
     consoleURL?: string;
     /** Google Calendar (apagado si no se indica: la consola ve "no configurada") */

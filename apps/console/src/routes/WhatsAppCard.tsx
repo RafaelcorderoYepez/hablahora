@@ -30,13 +30,13 @@ const STATE_TONE: Record<string, "success" | "warning" | "danger" | "info" | und
 const TEMPLATE_TONE: Record<string, "success" | "warning" | "danger" | undefined> = { approved: "success", pending: "warning", rejected: "danger", paused: "warning", not_found: "danger", error: "danger" };
 
 /** "2026-10-15T10:30" (hora local del sitio): se formatea como viene, sin pasar por la zona del navegador. */
-const localWhen = (iso: string, locale: Locale) => {
+export const localWhen = (iso: string, locale: Locale) => {
   const [d, hm] = iso.split("T");
   const [y, m, day] = d.split("-").map(Number);
   const date = new Intl.DateTimeFormat(locale === "en" ? "en-US" : "es", { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(Date.UTC(y, m - 1, day)));
   return `${date} ${hm ?? ""}`.trim();
 };
-const createdOn = (iso: string, locale: Locale) => new Intl.DateTimeFormat(locale === "en" ? "en-US" : "es", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
+export const createdOn = (iso: string, locale: Locale) => new Intl.DateTimeFormat(locale === "en" ? "en-US" : "es", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
 
 export function WhatsAppSection({ sites }: { sites: WhatsAppSiteStatus[] }) {
   const { t } = useI18n();

@@ -225,6 +225,13 @@
       "when": 1795980377214,
       "tag": "0031_capacidad-asesor",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1797440867315,
+      "tag": "0032_recordatorios-email",
+      "breakpoints": true
     }
   ]
 }

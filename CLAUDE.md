@@ -411,6 +411,20 @@ pipeline nuevo.
   turno según el sitio (red de seguridad `drop_block`); un negocio suspendido responde el aviso fijo una vez cada 24 h; el trabajo corre cada minuto
   aunque no se use (una consulta barata); conectar tiene tope de 5 intentos por minuto y negocio.
 
+## Recordatorios de citas por correo (convenciones)
+
+Detalle en el README ("Recordatorios de citas por correo"). Se adelantó por decisión del dueño; lo que sigue fuera está en el README (límites) y en `docs/ROADMAP.md`.
+- **Mismo diseño que los avisos de WhatsApp, con tablas propias** (`email_reminder_settings`, `booking_email_reminders`, migración 0032; RLS forzado): un
+  reconciliador (`core/src/email/reminders.ts`, trabajo en `apps/api/src/email-reminder-jobs.ts`) sin ganchos en las reservas, una fila única por reserva y todo
+  revalidado al enviar. No mezclar canales en `booking_reminders` (su `UNIQUE (booking_id, event)` y su código son de WhatsApp).
+- **Apagado por defecto, por sitio** (`enabled`, `hours_before` de 1 a 168): ningún negocio existente empieza a escribir solo. Escribe solo `merchant_admin`.
+- **WhatsApp primero:** si el recordatorio de WhatsApp le llega al cliente (plantilla aprobada, conexión propia `ok`, teléfono y consentimiento vigente), el
+  correo se omite (`whatsapp_covers`) o espera mientras el de WhatsApp no se resuelva; si WhatsApp falló, se omitió o se canceló, va por correo.
+- **Solo 08:00–21:00 hora local del sitio, nunca con menos de 30 min**, y quien reservó dentro de la ventana no recibe recordatorio. El correo puede ser de un
+  contacto **sin verificar**: un solo correo por reserva, con "si no hiciste esta reserva, ignora este correo".
+- **Códigos fijos y nada de datos de clientes en logs** (solo ids, estados y `err.name`); la lista de la consola no trae correos ni nombres. Texto en es/en (`reminderEmail`).
+- Fuera sin acuerdo previo: confirmación por correo de las reservas del chat, enlace de baja, varios recordatorios por cita, plantillas de correo editables.
+
 ## Referencia de comportamiento
 
 La demo "Salón Aurora" (chat + traza de herramientas + agenda) es la referencia de cómo
@@ -422,6 +436,6 @@ negocio (vuelos), un servicio que no existe, horarios imposibles, apartado venci
 
 Están en `docs/ROADMAP.md` (versiones v2 en adelante: WhatsApp y recordatorios, mesas, POS (los pedidos ya están hechos para restaurantes sin pago en línea),
 integración con POS, voz, app). No se construye nada de ahí antes de terminar la v1 y su piloto.
-WhatsApp se probó con Meta real (número de prueba, dic. 2026; README "Probado con Meta real"). Sin probar: plantillas, recordatorios,
-estados de entrega y BAJA/ALTA. Antes de 2028 el envío deberá usar el id de la nueva "WhatsApp account" de Meta. Revisar de tanto en
+WhatsApp se probó con Meta real (número de prueba, dic. 2026; README "Probado con Meta real"): conexión, mensajes, reservas, BAJA/ALTA y las
+tres plantillas (confirmación, cancelación y recordatorio). Sin probar: un número propio de producción. Antes de 2028 el envío deberá usar el id de la nueva "WhatsApp account" de Meta. Revisar de tanto en
 tanto la versión de la Graph API (`META_GRAPH_VERSION`).

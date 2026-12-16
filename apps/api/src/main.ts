@@ -8,6 +8,7 @@ import {
   ChannelConnectionService,
   ChannelDelivery,
   EmailCodeService,
+  EmailReminderService,
   GraphWhatsAppSender,
   InboundProcessor,
   KnowledgeService,
@@ -32,6 +33,7 @@ import { createInstagram, createInstagramConnect } from "./instagram-setup.js";
 import { createMessenger, createMessengerConnect } from "./messenger-setup.js";
 import { createWhatsAppOwn } from "./whatsapp-setup.js";
 import { dbWhatsAppDue, startWhatsAppJob } from "./whatsapp-jobs.js";
+import { dbEmailReminderDue, startEmailReminderJob } from "./email-reminder-jobs.js";
 import { PendingSelections } from "./messenger-selection.js";
 import { dbChannelDue, startChannelJob } from "./channel-jobs.js";
 import { initMonitoring } from "./monitoring.js";
@@ -90,6 +92,7 @@ const knowledge = new KnowledgeService({
   logger: { error: (message, detail) => log.error(message, detail) },
 });
 const notifyHandoff = handoffNotifier({ db, authDb, email, consoleURL, log });
+const emailReminders = new EmailReminderService({ db, email, log });
 const bookings = new BookingService(db, undefined, bookingNotifier({ db, authDb, email, consoleURL, log }));
 // pedidos: aviso por correo a los administradores (pedido nuevo) y al cliente (listo o cancelado)
 const orders = new OrderService({ db, onChange: orderNotifier({ db, authDb, email, consoleURL, log }) });
@@ -301,6 +304,7 @@ const { app, background } = buildServer({
     knowledge,
     orders,
     vehicles,
+    emailReminders,
     google: google?.routes,
     instagramConnect: instagramConnect?.routes,
     messengerConnect: messengerConnect?.routes,
@@ -339,6 +343,9 @@ const whatsappJob = whatsappOwn
   ? startWhatsAppJob({ intervalMs: config.whatsappOwn?.tickMs, reminders: whatsappOwn.reminders, ...dbWhatsAppDue(db), log: { error: (errorName, message) => app.log.error({ err: errorName }, message) }, background })
   : null;
 
+// Recordatorios de citas por correo: cada minuto reconcilia los sitios que los tienen encendidos (apagado por defecto en cada sitio).
+const emailReminderJob = startEmailReminderJob({ reminders: emailReminders, ...dbEmailReminderDue(db), log: { error: (errorName, message) => app.log.error({ err: errorName }, message) }, background });
+
 // Canales de mensajería (Instagram y Messenger): cada pocas horas limpia los eventos de deduplicación viejos. Los tokens de
 // Instagram con Unified Login no se renuevan.
 const channelJob = instagram || messenger || whatsappOwn
@@ -348,6 +355,7 @@ const channelJob = instagram || messenger || whatsappOwn
 const shutdown = async () => {
   channelJob?.stop();
   whatsappJob?.stop();
+  emailReminderJob.stop();
   clearInterval(expiry);
   calendarJob?.stop();
   orderJob.stop();

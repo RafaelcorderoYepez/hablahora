@@ -39,6 +39,8 @@ import {
   BookingError,
   BackgroundTasks,
   BookingService,
+  EmailReminderService,
+  LogEmailSender,
   type ChannelDelivery,
   bookingNoticeEmail,
   getMetrics,
@@ -67,6 +69,7 @@ import { resolveIdentity, type Identity } from "../identity.js";
 import { googleErrorReply, googleRoutes, type GoogleRoutesDeps } from "./google.js";
 import { instagramConnectRoutes, type InstagramConnectDeps } from "./instagram-connect.js";
 import { messengerConnectRoutes, type MessengerConnectDeps } from "./messenger-connect.js";
+import { emailReminderRoutes } from "./email-reminders.js";
 import { whatsappConnectRoutes, type WhatsAppConnectDeps } from "./whatsapp-connect.js";
 import { knowledgeErrorReply, knowledgeRoutes } from "./knowledge.js";
 import { ordersRoutes } from "./orders.js";
@@ -102,6 +105,8 @@ export interface MerchantRoutesOptions {
   messengerConnect?: MessengerConnectDeps;
   /** WhatsApp por sitio con la cuenta propia del negocio; sin él solo existe como "no configurada" */
   whatsappConnect?: WhatsAppConnectDeps;
+  /** recordatorios de citas por correo (si no se indica, se crea con db y clock: los ajustes y la lista no envían nada) */
+  emailReminders?: EmailReminderService;
   /** consola: a dónde vuelve el callback de Google */
   consoleURL?: string;
   /** entrega de las respuestas del equipo por los canales de mensajería; sin él solo se responde en el chat web */
@@ -146,6 +151,7 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
   const knowledge = opts.knowledge ?? new KnowledgeService({ db: opts.db, clock });
   const orders = opts.orders ?? new OrderService({ db: opts.db, clock });
   const vehicles = opts.vehicles ?? new VehicleService({ db: opts.db, clock });
+  const emailReminders = opts.emailReminders ?? new EmailReminderService({ db: opts.db, email: opts.email ?? new LogEmailSender(), clock });
   const background = opts.background ?? new BackgroundTasks();
   app.decorateRequest("merchant", null as unknown as Business);
   app.decorateRequest("merchantUserId", "");
@@ -662,6 +668,9 @@ export function merchantRoutes(app: FastifyInstance, opts: MerchantRoutesOptions
       clock,
     }),
   );
+
+  // ---------- recordatorios de citas por correo ----------
+  app.register(async (scope) => emailReminderRoutes(scope, { reminders: emailReminders, guard }));
 
   // ---------- menú y pedidos ----------
   app.register(async (scope) =>

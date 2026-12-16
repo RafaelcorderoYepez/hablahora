@@ -24,6 +24,8 @@ import type {
   GoogleStatus,
   InstagramStatus,
   MessengerStatus,
+  EmailReminderItem,
+  EmailReminderSetting,
   WhatsAppReminderItem,
   WhatsAppStatus,
   Hours,
@@ -170,6 +172,19 @@ export const whatsappRemindersQuery = queryOptions({
   queryFn: () => api<WhatsAppReminderItem[]>("/api/merchant/integrations/whatsapp/reminders?limit=20"),
   retry: false,
 });
+/** Recordatorio por correo de un sitio (ajuste) y sus últimos avisos (sin correos ni nombres). */
+export const emailReminderQuery = (locationId: string) =>
+  queryOptions({
+    queryKey: ["email-reminders", "setting", locationId],
+    queryFn: () => api<EmailReminderSetting>(`/api/merchant/email-reminders/${locationId}`),
+    retry: false,
+  });
+export const emailRemindersRecentQuery = (locationId: string) =>
+  queryOptions({
+    queryKey: ["email-reminders", "recent", locationId],
+    queryFn: () => api<EmailReminderItem[]>(`/api/merchant/email-reminders?locationId=${locationId}&limit=20`),
+    retry: false,
+  });
 /** Calendarios de la cuenta conectada: solo se piden cuando el administrador los pide. */
 export const googleCalendarsQuery = queryOptions({
   queryKey: ["google", "calendars"],
