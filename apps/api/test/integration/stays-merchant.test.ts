@@ -932,7 +932,11 @@ describe("métricas de un hotel", () => {
     expect(m.totals.booked).toBe(2);
     expect(m.days.find((d) => d.date === "2026-12-05")!.confirmed).toBe(1);
     expect(m.topServices.map((s) => s.name).sort()).toEqual(["Doble", "Familiar"]);
-    expect(m.bySource).toEqual([{ source: "staff", count: 2 }]);
+    // "por origen" mira el día en que se hizo la reserva (no el de la entrada) y la base usa su reloj, no el del test:
+    // se fija la fecha de creación dentro del período (las tres firmes: la cancelada no cuenta)
+    await admin.query("UPDATE bookings SET created_at = $1", [new Date("2026-12-04T15:00:00Z")]);
+    const made = await metrics("2026-12-03", "2026-12-07");
+    expect(made.bySource).toEqual([{ source: "staff", count: 3 }]);
   });
 });
 

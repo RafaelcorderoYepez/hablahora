@@ -332,3 +332,47 @@ export const WhatsAppReminderItem = z.object({
   reason: z.string().nullable(),
 });
 export type WhatsAppReminderItem = z.infer<typeof WhatsAppReminderItem>;
+
+// ---------- Recordatorios de citas por correo ----------
+
+export const EMAIL_REMINDER_STATES = ["pending", "sending", "sent", "failed", "skipped", "cancelled"] as const;
+export const EmailReminderState = z.enum(EMAIL_REMINDER_STATES);
+export type EmailReminderState = z.infer<typeof EmailReminderState>;
+
+/** Horas de anticipación permitidas (1 a 168 = 7 días); por defecto 24. */
+export const EMAIL_REMINDER_HOURS = { min: 1, max: 168, default: 24 } as const;
+
+export const EmailReminderSetting = z.object({
+  /** false = aún no se ha guardado nada para este sitio (viene apagado) */
+  configured: z.boolean(),
+  enabled: z.boolean(),
+  hoursBefore: z.number().int(),
+});
+export type EmailReminderSetting = z.infer<typeof EmailReminderSetting>;
+
+/** Guarda el ajuste del sitio; lo que no se envía se conserva. */
+export const EmailReminderBody = z.strictObject({
+  enabled: z.boolean().optional(),
+  hoursBefore: z.number().int().min(EMAIL_REMINDER_HOURS.min).max(EMAIL_REMINDER_HOURS.max).optional(),
+});
+export type EmailReminderBody = z.infer<typeof EmailReminderBody>;
+
+export const EmailReminderSiteParams = z.object({ locationId: z.uuid() });
+
+export const EmailRemindersQuery = z.object({
+  locationId: z.uuid().optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+});
+
+/** Un aviso reciente: sin correo ni nombre del cliente. */
+export const EmailReminderItem = z.object({
+  id: z.uuid(),
+  locationId: z.uuid(),
+  state: EmailReminderState,
+  /** inicio de la reserva en la hora local del sitio ("2026-10-15T10:30") */
+  bookingStart: z.string().nullable(),
+  createdAt: z.string(),
+  /** motivo fijo (clave corta): por qué no se envió o por qué falló */
+  reason: z.string().nullable(),
+});
+export type EmailReminderItem = z.infer<typeof EmailReminderItem>;

@@ -63,6 +63,56 @@ export function bookingNoticeEmail(
   return { to: notice.email, subject: `${subject} — ${notice.business}`, text: [hello, ...text, ...(totalLine ? [totalLine] : []), footer].join("\n") };
 }
 
+/**
+ * Recordatorio de la cita unas horas antes, en el idioma del cliente. Va al correo que dejó al reservar, que puede no estar
+ * verificado: por eso dice cómo actuar si no fue él. No lleva teléfonos ni datos de otras personas; los textos son fijos y
+ * solo se incrustan el nombre, el negocio, el servicio y el profesional de la propia reserva.
+ */
+export function reminderEmail(
+  r: {
+    to: string;
+    name: string | null;
+    locale: "es" | "en";
+    business: string;
+    /** nombre del sitio, solo si la empresa tiene varios */
+    siteName?: string | null;
+    serviceName: string;
+    date: string;
+    time: string;
+    staffName?: string | null;
+    partySize?: number;
+  } & StayNoticeFields,
+): EmailMessage {
+  const en = r.locale === "en";
+  const stay = isStay(r);
+  const when = whenOf(r, en);
+  const first = (r.name ?? "").trim().split(/\s+/)[0] ?? "";
+  const hello = first ? (en ? `Hi ${first},` : `Hola, ${first}:`) : en ? "Hi," : "Hola:";
+  const withWho = r.staffName ? `${r.serviceName} ${en ? "with" : "con"} ${r.staffName}` : r.serviceName;
+  const party = r.partySize && r.partySize > 1 ? (en ? ` for ${r.partySize} people` : ` para ${r.partySize} personas`) : "";
+  const what = stay ? [r.serviceName, guestsText(r.guests ?? r.partySize, en)].filter(Boolean).join(", ") : withWho + party;
+  const where = r.siteName ? (en ? ` Location: ${r.siteName}.` : ` Sitio: ${r.siteName}.`) : "";
+  const business = r.business.replace(/\s+/g, " ").trim();
+
+  const lines = en
+    ? [
+        hello,
+        `This is a reminder of your ${stay ? "booking" : "appointment"} at ${business}.`,
+        `${what}, ${when}.${where}`,
+        "If you need to change or cancel it, write to the business through its chat.",
+        "If you did not make this booking, just ignore this email.",
+      ]
+    : [
+        hello,
+        `Te recordamos tu ${stay ? "reserva" : "cita"} en ${business}.`,
+        `${what}, ${when}.${where}`,
+        "Si necesitas cambiarla o cancelarla, escríbele al negocio por su chat.",
+        "Si no hiciste esta reserva, ignora este correo.",
+      ];
+  const subject = en ? `Reminder of your ${stay ? "booking" : "appointment"} — ${business}` : `Recordatorio de tu ${stay ? "reserva" : "cita"} — ${business}`;
+  return { to: r.to, subject, text: lines.join("\n") };
+}
+
 function whenText(b: { date: string; time: string }, en: boolean): string {
   return DateTime.fromISO(`${b.date}T${b.time}`)
     .setLocale(en ? "en-US" : "es")

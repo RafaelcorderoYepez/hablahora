@@ -2,11 +2,12 @@ import { useQuery } from "@tanstack/react-query";
 import type { Policies } from "@hablahora/contracts";
 import { Button, Field, Input, Select, SwitchField } from "@hablahora/ui";
 import { useState } from "react";
-import { PageHeader } from "../components/AppShell.js";
+import { PageHeader, useSite } from "../components/AppShell.js";
 import { Card, Loaded, ReadOnlyNote, useCanEdit } from "../components/common.js";
 import { useBookingModel } from "../booking-model.js";
 import { useI18n, type Messages } from "../i18n.js";
 import { policiesQuery, write } from "../queries.js";
+import { EmailReminderCard } from "./EmailReminderCard.js";
 import { useSave } from "./save.js";
 
 const SLOT = [5, 10, 15, 20, 30, 60] as const;
@@ -42,8 +43,15 @@ export function PoliciesPage() {
       <PageHeader title={t.nav.policies} subtitle={t.cfg.policies.subtitle} perSite />
       <ReadOnlyNote />
       <Loaded query={policies}>{(p) => <PoliciesForm initial={p} />}</Loaded>
+      <SiteEmailReminder />
     </>
   );
+}
+
+/** El recordatorio por correo es del sitio elegido; se guarda por su cuenta (no forma parte del formulario de políticas). */
+function SiteEmailReminder() {
+  const { current } = useSite();
+  return current ? <EmailReminderCard key={current.id} locationId={current.id} /> : null;
 }
 
 function PoliciesForm({ initial }: { initial: Policies }) {

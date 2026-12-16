@@ -20,7 +20,7 @@ cada hito se trabaja en una sesión (o en pocas) y se marca al terminar.
 **Queda para después** (el diseño no debe impedirlo, pero no se construye):
 - Canales: WhatsApp (ya hay código, se deja apagado), voz, app móvil, otros. (~~Instagram~~ y ~~Messenger~~: la base común de canales, los mensajes directos de Instagram y Messenger (páginas de Facebook) se adelantaron por decisión del dueño, ramas `feature/canales-meta` y `feature/messenger`; README "Canales de mensajería", "Instagram" y "Messenger".) (WhatsApp por sitio con la cuenta propia de cada negocio y los recordatorios por plantillas de utilidad también se adelantaron, rama `feature/whatsapp`; README "Conexión por sitio" y "Lista para producción de WhatsApp"; el camino global de WhatsApp sigue apagado salvo que estén sus variables.)
 - Servicios: servicios compartidos (clases, cupos), juntar mesas, pedidos.
-- Pagos y abonos, recordatorios automáticos, integraciones (POS; ~~Google Calendar~~, adelantado por decisión del dueño: espejo de reservas y bloqueo de horas ocupadas, README "Google Calendar").
+- Pagos y abonos, recordatorios automáticos (~~por WhatsApp y por correo~~, adelantados por decisión del dueño: README "Recordatorios y avisos por plantilla (WhatsApp)" y "Recordatorios de citas por correo"), integraciones (POS; ~~Google Calendar~~, adelantado por decisión del dueño: espejo de reservas y bloqueo de horas ocupadas, README "Google Calendar").
 
 El orden y el alcance de lo que viene después están en `docs/ROADMAP.md`.
 

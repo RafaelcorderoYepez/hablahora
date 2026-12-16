@@ -39,7 +39,7 @@ export type {
   CustomerNotice,
   BookingChange,
 } from "./booking/service.js";
-export { bookingAlertEmail, bookingNoticeEmail, type BookingAlert, type BookingNoticeKind, type StayNoticeFields } from "./email/booking-notice.js";
+export { bookingAlertEmail, bookingNoticeEmail, reminderEmail, type BookingAlert, type BookingNoticeKind, type StayNoticeFields } from "./email/booking-notice.js";
 export {
   orderAlertEmail,
   orderCustomerEmail,
@@ -74,6 +74,7 @@ export { parseWebhook, parseStatuses, verifySignature, splitForWhatsApp, type In
 export { KeyedQueue, BackgroundTasks } from "./util/keyed-queue.js";
 export { LogEmailSender, MemoryEmailSender, type EmailSender, type EmailMessage } from "./email/sender.js";
 export { PostmarkEmailSender } from "./email/postmark.js";
+export * from "./email/reminders.js";
 export { EmailCodeService, type RequestCodeResult, type VerifyCodeResult } from "./customers/email-code.js";
 export {
   MerchantError,
