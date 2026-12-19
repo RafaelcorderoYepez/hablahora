@@ -195,14 +195,16 @@ const agendaRoute = createRoute({
   getParentRoute: parent,
   path: "/agenda",
   // `date`: el día de la agenda por horas; `from`: el primer día del calendario de habitaciones
-  validateSearch: (s: Record<string, unknown>): { date?: string; from?: string } => {
+  // `view`: día o semana (sin él, la agenda elige según el equipo)
+  validateSearch: (s: Record<string, unknown>): { date?: string; from?: string; view?: "day" | "week" } => {
     const date = text(s.date, DATE);
     const from = text(s.from, DATE);
-    return { ...(date ? { date } : {}), ...(from ? { from } : {}) };
+    const view = s.view === "day" || s.view === "week" ? s.view : undefined;
+    return { ...(date ? { date } : {}), ...(from ? { from } : {}), ...(view ? { view } : {}) };
   },
   component: function Agenda() {
-    const { date, from } = agendaRoute.useSearch();
-    return <ByModel stay={<StayCalendarPage from={from} />} other={<AgendaPage date={date} />} />;
+    const { date, from, view } = agendaRoute.useSearch();
+    return <ByModel stay={<StayCalendarPage from={from} />} other={<AgendaPage date={date} view={view} />} />;
   },
 });
 

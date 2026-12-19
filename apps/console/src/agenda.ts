@@ -119,6 +119,46 @@ export function addDays(date: string, n: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+/** El lunes de la semana de una fecha ("2026-12-19", sábado → "2026-12-14"). */
+export function weekStart(date: string): string {
+  const dow = new Date(`${date}T12:00:00Z`).getUTCDay(); // 0 = domingo
+  return addDays(date, -((dow + 6) % 7));
+}
+
+/** Los 7 días de la semana (lunes a domingo) de una fecha. */
+export function weekDays(date: string): string[] {
+  const monday = weekStart(date);
+  return Array.from({ length: 7 }, (_, i) => addDays(monday, i));
+}
+
+/** "14 – 20 de diciembre" / "Dec 14 – 20" (la fecha ya es local: se formatea en UTC). */
+export function formatWeekRange(days: string[], locale: "es" | "en"): string {
+  const at = (d: string) => new Date(`${d}T12:00:00Z`);
+  return new Intl.DateTimeFormat(locale === "en" ? "en-US" : "es", { day: "numeric", month: "long", timeZone: "UTC" }).formatRange(
+    at(days[0]!),
+    at(days[days.length - 1]!),
+  );
+}
+
+/**
+ * Horas visibles de una semana de un profesional: la unión de lo que cada día mostraría
+ * para él, así las 7 columnas quedan alineadas en la misma grilla.
+ */
+export function weekVisibleRange(
+  days: {
+    open: MinuteRange[];
+    staff: { id: string; windows: MinuteRange[] }[];
+    bookings: { staff?: { id: string } | null; startMin: number; endMin: number }[];
+  }[],
+  staffId: string,
+): MinuteRange {
+  return visibleRange({
+    open: days.flatMap((d) => d.open),
+    staff: days.flatMap((d) => d.staff.filter((s) => s.id === staffId)),
+    bookings: days.flatMap((d) => d.bookings.filter((b) => b.staff?.id === staffId)),
+  });
+}
+
 /** La fecha de hoy en la zona del negocio. */
 export function todayIn(timezone: string, now = new Date()): string {
   // en-CA da YYYY-MM-DD

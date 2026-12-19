@@ -388,6 +388,128 @@ describe("mover arrastrando", () => {
   });
 });
 
+describe("agenda de la semana", () => {
+  // semana del lunes 12 al domingo 18 de octubre; Valeria atiende todos los días menos el domingo
+  const WEEK = ["2026-10-12", "2026-10-13", "2026-10-14", "2026-10-15", "2026-10-16", "2026-10-17", "2026-10-18"];
+  const weekAgenda = (d: string) => {
+    const closed = d === "2026-10-18";
+    const win = closed ? [] : [{ start: 540, end: 1140 }];
+    return {
+      ...AGENDA,
+      date: d,
+      open: win,
+      staff: [
+        { id: VALERIA, name: "Valeria", locationIds: [SITE], windows: win },
+        { id: CAMILA, name: "Camila", locationIds: [SITE], windows: win },
+      ],
+      bookings: [
+        ...(d === DATE ? [booking(), AGENDA.bookings[1]] : []),
+        ...(d === "2026-10-16"
+          ? [booking({ id: "b9", date: d, time: "15:00", endTime: "16:00", startMin: 900, endMin: 960, customer: { id: "c9", name: "Elena Soto", phone: null, email: null } })]
+          : []),
+      ],
+    };
+  };
+  const weekApi = (extra: Record<string, Handler> = {}) =>
+    api({ "GET /api/merchant/agenda": (_b, url) => weekAgenda(url.searchParams.get("date")!), ...extra });
+
+  it("pide los 7 días, con una pestaña por profesional y sus reservas de toda la semana", async () => {
+    weekApi();
+    renderAt(`/agenda?date=${DATE}&view=week`);
+    expect(await screen.findByRole("heading", { name: /12\s*[–-]\s*18 de octubre/i })).toBeTruthy();
+    const tabs = await screen.findAllByRole("tab");
+    expect(tabs.map((x) => x.textContent)).toEqual(["Valeria", "Camila"]);
+    expect(tabs[0].getAttribute("aria-selected")).toBe("true");
+    // las dos reservas de Valeria, de días distintos; la de Camila no
+    expect(await screen.findByRole("button", { name: /Rosa Díaz/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Elena Soto/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Marta Gómez/ })).toBeNull();
+    const asked = sent("GET", "/api/merchant/agenda").map((r) => r.url.searchParams.get("date")).sort();
+    expect(asked).toEqual(WEEK);
+    // el domingo no atiende
+    expect(screen.getByText("Cerrado")).toBeTruthy();
+
+    fireEvent.click(tabs[1]);
+    expect(await screen.findByRole("button", { name: /Marta Gómez/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Rosa Díaz/ })).toBeNull();
+    // cambiar de pestaña no vuelve a pedir nada
+    expect(sent("GET", "/api/merchant/agenda")).toHaveLength(7);
+  });
+
+  it("con un solo profesional abre en semana, sin vista elegida; con varios, en día", async () => {
+    weekApi({ "GET /api/merchant/staff": () => [STAFF[0]] });
+    renderAt(`/agenda?date=${DATE}`);
+    expect(await screen.findByRole("heading", { name: /12\s*[–-]\s*18 de octubre/i })).toBeTruthy();
+    cleanup();
+    weekApi();
+    renderAt(`/agenda?date=${DATE}`);
+    expect(await screen.findByRole("heading", { name: /miércoles, 14 de octubre/i })).toBeTruthy();
+    expect(screen.queryByRole("tab")).toBeNull();
+  });
+
+  it("el selector cambia entre día y semana, y la semana avanza de 7 en 7", async () => {
+    weekApi();
+    renderAt(`/agenda?date=${DATE}`);
+    expect((await screen.findByRole("button", { name: "Día" })).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Semana" }));
+    expect(await screen.findByRole("heading", { name: /12\s*[–-]\s*18 de octubre/i })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Semana siguiente" }));
+    expect(await screen.findByRole("heading", { name: /19\s*[–-]\s*25 de octubre/i })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Día" }));
+    expect(await screen.findByRole("heading", { name: /miércoles, 21 de octubre/i })).toBeTruthy();
+  });
+
+  it("las mesas no tienen vista semanal", async () => {
+    weekApi({
+      "GET /api/merchant/business": () => ({ ...BUSINESS, businessType: { ...BUSINESS.businessType, key: "restaurant", bookingModel: "table" } }),
+      "GET /api/merchant/tables": () => [],
+    });
+    renderAt(`/agenda?date=${DATE}&view=week`);
+    expect(await screen.findByRole("heading", { name: /miércoles, 14 de octubre/i })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Semana" })).toBeNull();
+  });
+
+  it("hacer clic en un hueco de otro día crea la reserva en ese día", async () => {
+    weekApi();
+    renderAt(`/agenda?date=${DATE}&view=week`);
+    await screen.findAllByRole("tab");
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      top: 0, left: 0, bottom: 600, right: 200, width: 200, height: 600, x: 0, y: 0, toJSON() {},
+    } as DOMRect);
+    const friday = document.querySelector('[data-drop-staff="' + VALERIA + '"][data-drop-date="2026-10-16"]')!;
+    fireEvent.click(friday, { clientY: 300 }); // 14:00
+    const dialog = await screen.findByRole("dialog");
+    expect((within(dialog).getByLabelText("Fecha") as HTMLInputElement).value).toBe("2026-10-16");
+  });
+
+  it("arrastrar a otro día pide confirmación con el día y mueve", async () => {
+    weekApi({ "POST /api/merchant/bookings/b1/reschedule": () => booking({ id: "b3", date: "2026-10-15", time: "10:00" }) });
+    let over = `[data-drop-staff="${VALERIA}"][data-drop-date="${DATE}"]`;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      top: 0, left: 0, bottom: 600, right: 200, width: 200, height: 600, x: 0, y: 0, toJSON() {},
+    } as DOMRect);
+    document.elementsFromPoint = () => [document.querySelector(over)!];
+    renderAt(`/agenda?date=${DATE}&view=week`);
+    const rosa = await screen.findByRole("button", { name: /Rosa Díaz/ });
+
+    fireEvent.pointerDown(rosa, { button: 0, pointerType: "mouse", clientX: 50, clientY: 70 }); // 10:10
+    over = `[data-drop-staff="${VALERIA}"][data-drop-date="2026-10-15"]`;
+    fireEvent.pointerMove(window, { clientX: 250, clientY: 70 });
+    fireEvent.pointerUp(window, { clientX: 250, clientY: 70 });
+
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText(/¿Mover a Valeria, jueves, 15 de octubre, 10:00\?/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Mover" }));
+    expect(await screen.findByText("Reserva movida.")).toBeTruthy();
+    expect(sent("POST", "/api/merchant/bookings/b1/reschedule")[0].body).toEqual({
+      date: "2026-10-15",
+      time: "10:00",
+      staffId: VALERIA,
+      outsideHours: false,
+    });
+  });
+});
+
 describe("listado de reservas", () => {
   it("filtra por estado y busca por cliente; el detalle se abre en el panel", async () => {
     api();

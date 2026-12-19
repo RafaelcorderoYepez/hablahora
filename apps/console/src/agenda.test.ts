@@ -13,6 +13,10 @@ import {
   placeBlocks,
   todayIn,
   visibleRange,
+  formatWeekRange,
+  weekDays,
+  weekStart,
+  weekVisibleRange,
 } from "./agenda.js";
 
 const range = { start: 540, end: 1140 }; // 9:00–19:00
@@ -131,5 +135,38 @@ describe("mover arrastrando", () => {
   it("pasada la medianoche es el día siguiente", () => {
     expect(minuteToDateTime("2026-10-14", 600)).toEqual({ date: "2026-10-14", time: "10:00" });
     expect(minuteToDateTime("2026-10-14", 1470)).toEqual({ date: "2026-10-15", time: "00:30" });
+  });
+});
+
+describe("semana", () => {
+  it("empieza el lunes: sábado, domingo y lunes caen en la misma semana", () => {
+    expect(weekStart("2026-12-19")).toBe("2026-12-14"); // sábado
+    expect(weekStart("2026-12-20")).toBe("2026-12-14"); // domingo
+    expect(weekStart("2026-12-14")).toBe("2026-12-14"); // lunes
+    expect(weekStart("2026-12-21")).toBe("2026-12-21"); // el lunes siguiente abre otra
+  });
+
+  it("siete días, de lunes a domingo, también al cruzar el año", () => {
+    expect(weekDays("2026-12-19")).toEqual(["2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18", "2026-12-19", "2026-12-20"]);
+    expect(weekDays("2027-01-01")).toEqual(["2026-12-28", "2026-12-29", "2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02", "2027-01-03"]);
+  });
+
+  it("el título de la semana en es y en", () => {
+    const days = weekDays("2026-12-19");
+    expect(formatWeekRange(days, "es")).toMatch(/14\s*[–-]\s*20 de diciembre/);
+    expect(formatWeekRange(days, "en")).toMatch(/December 14\s*[–-]\s*20/);
+  });
+
+  it("las horas visibles de la semana son la unión de los días de ese profesional", () => {
+    const monday = { open: [{ start: 540, end: 1080 }], staff: [{ id: "v", windows: [{ start: 540, end: 1080 }] }], bookings: [] };
+    const saturday = {
+      open: [{ start: 600, end: 840 }],
+      staff: [{ id: "v", windows: [{ start: 600, end: 840 }] }, { id: "c", windows: [{ start: 300, end: 1380 }] }],
+      bookings: [{ staff: { id: "v" }, startMin: 1100, endMin: 1180 }, { staff: { id: "c" }, startMin: 0, endMin: 60 }],
+    };
+    // lo de Camila no cuenta (el open del local sí): de 9:00 a 20:00 por la reserva de Valeria
+    expect(weekVisibleRange([monday, saturday], "v")).toEqual({ start: 540, end: 1200 });
+    // sin nada, el rango por defecto de siempre
+    expect(weekVisibleRange([{ open: [], staff: [], bookings: [] }], "v")).toEqual({ start: 540, end: 1080 });
   });
 });

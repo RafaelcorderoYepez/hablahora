@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import type { AgendaBooking, DayAgenda, MerchantBooking } from "@hablahora/contracts";
 import { Button, cn, ConfirmDialog, Input, Select, Sheet } from "@hablahora/ui";
@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import {
   addDays,
   dropStart,
+  formatWeekRange,
   hourMarks,
   isOutside,
   minuteToDateTime,
@@ -20,13 +21,15 @@ import {
   toPercent,
   todayIn,
   visibleRange,
+  weekDays,
+  weekVisibleRange,
   type MinuteRange,
 } from "../agenda.js";
 import { PageHeader, useSite } from "../components/AppShell.js";
 import { BookingDetails, BLOCK_TONE, bookingName, formatDay, NewBookingForm, STATUS_TONE, useBookingAction } from "../components/BookingPanel.js";
 import { Loaded } from "../components/common.js";
 import { useI18n } from "../i18n.js";
-import { agendaQuery, businessQuery, write } from "../queries.js";
+import { agendaQuery, businessQuery, staffQuery, write } from "../queries.js";
 import { siteColor } from "../site.js";
 import { useBookingModel } from "../booking-model.js";
 import { useStaffLabel } from "../staff-label.js";
@@ -34,8 +37,8 @@ import { useStaffLabel } from "../staff-label.js";
 /** Alto de una hora en la grilla. */
 const HOUR_PX = 72;
 
-/** Agenda del día: una columna por profesional, reservas por estado, horario sombreado. */
-export function AgendaPage({ date: dateParam }: { date?: string }) {
+/** Agenda: del día (una columna por profesional) o de la semana (una pestaña por profesional, una columna por día). */
+export function AgendaPage({ date: dateParam, view: viewParam }: { date?: string; view?: "day" | "week" }) {
   const { t, locale } = useI18n();
   const a = t.agenda;
   const navigate = useNavigate();
@@ -44,25 +47,39 @@ export function AgendaPage({ date: dateParam }: { date?: string }) {
   const today = timezone ? todayIn(timezone) : undefined;
   const date = dateParam ?? today;
   const { items: sites, current } = useSite();
+  const model = useBookingModel();
   // "" = toda la empresa
   const [site, setSite] = useState("");
-  const agenda = useQuery({ ...agendaQuery(date ?? "", site || undefined), enabled: !!date });
+  // sin vista elegida: la semana si atiende una sola persona, el día si son varias (las mesas, siempre el día)
+  const staffList = useQuery({ ...staffQuery, enabled: model === "staff" && !viewParam });
+  const canWeek = model === "staff";
+  const defaultView: "day" | "week" | undefined =
+    model !== "staff" ? "day" : staffList.isPending ? undefined : staffList.data ? (staffList.data.filter((s) => s.active).length <= 1 ? "week" : "day") : "day";
+  const view: "day" | "week" | undefined = canWeek ? (viewParam ?? defaultView) : "day";
+  const week = view === "week";
+  const shown = date ? (week ? weekDays(date) : [date]) : [];
+  const days = useQueries({
+    queries: shown.map((d) => ({ ...agendaQuery(d, site || undefined), enabled: !!date && view !== undefined })),
+  });
   const [open, setOpen] = useState<MerchantBooking | null>(null);
-  const [creating, setCreating] = useState<{ staffId?: string; time?: string } | null>(null);
+  const [creating, setCreating] = useState<{ staffId?: string; time?: string; date?: string } | null>(null);
   // dónde se atiende una reserva nueva: el sitio filtrado; si no, el elegido arriba si la persona atiende ahí; si no, uno suyo
   const newBookingSite = (staffId?: string): string | null => {
     if (site) return site;
-    const theirs = agenda.data?.staff.find((s) => s.id === staffId)?.locationIds ?? [];
+    const theirs = days[0]?.data?.staff.find((s) => s.id === staffId)?.locationIds ?? [];
     if (!staffId || !current || theirs.includes(current.id)) return current?.id ?? null;
     return theirs[0] ?? current.id;
   };
 
-  const go = (d: string) => void navigate({ to: "/agenda", search: d === today ? {} : { date: d } });
+  const go = (d: string, v: "day" | "week" | undefined = viewParam) =>
+    void navigate({ to: "/agenda", search: { ...(d === today ? {} : { date: d }), ...(v ? { view: v } : {}) } });
+  const step = week ? 7 : 1;
+  const inToday = !!today && shown.includes(today);
 
   return (
     <>
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <PageHeader title={a.title} subtitle={a.subtitle} />
+        <PageHeader title={a.title} subtitle={week ? a.subtitleWeek : a.subtitle} />
         <Button variant="brand" onClick={() => setCreating({})} disabled={!date}>
           <Plus className="h-4 w-4" aria-hidden="true" />
           {a.newBooking}
@@ -71,16 +88,33 @@ export function AgendaPage({ date: dateParam }: { date?: string }) {
 
       {date ? (
         <div className="mb-6 flex flex-wrap items-center gap-2">
-          <Button variant="outline" size="icon" aria-label={a.prevDay} onClick={() => go(addDays(date, -1))}>
+          <Button variant="outline" size="icon" aria-label={week ? a.prevWeek : a.prevDay} onClick={() => go(addDays(date, -step))}>
             <ChevronLeft className="h-4 w-4" aria-hidden="true" />
           </Button>
-          <Button variant="outline" onClick={() => today && go(today)} disabled={date === today}>
+          <Button variant="outline" onClick={() => today && go(today)} disabled={inToday}>
             {a.today}
           </Button>
-          <Button variant="outline" size="icon" aria-label={a.nextDay} onClick={() => go(addDays(date, 1))}>
+          <Button variant="outline" size="icon" aria-label={week ? a.nextWeek : a.nextDay} onClick={() => go(addDays(date, step))}>
             <ChevronRight className="h-4 w-4" aria-hidden="true" />
           </Button>
-          <h2 className="min-w-0 flex-1 px-2 text-lg font-semibold first-letter:uppercase">{formatDay(date, locale)}</h2>
+          <h2 className="min-w-0 flex-1 px-2 text-lg font-semibold first-letter:uppercase">
+            {week ? formatWeekRange(shown, locale) : formatDay(date, locale)}
+          </h2>
+          {canWeek && view ? (
+            <div role="group" aria-label={a.viewLabel} className="inline-flex overflow-hidden rounded-lg border border-line">
+              {(["day", "week"] as const).map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  aria-pressed={view === v}
+                  onClick={() => go(date, v)}
+                  className={cn("px-3 py-2 text-sm font-semibold", view === v ? "bg-brand text-brand-ink" : "bg-surface text-muted hover:text-ink")}
+                >
+                  {v === "day" ? a.viewDay : a.viewWeek}
+                </button>
+              ))}
+            </div>
+          ) : null}
           <label className="sr-only" htmlFor="agenda-date">
             {a.date}
           </label>
@@ -103,18 +137,26 @@ export function AgendaPage({ date: dateParam }: { date?: string }) {
         </div>
       ) : null}
 
-      {date && timezone ? (
-        <Loaded query={agenda}>
-          {(day) => (
-            <DayGrid
-              day={day}
-              isToday={day.date === today}
-              timezone={timezone}
-              onOpen={setOpen}
-              onCreate={(staffId, time) => setCreating({ staffId, time })}
-            />
-          )}
-        </Loaded>
+      {date && timezone && view ? (
+        days.some((q) => q.isPending || q.isError) ? (
+          <Loaded query={(days.find((q) => q.isError) ?? days.find((q) => q.isPending))!}>{() => null}</Loaded>
+        ) : week ? (
+          <WeekGrid
+            days={days.map((q) => q.data!)}
+            today={today}
+            timezone={timezone}
+            onOpen={setOpen}
+            onCreate={(staffId, time, d) => setCreating({ staffId, time, date: d })}
+          />
+        ) : (
+          <DayGrid
+            day={days[0]!.data!}
+            isToday={days[0]!.data!.date === today}
+            timezone={timezone}
+            onOpen={setOpen}
+            onCreate={(staffId, time) => setCreating({ staffId, time })}
+          />
+        )
       ) : (
         <Loaded query={business}>{() => null}</Loaded>
       )}
@@ -125,11 +167,11 @@ export function AgendaPage({ date: dateParam }: { date?: string }) {
       <Sheet open={creating !== null} onOpenChange={(o) => !o && setCreating(null)} title={a.newTitle}>
         {creating && date ? (
           <NewBookingForm
-            key={`${creating.staffId}-${creating.time}`}
+            key={`${creating.staffId}-${creating.date}-${creating.time}`}
             initial={{ date, ...creating, locationId: newBookingSite(creating.staffId) }}
             onDone={(b) => {
               setCreating(null);
-              if (b.date !== date) go(b.date);
+              if (!shown.includes(b.date)) go(b.date);
             }}
           />
         ) : null}
@@ -159,19 +201,10 @@ function DayGrid({
   const height = ((range.end - range.start) / 60) * HOUR_PX;
   const [mobileStaff, setMobileStaff] = useState(day.staff[0]?.id ?? "");
   const now = isToday ? minutesNowIn(timezone) : null;
-  const { drag, pending, setPending, startDrag, suppressClick } = useDragMove(day, range);
+  const { drag, pending, setPending, startDrag, suppressClick } = useDragMove([day], range);
   const pendingStaff = pending ? day.staff.find((s) => s.id === pending.staffId) : undefined;
-  const target = pending ? minuteToDateTime(day.date, pending.start) : null;
-  const move = useBookingAction(
-    (m: { bookingId: string; date: string; time: string; staffId: string; outsideHours: boolean }) =>
-      write<MerchantBooking>("POST", `/api/merchant/bookings/${m.bookingId}/reschedule`, {
-        date: m.date,
-        time: m.time,
-        staffId: m.staffId,
-        outsideHours: m.outsideHours,
-      }),
-    a.moved,
-  );
+  const target = pending ? minuteToDateTime(pending.date, pending.start) : null;
+  const move = useMoveBooking();
 
   if (day.staff.length === 0) return <p className="rounded-2xl border border-dashed border-line p-8 text-muted">{table ? a.noTables : a.noStaff}</p>;
 
@@ -194,21 +227,7 @@ function DayGrid({
 
       <div className="overflow-x-auto rounded-2xl border border-line bg-surface">
         <div className="flex min-w-full">
-          {/* columna de horas */}
-          <div className="sticky left-0 z-10 w-14 flex-none border-r border-line bg-surface">
-            <div className="h-11 border-b border-line" />
-            <div className="relative" style={{ height }}>
-              {hourMarks(range).map((m) => (
-                <span
-                  key={m}
-                  className="absolute right-2 -translate-y-1/2 text-xs text-muted tabular-nums first:translate-y-0"
-                  style={{ top: `${toPercent(m, range)}%` }}
-                >
-                  {minuteToTime(m)}
-                </span>
-              ))}
-            </div>
-          </div>
+          <HoursColumn range={range} height={height} />
           {day.staff.map((s) => (
             <StaffColumn
               key={s.id}
@@ -224,6 +243,7 @@ function DayGrid({
               now={now}
               className={cn(s.id !== mobileStaff && "hidden md:flex")}
               staffId={s.id}
+              date={day.date}
               drag={drag}
               onGrab={startDrag}
               onOpen={(b) => !suppressClick.current && onOpen(b)}
@@ -232,19 +252,214 @@ function DayGrid({
           ))}
         </div>
       </div>
-      <ConfirmDialog
-        open={pending !== null}
-        onOpenChange={(o) => !o && setPending(null)}
-        title={pending && pendingStaff && target ? a.dragTitle(pendingStaff.name, target.time) : ""}
-        description={
-          pending && pendingStaff
-            ? [a.dragBody(bookingName(pending.booking) ?? "—", pending.booking.service.name), pending.outside ? a.dragOutside(pendingStaff.name) : "", a.notifies]
-                .filter(Boolean)
-                .join(" ")
-            : ""
-        }
-        confirmLabel={a.move}
-        cancelLabel={a.keep}
+      <MoveConfirm
+        pending={pending}
+        target={target}
+        staffName={pendingStaff?.name}
+        onCancel={() => setPending(null)}
+        onConfirm={() => {
+          if (pending && target) {
+            move.mutate({ bookingId: pending.booking.id, ...target, staffId: pending.staffId, outsideHours: pending.outside });
+          }
+          setPending(null);
+        }}
+      />
+    </div>
+  );
+}
+
+interface Pending {
+  booking: AgendaBooking;
+  staffId: string;
+  date: string;
+  start: number;
+  outside: boolean;
+}
+
+/** Mover una reserva (atómico: lo decide el servidor, que también avisa al cliente). */
+function useMoveBooking() {
+  const { t } = useI18n();
+  return useBookingAction(
+    (m: { bookingId: string; date: string; time: string; staffId: string; outsideHours: boolean }) =>
+      write<MerchantBooking>("POST", `/api/merchant/bookings/${m.bookingId}/reschedule`, {
+        date: m.date,
+        time: m.time,
+        staffId: m.staffId,
+        outsideHours: m.outsideHours,
+      }),
+    t.agenda.moved,
+  );
+}
+
+/** Confirmación al soltar una reserva en otro lugar. En la semana el título dice también el día. */
+function MoveConfirm({
+  pending,
+  target,
+  staffName,
+  withDay,
+  onCancel,
+  onConfirm,
+}: {
+  pending: Pending | null;
+  target: { date: string; time: string } | null;
+  staffName: string | undefined;
+  withDay?: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const { t, locale } = useI18n();
+  const a = t.agenda;
+  const title =
+    pending && staffName && target
+      ? withDay
+        ? a.dragTitleDay(staffName, formatDay(target.date, locale, { weekday: "long", day: "numeric", month: "long" }), target.time)
+        : a.dragTitle(staffName, target.time)
+      : "";
+  return (
+    <ConfirmDialog
+      open={pending !== null}
+      onOpenChange={(o) => !o && onCancel()}
+      title={title}
+      description={
+        pending && staffName
+          ? [a.dragBody(bookingName(pending.booking) ?? "—", pending.booking.service.name), pending.outside ? a.dragOutside(staffName) : "", a.notifies]
+              .filter(Boolean)
+              .join(" ")
+          : ""
+      }
+      confirmLabel={a.move}
+      cancelLabel={a.keep}
+      onConfirm={onConfirm}
+    />
+  );
+}
+
+/** La columna de horas de la izquierda. */
+function HoursColumn({ range, height }: { range: MinuteRange; height: number }) {
+  return (
+    <div className="sticky left-0 z-10 w-14 flex-none border-r border-line bg-surface">
+      <div className="h-11 border-b border-line" />
+      <div className="relative" style={{ height }}>
+        {hourMarks(range).map((m) => (
+          <span
+            key={m}
+            className="absolute right-2 -translate-y-1/2 text-xs text-muted tabular-nums first:translate-y-0"
+            style={{ top: `${toPercent(m, range)}%` }}
+          >
+            {minuteToTime(m)}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Agenda de la semana: una pestaña por profesional y, debajo, sus 7 días (lunes a domingo).
+ * Comparte columnas, arrastre y confirmación con la del día; arrastrar también cambia de día.
+ */
+function WeekGrid({
+  days,
+  today,
+  timezone,
+  onOpen,
+  onCreate,
+}: {
+  days: DayAgenda[];
+  today: string | undefined;
+  timezone: string;
+  onOpen: (b: AgendaBooking) => void;
+  onCreate: (staffId: string, time: string, date: string) => void;
+}) {
+  const { t, locale } = useI18n();
+  const a = t.agenda;
+  const staffLabel = useStaffLabel();
+  const staff = days[0]?.staff ?? [];
+  const [picked, setPicked] = useState("");
+  const staffId = staff.some((s) => s.id === picked) ? picked : (staff[0]?.id ?? "");
+  const person = staff.find((s) => s.id === staffId);
+  const range = weekVisibleRange(days, staffId);
+  const height = ((range.end - range.start) / 60) * HOUR_PX;
+  const now = today && days.some((d) => d.date === today) ? minutesNowIn(timezone) : null;
+  // en el teléfono, un día a la vez
+  const [mobileDay, setMobileDay] = useState(today && days.some((d) => d.date === today) ? today : (days[0]?.date ?? ""));
+  const shownDay = days.some((d) => d.date === mobileDay) ? mobileDay : (days[0]?.date ?? "");
+  const { drag, pending, setPending, startDrag, suppressClick } = useDragMove(days, range);
+  const target = pending ? minuteToDateTime(pending.date, pending.start) : null;
+  const move = useMoveBooking();
+
+  if (staff.length === 0 || !person) return <p className="rounded-2xl border border-dashed border-line p-8 text-muted">{a.noStaff}</p>;
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div role="tablist" aria-label={a.staffTabs || staffLabel.one} className="flex gap-1 overflow-x-auto border-b border-line">
+        {staff.map((s) => (
+          <button
+            key={s.id}
+            type="button"
+            role="tab"
+            aria-selected={s.id === staffId}
+            onClick={() => setPicked(s.id)}
+            className={cn(
+              "-mb-px flex-none border-b-2 px-4 py-2 text-sm font-semibold",
+              s.id === staffId ? "border-brand text-brand" : "border-transparent text-muted hover:text-ink",
+            )}
+          >
+            {s.name}
+          </button>
+        ))}
+      </div>
+
+      <div className="md:hidden">
+        <label htmlFor="agenda-week-day" className="mb-1.5 block text-sm font-semibold">
+          {a.date}
+        </label>
+        <Select id="agenda-week-day" value={shownDay} onChange={(e) => setMobileDay(e.target.value)}>
+          {days.map((d) => (
+            <option key={d.date} value={d.date}>
+              {formatDay(d.date, locale)}
+            </option>
+          ))}
+        </Select>
+      </div>
+
+      <div role="tabpanel" className="overflow-x-auto rounded-2xl border border-line bg-surface">
+        <div className="flex min-w-full">
+          <HoursColumn range={range} height={height} />
+          {days.map((d) => {
+            const mine = d.staff.find((s) => s.id === staffId);
+            return (
+              <StaffColumn
+                key={d.date}
+                name={formatDay(d.date, locale, { weekday: "short", day: "numeric" })}
+                sites={!mine || mine.windows.length ? [] : [a.dayClosed]}
+                siteIndex={(id) => d.locations.findIndex((l) => l.id === id)}
+                showSite={d.locations.length > 1}
+                windows={mine?.windows ?? []}
+                bookings={d.bookings.filter((b) => b.staff?.id === staffId)}
+                busy={(d.busy ?? []).filter((x) => x.resourceId === staffId)}
+                range={range}
+                height={height}
+                now={d.date === today ? now : null}
+                className={cn(d.date !== shownDay && "hidden md:flex")}
+                staffId={staffId}
+                date={d.date}
+                headerTone={d.date === today ? "today" : undefined}
+                drag={drag}
+                onGrab={startDrag}
+                onOpen={(b) => !suppressClick.current && onOpen(b)}
+                onCreate={(time) => !suppressClick.current && onCreate(staffId, time, d.date)}
+              />
+            );
+          })}
+        </div>
+      </div>
+      <MoveConfirm
+        withDay
+        pending={pending}
+        target={target}
+        staffName={person.name}
+        onCancel={() => setPending(null)}
         onConfirm={() => {
           if (pending && target) {
             move.mutate({ bookingId: pending.booking.id, ...target, staffId: pending.staffId, outsideHours: pending.outside });
@@ -258,6 +473,8 @@ function DayGrid({
 
 interface Drag {
   booking: AgendaBooking;
+  /** día de la columna donde cae */
+  date: string;
   /** minutos entre el inicio de la reserva y el punto donde se tomó */
   grabOffsetMin: number;
   staffId: string;
@@ -272,10 +489,10 @@ interface Drag {
  * Mientras se arrastra, una silueta muestra dónde caería; al soltar en otro
  * lugar se pide confirmación, porque se le avisa al cliente.
  */
-function useDragMove(day: DayAgenda, range: MinuteRange) {
+function useDragMove(days: DayAgenda[], range: MinuteRange) {
   const { t } = useI18n();
   const [drag, setDrag] = useState<Drag | null>(null);
-  const [pending, setPending] = useState<{ booking: AgendaBooking; staffId: string; start: number; outside: boolean } | null>(null);
+  const [pending, setPending] = useState<Pending | null>(null);
   const dragRef = useRef<Drag | null>(null);
   // tras soltar, el navegador manda un clic: no debe abrir el panel ni crear una reserva
   const suppressClick = useRef(false);
@@ -290,11 +507,12 @@ function useDragMove(day: DayAgenda, range: MinuteRange) {
   const startDrag = (e: ReactPointerEvent<HTMLElement>, booking: AgendaBooking, staffId: string) => {
     if (e.button !== 0 || e.pointerType === "touch" || !["pending", "confirmed"].includes(booking.status)) return;
     const column = e.currentTarget.closest("[data-drop-staff]");
-    if (!column) return;
+    if (!column || !(column instanceof HTMLElement)) return;
     const origin = { x: e.clientX, y: e.clientY };
     const duration = booking.endMin - booking.startMin;
     dragRef.current = {
       booking,
+      date: column.dataset.dropDate ?? booking.date,
       grabOffsetMin: minuteIn(column, e.clientY) - booking.startMin,
       staffId,
       start: booking.startMin,
@@ -308,9 +526,10 @@ function useDragMove(day: DayAgenda, range: MinuteRange) {
       if (!d.moved && Math.hypot(ev.clientX - origin.x, ev.clientY - origin.y) < 5) return;
       const over = document.elementsFromPoint(ev.clientX, ev.clientY).find((el) => el instanceof HTMLElement && el.dataset.dropStaff);
       const staffId = over instanceof HTMLElement ? over.dataset.dropStaff! : d.staffId;
+      const date = over instanceof HTMLElement ? (over.dataset.dropDate ?? d.date) : d.date;
       const start = over ? dropStart(minuteIn(over, ev.clientY), d.grabOffsetMin, duration, range) : d.start;
-      const others = day.bookings.filter((b) => b.staff?.id === staffId);
-      const next: Drag = { ...d, moved: true, staffId, start, blocked: overlapsOther(others, start, start + duration, booking.id) };
+      const others = (days.find((x) => x.date === date)?.bookings ?? []).filter((b) => b.staff?.id === staffId);
+      const next: Drag = { ...d, moved: true, staffId, date, start, blocked: overlapsOther(others, start, start + duration, booking.id) };
       dragRef.current = next;
       setDrag(next);
     };
@@ -322,10 +541,10 @@ function useDragMove(day: DayAgenda, range: MinuteRange) {
       if (!d?.moved) return;
       suppressClick.current = true;
       setTimeout(() => (suppressClick.current = false), 0);
-      if (d.staffId === booking.staff?.id && d.start === booking.startMin) return;
+      if (d.staffId === booking.staff?.id && d.date === booking.date && d.start === booking.startMin) return;
       if (d.blocked) return void toast.error(t.agenda.dragBusy);
-      const windows = day.staff.find((s) => s.id === d.staffId)?.windows ?? [];
-      setPending({ booking, staffId: d.staffId, start: d.start, outside: isOutside(windows, d.start, d.start + duration) });
+      const windows = days.find((x) => x.date === d.date)?.staff.find((s) => s.id === d.staffId)?.windows ?? [];
+      setPending({ booking, staffId: d.staffId, date: d.date, start: d.start, outside: isOutside(windows, d.start, d.start + duration) });
     };
     const onKey = (ev: KeyboardEvent) => {
       if (ev.key !== "Escape") return;
@@ -360,6 +579,8 @@ function StaffColumn({
   now,
   className,
   staffId,
+  date,
+  headerTone,
   drag,
   onGrab,
   onOpen,
@@ -379,6 +600,10 @@ function StaffColumn({
   now: number | null;
   className?: string;
   staffId: string;
+  /** el día que muestra la columna */
+  date: string;
+  /** resalta el encabezado (el día de hoy en la semana) */
+  headerTone?: "today";
   drag: Drag | null;
   onGrab: (e: ReactPointerEvent<HTMLElement>, b: AgendaBooking, staffId: string) => void;
   onOpen: (b: AgendaBooking) => void;
@@ -388,13 +613,19 @@ function StaffColumn({
   const a = t.agenda;
   return (
     <div className={cn("flex min-w-44 flex-1 flex-col border-r border-line last:border-r-0", className)}>
-      <div className="flex h-11 flex-col items-center justify-center border-b border-line px-2 leading-tight">
+      <div
+        className={cn(
+          "flex h-11 flex-col items-center justify-center border-b border-line px-2 leading-tight",
+          headerTone === "today" && "bg-brand/10 text-brand",
+        )}
+      >
         <span className="max-w-full truncate font-semibold">{name}</span>
         {sites.length ? <span className="max-w-full truncate text-xs text-muted">{sites.join(" · ")}</span> : null}
       </div>
       <div
         className="relative cursor-copy"
         data-drop-staff={staffId}
+        data-drop-date={date}
         style={{ height }}
         onClick={(e) => {
           const rect = e.currentTarget.getBoundingClientRect();
@@ -442,7 +673,7 @@ function StaffColumn({
             style={{ top: `${toPercent(now, range)}%` }}
           />
         ) : null}
-        {drag?.staffId === staffId ? (
+        {drag?.staffId === staffId && drag.date === date ? (
           <div
             aria-hidden="true"
             className={cn(
