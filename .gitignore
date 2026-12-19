@@ -14,3 +14,4 @@ playwright-report/
 
 # credenciales de usuarios de prueba (solo locales)
 credenciales-prueba.local.md
+.playwright-mcp/
