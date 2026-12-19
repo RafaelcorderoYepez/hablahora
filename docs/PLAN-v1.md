@@ -182,7 +182,16 @@ Cada hito termina con tests en verde y algo que se puede probar a mano.
     `trustProxy`, correo por Postmark, errores a Sentry (API y apps), logo del negocio en su chat,
     aviso de privacidad del chat y pruebas de punta a punta con Playwright (en CI).
   - [ ] Parte 2: staging (hosting, dominio, correo verificado, copias con prueba de restauración,
-    monitor de disponibilidad).
+    monitor de disponibilidad). **En curso (18-dic-2026):**
+    - [x] Hosting decidido y probado: servicio web en Render, base en Neon (el Postgres de Render se descartó: sin `BYPASSRLS`),
+      DNS en Cloudflare. Migraciones 0000-0032 aplicadas, roles `app_user`/`auth_user` con LOGIN.
+    - [x] Dominio: `app.hablahora.cl` (consola) y `chat.hablahora.cl` (chat), HTTPS válido y cabeceras de seguridad.
+    - [x] Correo: Postmark con dominio verificado (DKIM y Return-Path); la invitación a un negocio llegó de punta a punta.
+      La cuenta sigue en modo de prueba (solo entrega a `@hablahora.cl`; falta pedir la aprobación). Cloudflare Email Routing
+      reenvía direcciones del dominio al correo del dueño.
+    - [x] Administrador de plataforma creado y reserva de prueba por el chat con el agente real (clave de staging).
+    - [ ] Copias con restauración probada (Neon), monitor de `/health`, Sentry, humo de Playwright contra staging,
+      webhooks de Meta hacia staging, aprobación de Postmark, `sslmode=verify-full` explícito en las URLs.
   - [ ] Parte 3: producción y negocio piloto.
 
 El orden pone el chat (H3) antes que las consolas a propósito: es la forma más rápida
@@ -216,5 +225,5 @@ viendo datos reales en lugar de imaginarlos.
   - H4: consolas en los dos idiomas según cada usuario, correos de las consolas en su idioma, y
     campos opcionales en inglés para servicios (nombre, descripción) e instrucciones del agente;
     si faltan, el agente traduce.
-- **H7:** Hosting → recomendado un contenedor y Postgres 17 administrados en el este de EE. UU. (p. ej.
-  Render), a confirmar en la parte 2 tras probar roles, RLS y `SECURITY DEFINER` en su Postgres.
+- ~~**H7:** Hosting~~ → resuelto en staging: contenedor en Render y Postgres 17 en Neon (us-east-1), DNS en Cloudflare. El
+  Postgres de Render se probó y se descartó: no permite `BYPASSRLS`, y las funciones `SECURITY DEFINER` no saltan RLS forzado.

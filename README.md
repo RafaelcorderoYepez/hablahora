@@ -1546,6 +1546,37 @@ docker run --env-file .env.production -p 3000:3000 hablahora
   viven en memoria. Para varias instancias, pasar a pg-boss.
 - **Salud**: `GET /health`.
 
+### Staging (Render + Neon + Cloudflare)
+
+Entorno de pruebas desplegado en dic. 2026 (`app.hablahora.cl`, `chat.hablahora.cl`). Los secretos viven fuera del repositorio
+(archivos en el home del desarrollador con modo 600 y las variables del servicio en Render); nunca se pegan en un chat ni se imprimen.
+
+- **Base de datos: Neon, no Render.** El Postgres administrado de Render no permite crear ni tener `BYPASSRLS` (`permission denied`),
+  y las funciones `SECURITY DEFINER` (`resolve_web_location`, `email_reminders_due`, …) devuelven 0 filas con RLS forzado. En Neon,
+  el rol dueño del proyecto (creado desde su consola) trae `BYPASSRLS`, `CREATEROLE` y `CREATEDB`: la prueba de roles, extensiones
+  (`btree_gist`, `pgcrypto`) y `SECURITY DEFINER` pasa. Elegir **PostgreSQL 17** al crear el proyecto (el asistente de bienvenida usa 18
+  y no deja elegir), región us-east-1, **conexión directa** (sin pooler: se usa `SET LOCAL`) y la base con el mismo nombre del rol dueño.
+  No activar Neon Auth ni otros servicios: crea un esquema `auth` que choca con el nuestro.
+- **Migraciones y roles:** `DATABASE_ADMIN_URL=<dueño> node packages/db/dist/cli.js`; luego `ALTER ROLE app_user LOGIN PASSWORD …` y lo mismo
+  con `auth_user` (contraseñas largas, Neon rechaza las débiles). `platform_writer` queda sin LOGIN. Comprobado: como `app_user` no se ve
+  ningún negocio sin `app.tenant_id` (RLS aplica).
+- **Servicio web (Render):** Docker, rama `main`, región Virginia, instancia de US$7 (0,5 CPU, 512 MB), health check `/health`, una sola
+  instancia. Variables mínimas: `NODE_ENV=production`, `SERVE_STATIC=true`, `TRUST_PROXY=1`, `CONSOLE_URL`, `BETTER_AUTH_URL`,
+  `CHAT_PUBLIC_URL`, `DATABASE_URL` (`app_user`), `AUTH_DATABASE_URL` (`auth_user`), `BETTER_AUTH_SECRET`, `INTEGRATIONS_KEY`,
+  `ANTHROPIC_API_KEY` (una clave propia de staging con vencimiento), `EMAIL_PROVIDER=postmark`, `POSTMARK_SERVER_TOKEN`, `EMAIL_FROM`,
+  `SENTRY_ENVIRONMENT=staging`. `NODE_ENV=production` exige Postmark: con otro proveedor la API no arranca.
+- **DNS (Cloudflare, sin proxy):** CNAME `app` y `chat` hacia el servicio de Render; con el proxy encendido Render no verifica ni emite el
+  certificado (ni Postmark verifica el Return-Path). Los registros MX/TXT de Email Routing los administra Cloudflare (con candado).
+- **Correo:** Postmark (server transaccional "Live"; dominio verificado con DKIM y Return-Path `pm-bounces`). **Una cuenta nueva está en modo
+  de prueba** y solo entrega a direcciones del dominio verificado, así que los correos de HablaHora (invitaciones, recuperación de
+  contraseña) deben ir a direcciones `@hablahora.cl`. Se reciben con **Cloudflare Email Routing** (reenvío a un Gmail; regla por dirección,
+  catch-all apagado). Pendiente: pedir la aprobación de Postmark.
+- **Primer acceso:** el administrador de plataforma se crea con `create-platform-admin.js` (contraseña por `ADMIN_PASSWORD`, leída sin eco; las URLs
+  de la base van con `node --env-file`, nunca con `source`: traen `&`). Luego, un negocio desde `/plataforma`: la invitación llega por Postmark.
+- **Probado el 18-dic-2026:** reserva completa por el chat web con el agente real (clave de staging, Sonnet) y su traza en la consola.
+- **Pendiente en staging:** copias con restauración probada, monitor de `/health`, Sentry, humo de Playwright contra staging, webhooks de Meta
+  hacia staging, aprobación de Postmark y `sslmode=verify-full` explícito en las URLs (con `require` la librería `pg` avisa que cambiará de semántica).
+
 Pruebas de punta a punta (Playwright; córrelas también antes de subir a `main`, el CI las exige): `npm run build && npm run e2e` levanta su propio servidor
 (`e2e/server.mjs`: Postgres embebido, datos de prueba y LLM simulado) en `app.localhost` y
 `chat.localhost`. Con el Chrome instalado: `PW_CHANNEL=chrome npm run e2e`. Contra staging solo las

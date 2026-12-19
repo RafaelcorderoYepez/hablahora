@@ -94,8 +94,10 @@ Entorno de desarrollo: WSL 2 (Ubuntu), proyecto dentro del disco de Linux, VS Co
 **Desarrollo local:** Postgres 17 en Docker dentro de WSL (`npm run db:up`, contenedor
 `hablahora-postgres`, puerto **5433**); los tests no lo necesitan. El 5432 es de otro
 proyecto: no tocarlo.
-**Hosting:** un contenedor (`Dockerfile`; la API sirve también las dos apps) y Postgres 17
-administrado; el proveedor se confirma en H7 parte 2 tras probar roles, RLS y `SECURITY DEFINER`.
+**Hosting (staging, dic. 2026):** un contenedor (`Dockerfile`; la API sirve también las dos apps) en **Render**,
+Postgres 17 en **Neon** y DNS en **Cloudflare** (dominio `hablahora.cl`, registrado en NIC Chile). **El Postgres administrado de
+Render no sirve:** no permite `BYPASSRLS` y las funciones `SECURITY DEFINER` devuelven 0 filas con RLS forzado; el rol dueño de la
+base debe tener `BYPASSRLS` (en Neon, el rol que crea el proyecto lo trae). Detalle y límites en el README ("Despliegue").
 Correo: Postmark (por HTTP, `PostmarkEmailSender`). Errores: Sentry (`@sentry/node`, `@sentry/react`).
 Archivos estáticos: `@fastify/static`. Pruebas de punta a punta: Playwright (`e2e/`).
 
