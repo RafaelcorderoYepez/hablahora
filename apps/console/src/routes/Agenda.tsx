@@ -441,7 +441,8 @@ function WeekGrid({
                 range={range}
                 height={height}
                 now={d.date === today ? now : null}
-                className={cn(d.date !== shownDay && "hidden md:flex")}
+                // siete columnas: más angostas que las del día, para que la semana quepa sin desplazarse
+                className={cn("min-w-28", d.date !== shownDay && "hidden md:flex")}
                 staffId={staffId}
                 date={d.date}
                 headerTone={d.date === today ? "today" : undefined}
