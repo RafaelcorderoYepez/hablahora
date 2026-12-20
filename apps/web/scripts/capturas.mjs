@@ -6,6 +6,7 @@
 //   2. levantar `npm run dev` con DATABASE_URL, DATABASE_ADMIN_URL y AUTH_DATABASE_URL de esa base.
 //   3. npm run capturas -w @hablahora/web -- --confirmo-base-aislada [--solo=chat|consola] [--idioma=en]
 // Con --idioma=en el chat y la consola van en inglés y las imágenes salen con el sufijo -en (agenda-semana-en.webp).
+//   4. npm run reducir -w @hablahora/web   (genera las versiones -s.webp que usa el srcset de la landing)
 // No toma nada de clientes reales ni de otros negocios: los nombres son inventados, los teléfonos son
 // de la serie +56 9 5555 xxxx y los correos son @example.com.
 import { chromium } from "@playwright/test";

@@ -9,7 +9,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "capturas": "node scripts/capturas.mjs",
-    "og": "node scripts/og.mjs"
+    "og": "node scripts/og.mjs",
+    "reducir": "node scripts/reducir.mjs"
   },
   "dependencies": {
     "@hablahora/ui": "*"

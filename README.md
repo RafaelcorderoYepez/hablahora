@@ -815,6 +815,7 @@ Ojo con el campo del comando de compilación: debe empezar por `npm`.
   contra tu base de desarrollo ni con datos de otros negocios. Los nombres son inventados, los teléfonos son de la serie `+56 9 5555 xxxx` y los correos
   `@example.com`. Convierte a WebP con el propio Chromium de Playwright (sin librerías). Revisa cada imagen a ojo antes de publicarla. Si cambian
   las dimensiones, actualiza `width` y `height` en `index.html`.
+- **Versiones chicas** (`*-s.webp`, la mitad del ancho; `npm run reducir -w @hablahora/web`): salen de las capturas ya hechas y las páginas las ofrecen con `srcset`/`sizes`, así un móvil no baja la imagen de 1410 px. **Después de rehacer capturas, corre `reducir`** o quedará una versión chica vieja.
 - **Vista previa en redes** (`public/og.png`, 1200×630): se genera con `npm run og -w @hablahora/web` (`scripts/og.html` + `og.mjs`, con las fuentes y
   los colores de la marca y un chat de ejemplo sin datos reales). La imagen apunta a `https://hablahora.cl/og.png`; las redes guardan la vista previa
   en caché (para probar sin esperar, pega el enlace con `?v=2`).

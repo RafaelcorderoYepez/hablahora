@@ -6,7 +6,7 @@
   X-Frame-Options: DENY
   Strict-Transport-Security: max-age=31536000
   Permissions-Policy: camera=(), microphone=(), geolocation=()
-  Content-Security-Policy: default-src 'self'; script-src 'self' https://chat.hablahora.cl; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src https://chat.hablahora.cl; frame-src https://chat.hablahora.cl; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://chat.hablahora.cl; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://chat.hablahora.cl; frame-src https://chat.hablahora.cl; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'
 
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
