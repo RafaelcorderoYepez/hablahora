@@ -225,6 +225,7 @@ Detalle en el README ("Sitio web (landing)"). `apps/web` es la página pública 
 - **Bilingüe con páginas paralelas:** español en la raíz e inglés en `/en/`; un texto nuevo se escribe en las dos y las dos llevan `hreflang`.
 - **Solo lo que existe hoy**, con el estado real de cada canal. Sin precios, testimonios ni logos de clientes sin acuerdo. Sin marcas de terceros.
 - **Las capturas son de mentira:** se generan contra una base aislada con el Salón Aurora (`capturas.mjs` exige `--confirmo-base-aislada`); nunca datos reales ni de Autana.
+- **Sin analítica de terceros:** la CSP bloquea el script de analítica de Cloudflare y el Real user monitoring está apagado en el panel; no se abre la CSP para él. Lighthouse (README) mide 100 en accesibilidad, buenas prácticas y SEO.
 
 ## Base de conocimiento (convenciones)
 

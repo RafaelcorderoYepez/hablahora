@@ -828,7 +828,16 @@ Ojo con el campo del comando de compilación: debe empezar por `npm`.
   Cada página trae `hreflang` hacia su par y el sitemap lo declara; un selector ("English" / "Español") en la cabecera y el pie de privacidad lleva
   de una a otra, sin redirigir por idioma del navegador. `og.png` y `og-en.png` (misma plantilla, textos en `scripts/og.mjs`) son las vistas previas de
   cada idioma. Las capturas en inglés (`*-en.webp`) salen de `capturas.mjs --idioma=en` (chat con el navegador en `en-US`, consola en inglés; el chat de la reserva reintenta con otro día hasta que la confirmación sale limpia, sin `**`). Los nombres de servicios y los textos de contexto del agente que se ven en la traza son los del negocio de ejemplo, en español. El chat de la demo detecta el idioma del navegador del visitante.
-- **Pendiente:** Lighthouse (no se midió); revisión legal del aviso de privacidad (en los dos idiomas).
+- **Lighthouse** (20-dic-2026, contra `hablahora.cl`, móvil y escritorio): accesibilidad, buenas prácticas y SEO en **100**; rendimiento 91 a 93 en móvil en la
+  primera visita (la imagen del hero espera al CSS y a `theme.js`, que no se difiere para evitar el destello de modo claro/oscuro) y 97 a 100 en escritorio.
+  Para medir bien, **usa un Chrome nuevo en cada corrida**: con el mismo perfil la segunda página sale con caché tibia y parece mejor de lo que es.
+  Lo que hubo que arreglar y conviene recordar:
+  - `connect-src` de la CSP lleva `'self'` (sin eso Lighthouse no puede leer `robots.txt` y el SEO baja a 92). No abre nada hacia afuera.
+  - **Cloudflare inyectaba su script de analítica** (`static.cloudflareinsights.com/beacon.min.js`), que la CSP bloquea y deja un error en consola.
+    Se apagó en el panel: proyecto Pages `hablahora-web` (Web Analytics) y dominio `hablahora.cl` → Speed → Real user monitoring → "Disable completely".
+    Si alguien lo vuelve a encender, el error reaparece; el sitio promete no usar analítica, así que no se abre la CSP para él.
+  - Las capturas se ofrecen en dos tamaños (`srcset`); sin eso Lighthouse marcaba unos 210 KiB de imágenes de más.
+- **Pendiente:** revisión legal del aviso de privacidad (en los dos idiomas), con plazos de retención y la razón social (Eje Operativo, en formación).
 
 ## Base de datos
 
