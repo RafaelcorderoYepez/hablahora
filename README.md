@@ -826,9 +826,8 @@ Ojo con el campo del comando de compilación: debe empezar por `npm`.
   traductor en tiempo de ejecución: **un texto nuevo se escribe en los dos archivos** (misma estructura, ids de ancla en inglés en la versión inglesa).
   Cada página trae `hreflang` hacia su par y el sitemap lo declara; un selector ("English" / "Español") en la cabecera y el pie de privacidad lleva
   de una a otra, sin redirigir por idioma del navegador. `og.png` y `og-en.png` (misma plantilla, textos en `scripts/og.mjs`) son las vistas previas de
-  cada idioma. Las capturas son del Salón Aurora en español y la página en inglés lo avisa; para tenerlas en inglés habría que sembrar un negocio con
-  textos en inglés y correr `capturas.mjs` con el idioma del chat y de la consola en inglés. El chat de la demo detecta el idioma del navegador del visitante.
-- **Pendiente:** Lighthouse (no se midió); revisión legal del aviso de privacidad (en los dos idiomas); capturas en inglés.
+  cada idioma. Las capturas en inglés (`*-en.webp`) salen de `capturas.mjs --idioma=en` (chat con el navegador en `en-US`, consola en inglés; el chat de la reserva reintenta con otro día hasta que la confirmación sale limpia, sin `**`). Los nombres de servicios y los textos de contexto del agente que se ven en la traza son los del negocio de ejemplo, en español. El chat de la demo detecta el idioma del navegador del visitante.
+- **Pendiente:** Lighthouse (no se midió); revisión legal del aviso de privacidad (en los dos idiomas).
 
 ## Base de datos
 

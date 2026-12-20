@@ -4,7 +4,8 @@
 // Salón Aurora recién sembrado (nunca la base de desarrollo del día a día) y con datos ficticios:
 //   1. createdb hablahora_capturas; migrar y sembrar con DATABASE_ADMIN_URL apuntando a ella.
 //   2. levantar `npm run dev` con DATABASE_URL, DATABASE_ADMIN_URL y AUTH_DATABASE_URL de esa base.
-//   3. npm run capturas -w @hablahora/web -- --confirmo-base-aislada [--solo=chat|consola]
+//   3. npm run capturas -w @hablahora/web -- --confirmo-base-aislada [--solo=chat|consola] [--idioma=en]
+// Con --idioma=en el chat y la consola van en inglés y las imágenes salen con el sufijo -en (agenda-semana-en.webp).
 // No toma nada de clientes reales ni de otros negocios: los nombres son inventados, los teléfonos son
 // de la serie +56 9 5555 xxxx y los correos son @example.com.
 import { chromium } from "@playwright/test";
@@ -19,6 +20,29 @@ if (!args.includes("--confirmo-base-aislada")) {
 }
 const solo = args.find((a) => a.startsWith("--solo="))?.slice(7);
 const paso = args.find((a) => a.startsWith("--paso="))?.slice(7); // agenda | bandeja | traza (dentro de la consola)
+const EN = args.find((a) => a.startsWith("--idioma="))?.slice(9) === "en";
+const SUF = EN ? "-en" : "";
+const LOCALE = EN ? "en-US" : "es-CL";
+// Días que se prueban en cada intento de la reserva (una reserva confirmada ocupa su hora: cada intento usa un día distinto).
+const DIAS = EN
+  ? ["Wednesday", "Thursday", "Friday", "Saturday", "Tuesday", "Thursday after that", "Friday after that", "Saturday after that"]
+  : ["miércoles", "jueves", "viernes", "sábado", "martes", "jueves de la semana siguiente", "viernes de la semana siguiente", "sábado de la semana siguiente"];
+// Lo que el script lee o escribe en pantalla, según el idioma (los textos salen de las i18n del chat y de la consola).
+const T = EN
+  ? {
+      placeholder: "Type your message", send: "Send", needsTeam: "Waiting for the team", reply: "Your reply", sent: "Reply sent.", trace: "Show trace", tool: "Tool",
+      chat1: [(d) => `Hi, I'd like a haircut for next ${d} afternoon`, "A women's cut, it's for me. What times do you have?", () => "4:00 pm works, with whoever is available",
+        "My name is Camila Rojas, my phone is +56 9 5555 0199 and my email is camila.rojas@example.com", "Yes, please confirm it"],
+      chat2: "Hi, I have a question about a color I got last week, I'd rather talk to a person please",
+      respuesta: "Hi, I'm Valeria from Salón Aurora. Tell me what happened with the color and we'll sort it out today.",
+    }
+  : {
+      placeholder: "Escribe tu mensaje", send: "Enviar", needsTeam: "Espera al equipo", reply: "Tu respuesta", sent: "Respuesta enviada.", trace: "Ver traza", tool: "Herramienta",
+      chat1: [(d) => `Hola, quiero un corte de pelo para el próximo ${d} en la tarde`, "Corte de mujer, es para mí. ¿Qué horarios tienen?", () => "Me sirve a las 16:00, con quien esté disponible",
+        "Me llamo Camila Rojas, mi teléfono es +56 9 5555 0199 y mi correo es camila.rojas@example.com", "Sí, confírmala por favor"],
+      chat2: "Hola, tengo una duda con un color que me hice la semana pasada, prefiero hablar con una persona por favor",
+      respuesta: "Hola, soy Valeria del Salón Aurora. Cuéntame qué pasó con el color y lo vemos hoy mismo.",
+    };
 
 const CHAT = process.env.CAPTURAS_CHAT ?? "http://localhost:5173/salon-aurora";
 const CONSOLA = process.env.CAPTURAS_CONSOLA ?? "http://localhost:5174";
@@ -85,16 +109,16 @@ async function webp(browser, png, calidad = 0.82) {
 async function guardar(browser, page, nombre, opts = {}) {
   const png = await page.screenshot({ type: "png", ...opts });
   const out = await webp(browser, png);
-  writeFileSync(join(OUT, `${nombre}.webp`), out);
-  console.log(`  ${nombre}.webp  ${(out.length / 1024).toFixed(0)} KB`);
+  writeFileSync(join(OUT, `${nombre}${SUF}.webp`), out);
+  console.log(`  ${nombre}${SUF}.webp  ${(out.length / 1024).toFixed(0)} KB`);
 }
 
 // ---------- chat ----------
 
 async function decir(page, texto, paso) {
   const aviso = page.locator("[role=status].rounded-full"); // el indicador de "escribiendo" (hay otro aviso fijo)
-  await page.getByRole("textbox", { name: "Escribe tu mensaje" }).fill(texto);
-  await page.getByRole("button", { name: "Enviar" }).click();
+  await page.getByRole("textbox", { name: T.placeholder }).fill(texto);
+  await page.getByRole("button", { name: T.send }).click();
   await aviso.waitFor({ state: "visible", timeout: 20_000 }).catch(() => {});
   await aviso.waitFor({ state: "hidden", timeout: 240_000 });
   await page.waitForTimeout(600);
@@ -102,32 +126,46 @@ async function decir(page, texto, paso) {
 }
 
 async function abrirChat(browser) {
-  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, locale: "es-CL", timezoneId: "America/Santiago", colorScheme: "light" });
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, locale: LOCALE, timezoneId: "America/Santiago", colorScheme: "light" });
   const page = await ctx.newPage();
   await page.goto(CHAT);
-  await page.getByRole("button", { name: "es", exact: true }).click().catch(() => {});
+  await page.getByRole("button", { name: EN ? "en" : "es", exact: true }).click().catch(() => {});
   return { ctx, page };
 }
 
 async function chat(browser) {
   console.log("Chat: reserva");
-  {
+  // El modelo no siempre responde igual: se repite la conversación hasta que termina confirmada y sin símbolos de formato
+  // (el chat no interpreta Markdown), cambiando de hora en cada intento porque una reserva confirmada ocupa la suya.
+  let listo = false;
+  for (const [n, dia] of DIAS.entries()) {
     const { ctx, page } = await abrirChat(browser);
-    await decir(page, "Hola, quiero un corte de pelo para el próximo miércoles en la tarde", "c1-1");
-    await decir(page, "Corte de mujer, es para mí. ¿Qué horarios tienen?", "c1-2");
-    await decir(page, "Me sirve a las 16:00, con quien esté disponible", "c1-3");
-    await decir(page, "Me llamo Camila Rojas, mi teléfono es +56 9 5555 0199 y mi correo es camila.rojas@example.com", "c1-4");
-    await decir(page, "Sí, confírmala por favor", "c1-5");
+    await decir(page, T.chat1[0](dia), "c1-1");
+    await decir(page, T.chat1[1], "c1-2");
+    await decir(page, T.chat1[2](), "c1-3");
+    await decir(page, T.chat1[3], "c1-4");
+    await decir(page, T.chat1[4], "c1-5");
+    const texto = await page.locator("body").innerText();
+    // confirmada de verdad: el agente lo dice en pasado ("is confirmed", "quedó confirmada"), no "te la confirmo"/"to confirm"
+    const confirmada = (EN ? /\b(is|are|was|been) confirmed\b|you're all set|all set/i : /confirmad[ao]\b/i).test(texto.slice(-700)) && !/haven't reserved|todavía no (he|la)/i.test(texto.slice(-700));
+    if (!confirmada || texto.includes("**")) {
+      console.log(`  intento ${n + 1} (${dia}): ${confirmada ? "con símbolos de formato" : "no llegó a confirmar"}, se repite`);
+      await ctx.close();
+      continue;
+    }
     await guardar(browser, page, "chat-reserva");
     await page.emulateMedia({ colorScheme: "dark" });
     await page.waitForTimeout(400);
     await guardar(browser, page, "chat-reserva-oscuro");
     await ctx.close();
+    listo = true;
+    break;
   }
+  if (!listo) throw new Error("ningún intento de la reserva salió limpio");
   console.log("Chat: paso a una persona");
   {
     const { ctx, page } = await abrirChat(browser);
-    await decir(page, "Hola, tengo una duda con un color que me hice la semana pasada, prefiero hablar con una persona por favor", "c2-1");
+    await decir(page, T.chat2, "c2-1");
     await guardar(browser, page, "chat-movil");
     await ctx.close();
   }
@@ -143,7 +181,7 @@ async function guardarConsola(browser, page, nombre, proporcion = 0.75) {
 }
 
 async function entrar(browser) {
-  const ctx = await browser.newContext({ viewport: { width: 1180, height: 900 }, deviceScaleFactor: 1.5, locale: "es-CL", timezoneId: "America/Santiago", colorScheme: "light" });
+  const ctx = await browser.newContext({ viewport: { width: 1180, height: 900 }, deviceScaleFactor: 1.5, locale: LOCALE, timezoneId: "America/Santiago", colorScheme: "light" });
   const page = await ctx.newPage();
   await page.goto(`${CONSOLA}/ingresar`);
   await page.locator("input[type=email]").fill("valeria@salon-aurora.test");
@@ -199,12 +237,14 @@ async function consola(browser) {
   if (!paso || paso === "bandeja") {
   console.log("Consola: conversaciones");
   await page.goto(`${CONSOLA}/conversaciones`);
-  await page.getByText("Espera al equipo").first().waitFor({ timeout: 30_000 });
-  await page.getByText("Espera al equipo").first().click();
-  await page.getByLabel("Tu respuesta").waitFor();
-  await page.getByLabel("Tu respuesta").fill("Hola, soy Valeria del Salón Aurora. Cuéntame qué pasó con el color y lo vemos hoy mismo.");
-  await page.getByRole("button", { name: "Enviar", exact: true }).click();
-  await page.getByText("Respuesta enviada.").waitFor({ timeout: 15_000 }).catch(() => {});
+  // la fila de la conversación (en inglés la pestaña del filtro también dice "Waiting for the team")
+  const espera = page.getByRole("main").getByRole("link").filter({ hasText: T.needsTeam }).first();
+  await espera.waitFor({ timeout: 30_000 });
+  await espera.click();
+  await page.getByLabel(T.reply).waitFor();
+  await page.getByLabel(T.reply).fill(T.respuesta);
+  await page.getByRole("button", { name: T.send, exact: true }).click();
+  await page.getByText(T.sent).waitFor({ timeout: 15_000 }).catch(() => {});
   await page.waitForTimeout(6000); // que se vaya el aviso
   await guardarConsola(browser, page, "bandeja");
   }
@@ -212,11 +252,11 @@ async function consola(browser) {
   if (!paso || paso === "traza") {
   await page.goto(`${CONSOLA}/conversaciones`);
   // la conversación de la reserva: la que no espera al equipo (ojo: el menú también tiene un enlace "Reservas")
-  const filas = page.getByRole("main").getByRole("link").filter({ hasNotText: "Espera al equipo" });
+  const filas = page.getByRole("main").getByRole("link").filter({ hasNotText: T.needsTeam });
   await filas.first().click();
-  await page.getByRole("button", { name: "Ver traza" }).click();
-  await page.getByText("Herramienta").first().waitFor({ timeout: 15_000 });
-  await page.getByText("Herramienta").first().scrollIntoViewIfNeeded();
+  await page.getByRole("button", { name: T.trace }).click();
+  await page.getByText(T.tool, { exact: EN }).first().waitFor({ timeout: 15_000 });
+  await page.getByText(T.tool, { exact: EN }).first().scrollIntoViewIfNeeded();
   await page.waitForTimeout(600);
   await guardarConsola(browser, page, "traza");
   }
