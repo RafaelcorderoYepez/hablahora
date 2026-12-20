@@ -8,7 +8,7 @@
     "apps/*"
   ],
   "scripts": {
-    "build": "tsc -b tsconfig.build.json && npm run build -w @hablahora/chat && npm run build -w @hablahora/console",
+    "build": "tsc -b tsconfig.build.json && npm run build -w @hablahora/chat && npm run build -w @hablahora/console && npm run build -w @hablahora/web",
     "typecheck": "tsc -p tsconfig.json && tsc -p apps/chat/tsconfig.json && tsc -p apps/console/tsconfig.json",
     "test": "vitest run",
     "dev": "node scripts/dev.mjs",

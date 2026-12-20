@@ -1,0 +1,63 @@
+@import "tailwindcss";
+@import "@hablahora/ui/styles.css";
+
+/* Marco de navegador de las capturas: solo CSS, sin imágenes. */
+.frame {
+  border: 1px solid var(--ui-line);
+  border-radius: 14px;
+  background: var(--ui-raised);
+  overflow: hidden;
+  box-shadow: 0 18px 40px -22px color-mix(in srgb, var(--ui-ink) 45%, transparent);
+}
+.frame-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--ui-line);
+  background: var(--ui-surface);
+}
+.frame-bar span {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--ui-line);
+}
+.frame img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.phone {
+  border: 8px solid var(--ui-ink);
+  border-radius: 34px;
+  overflow: hidden;
+  background: var(--ui-raised);
+  box-shadow: 0 18px 40px -22px color-mix(in srgb, var(--ui-ink) 55%, transparent);
+}
+.phone img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+details > summary {
+  cursor: pointer;
+  list-style: none;
+}
+details > summary::-webkit-details-marker {
+  display: none;
+}
+details[open] .chev {
+  transform: rotate(180deg);
+}
+
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 5rem;
+}
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}

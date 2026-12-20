@@ -26,6 +26,32 @@ cliente es un restaurante, las mesas (v3) pasan antes que WhatsApp (v2).**
 | **v5** | Voz (Twilio) | Atención por teléfono: latencia, voz natural, interrupciones, costo por minuto. Twilio también puede servir para SMS o como proveedor de WhatsApp (en ese caso entra en v2). | Grande |
 | **Después** | App móvil | El chat web y WhatsApp ya cubren el celular. Primero una PWA (chat instalable); app nativa solo si hay demanda. | Según demanda |
 
+## Voz: notas de voz en WhatsApp y llamadas (análisis del 19-dic-2026, sin construir)
+
+**Notas de voz en WhatsApp (mediano; primero).** Hoy un audio llega como `unsupported` y el agente responde un aviso fijo.
+- Leer el id del medio en el webhook, pedir la URL a Meta y descargarla con el token de la conexión (host fijado a los de Meta, URL de pocos minutos).
+- Transcribir con un servicio de voz a texto (Claude no recibe audio): proveedor y dependencia nuevos, a consultar antes (`CLAUDE.md`).
+- Tipo de mensaje `audio` en el pipeline común, transcrito **después** de las compuertas (negocio, plan, límite por cliente); la transcripción entra como
+  texto del cliente marcado como nota de voz; **no se guarda el archivo**, solo el texto.
+- Límites (duración, tamaño, tipo, tiempo de espera) y aviso fijo es/en si falla. El agente repite y confirma nombres, correos y teléfonos; el "sí" de
+  confirmar sigue siendo explícito. Actualizar la política de privacidad (la voz va a un tercero). Respuestas solo en texto.
+- Pruebas con un transcriptor falso y medios en el Meta falso del e2e. Instagram y Messenger traen audios como adjuntos con URL: la misma pieza les sirve.
+- Por decidir: proveedor de transcripción y duración máxima (por ejemplo 60 a 120 s).
+
+**Llamadas telefónicas (grande; es la v5).** Es una sesión en tiempo real, no cabe en `ChannelAdapter`.
+- Número y telefonía (Twilio, Telnyx u otro; en Chile los números locales piden trámite: alternativa, que el negocio **desvíe su línea**; ver también las
+  llamadas de WhatsApp Business y si están en Chile). WebSocket con el audio, voz a texto en streaming con fin de turno, el agente actual con salida en
+  streaming (misma lógica y herramientas) y texto a voz natural; latencia cerca de 1 s e interrupciones. Alternativa voz a voz: más rápida, pero pierde el
+  control sobre Claude, las herramientas y el prompt.
+- Prompt de voz (frases cortas, sin formato, cifras con palabras, el agente habla primero). El número que llama es falsificable: contacto **sin verificar**,
+  el teléfono nunca llega al modelo. `request_human` = transferir la llamada o tomar un recado.
+- Aviso de que atiende un asistente de IA; guardar solo la transcripción, no el audio (revisar lo legal).
+- Consola: ajustes por sitio (número, saludo, horario, número de traspaso), canal "Teléfono", transcripción y duración, límites de plan por minutos.
+- Seguridad y costo: firma del proveedor en el webhook y el WebSocket; tope de duración, de llamadas simultáneas y por número; sin llamadas internacionales
+  (fraude); costo por minuto (telefonía + voz a texto + texto a voz + modelo), a medir en un piloto. Pruebas con telefonía falsa y llamadas reales de prueba.
+- Orden sugerido: notas de voz; luego un prototipo con un número de prueba para medir latencia y costo antes de decidir el proveedor. Adelantar la v5 es
+  decisión del dueño (como Pedidos o Instagram).
+
 ## POS para Chile (por decidir)
 
 Clover no opera en Chile; queda para cuando se entre a EE.UU. Antes de la v4 hay que elegir el POS

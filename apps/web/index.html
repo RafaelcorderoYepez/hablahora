@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#F3F6F5" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0E1B1D" media="(prefers-color-scheme: dark)" />
+    <title>HablaHora: un asistente que atiende a tus clientes y agenda por ti</title>
+    <meta name="description" content="HablaHora atiende por chat a los clientes de tu negocio: responde preguntas, reserva horas, mesas o habitaciones, toma pedidos y te pasa la conversación cuando hace falta." />
+    <link rel="canonical" href="https://hablahora.cl/" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="es_CL" />
+    <meta property="og:site_name" content="HablaHora" />
+    <meta property="og:title" content="HablaHora: un asistente que atiende a tus clientes y agenda por ti" />
+    <meta property="og:description" content="Responde por chat, reserva horas, mesas o habitaciones y te pasa la conversación cuando hace falta." />
+    <meta property="og:url" content="https://hablahora.cl/" />
+    <meta property="og:image" content="https://hablahora.cl/og.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <script src="/theme.js"></script>
+    <link rel="stylesheet" href="/src/styles.css" />
+    <script type="module" src="/src/site.js"></script>
+  </head>
+  <body class="bg-bg text-ink antialiased">
+    <a href="#contenido" class="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-brand focus:px-4 focus:py-2 focus:text-white">Ir al contenido</a>
+
+    <header class="sticky top-0 z-40 border-b border-line bg-bg/90 backdrop-blur">
+      <div class="mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 py-3">
+        <a href="/" aria-label="HablaHora, inicio"><span role="img" aria-label="HablaHora" class="inline-flex items-center gap-[0.28em] font-display font-extrabold leading-none tracking-[-0.03em] text-2xl"><svg viewBox="0 0 48 48" aria-hidden="true" class="h-[1.05em] w-[1.05em] flex-none text-brand"><path d="M16 4H32A12 12 0 0 1 44 16V26A12 12 0 0 1 32 38H19L10.2 44.6C9 45.5 7.4 44.5 7.7 43L9 36.2A12 12 0 0 1 4 26V16A12 12 0 0 1 16 4Z" fill="currentColor"/><path d="M24 21V12.5M24 21H31.5" fill="none" stroke="#ffffff" stroke-width="3.6" stroke-linecap="round"/><circle cx="24" cy="21" r="2.7" fill="var(--ui-highlight)"/></svg><span aria-hidden="true">habla<span class="text-brand-text">hora</span></span></span></a>
+        <nav aria-label="Principal" class="hidden items-center gap-6 text-sm font-semibold md:flex">
+          <a class="hover:text-brand-text" href="#que-hace">Qué hace</a>
+          <a class="hover:text-brand-text" href="#rubros">Rubros</a>
+          <a class="hover:text-brand-text" href="#como-funciona">Cómo funciona</a>
+          <a class="hover:text-brand-text" href="#canales">Canales</a>
+          <a class="hover:text-brand-text" href="#preguntas">Preguntas</a>
+          <a class="rounded-xl bg-brand px-4 py-2 text-white hover:bg-brand-strong" href="https://chat.hablahora.cl/hablahora" target="_blank" rel="noopener">Agenda una demo</a>
+        </nav>
+        <button id="menu-button" type="button" class="rounded-lg border border-line p-2 md:hidden" aria-expanded="false" aria-controls="menu" aria-label="Menú">
+          <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        </button>
+      </div>
+      <nav id="menu" hidden aria-label="Menú móvil" class="border-t border-line bg-bg px-5 py-3 md:hidden">
+        <ul class="flex flex-col gap-1 text-base font-semibold">
+          <li><a class="block py-2" href="#que-hace">Qué hace</a></li>
+          <li><a class="block py-2" href="#rubros">Rubros</a></li>
+          <li><a class="block py-2" href="#como-funciona">Cómo funciona</a></li>
+          <li><a class="block py-2" href="#canales">Canales</a></li>
+          <li><a class="block py-2" href="#preguntas">Preguntas</a></li>
+          <li><a class="mt-1 block rounded-xl bg-brand px-4 py-3 text-center text-white" href="https://chat.hablahora.cl/hablahora" target="_blank" rel="noopener">Agenda una demo</a></li>
+        </ul>
+      </nav>
+    </header>
+
+    <main id="contenido">
+      <section class="mx-auto grid max-w-6xl items-center gap-10 px-5 pb-16 pt-12 md:grid-cols-[1.1fr_0.9fr] md:pt-20">
+        <div>
+          <p class="text-sm font-semibold uppercase tracking-wide text-brand-text">Asistente de atención para negocios</p>
+          <h1 class="mt-3 text-4xl font-extrabold leading-[1.05] tracking-tight text-balance md:text-6xl">Atiende a tus clientes y agenda por ti, por chat.</h1>
+          <p class="mt-5 max-w-xl text-lg text-muted">HablaHora responde las preguntas de tus clientes, reserva horas, mesas o habitaciones y te pasa la conversación cuando hace falta. Tú ves todo en una consola.</p>
+          <div class="mt-8 flex flex-wrap items-center gap-3">
+            <a class="rounded-xl bg-brand px-6 py-3 text-base font-semibold text-white hover:bg-brand-strong" href="https://chat.hablahora.cl/hablahora" target="_blank" rel="noopener">Agenda una demo</a>
+            <a class="rounded-xl border border-line px-6 py-3 text-base font-semibold hover:border-brand" href="mailto:hola@hablahora.cl">Escríbenos</a>
+          </div>
+          <p class="mt-3 text-sm text-muted">La demo la agenda el propio asistente de HablaHora. Si prefieres, escríbenos a hola@hablahora.cl.</p>
+        </div>
+        <div class="mx-auto w-full max-w-[300px]">
+          <div class="phone">
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcset="/capturas/chat-reserva-oscuro.webp" />
+              <img src="/capturas/chat-reserva.webp" alt="Chat de un salón de belleza: una clienta pide hora, el asistente ofrece horarios disponibles y deja la reserva confirmada." width="780" height="1688" decoding="async" fetchpriority="high" />
+            </picture>
+          </div>
+        </div>
+      </section>
+
+      <section id="que-hace" class="border-y border-line bg-surface">
+        <div class="mx-auto max-w-6xl px-5 py-16">
+          <h2 class="text-3xl font-extrabold tracking-tight md:text-4xl">Qué hace por tu negocio</h2>
+          <p class="mt-3 max-w-2xl text-lg text-muted">Atiende, agenda y te deja el control. Esto es lo que ya funciona hoy.</p>
+          <ul class="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+<li class="rounded-2xl border border-line bg-surface p-5"><h3 class="text-lg font-bold">Reserva por ti</h3><p class="mt-1.5 text-muted">Consulta la disponibilidad real, aparta el horario y confirma solo cuando el cliente lo acepta. Horas con profesionales, mesas o habitaciones por noche.</p></li>
+<li class="rounded-2xl border border-line bg-surface p-5"><h3 class="text-lg font-bold">Responde con tu información</h3><p class="mt-1.5 text-muted">Servicios, precios, horarios, cómo llegar. Puedes sumar documentos, PDF y enlaces para que conteste lo que tus clientes preguntan.</p></li>
+<li class="rounded-2xl border border-line bg-surface p-5"><h3 class="text-lg font-bold">Pasa la conversación a una persona</h3><p class="mt-1.5 text-muted">Cuando el cliente lo pide o el tema lo amerita, el asistente se calla y tu equipo responde desde la consola.</p></li>
+<li class="rounded-2xl border border-line bg-surface p-5"><h3 class="text-lg font-bold">Toma pedidos (restaurantes)</h3><p class="mt-1.5 text-muted">Carta con opciones, retiro, a la mesa o delivery. Los totales los calcula el sistema, no la inteligencia artificial.</p></li>
+<li class="rounded-2xl border border-line bg-surface p-5"><h3 class="text-lg font-bold">Avisa y recuerda</h3><p class="mt-1.5 text-muted">Correo al cliente cuando su reserva cambia, recordatorio antes de la cita y aviso a tu equipo cuando entra una reserva.</p></li>
+<li class="rounded-2xl border border-line bg-surface p-5"><h3 class="text-lg font-bold">Español e inglés</h3><p class="mt-1.5 text-muted">Responde en el idioma en que le escriben. Funciona con varios sitios o sucursales dentro de una misma empresa.</p></li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="mx-auto max-w-6xl px-5 py-16">
+        <h2 class="text-3xl font-extrabold tracking-tight md:text-4xl">Una consola para tu equipo</h2>
+        <p class="mt-3 max-w-2xl text-lg text-muted">La agenda por profesional, del día o de la semana, y todas las conversaciones en un solo lugar.</p>
+        <div class="mt-10 grid gap-8 lg:grid-cols-2">
+          <figure>
+            <div class="frame"><div class="frame-bar" aria-hidden="true"><span></span><span></span><span></span></div><img src="/capturas/agenda-semana.webp" alt="Agenda semanal de una estilista: siete columnas, de lunes a domingo, con las reservas de cada día y el horario fuera de atención sombreado." width="1410" height="1058" loading="lazy" decoding="async" class=""></div>
+            <figcaption class="mt-3 text-sm text-muted"><strong class="text-ink">Agenda de la semana.</strong> Una pestaña por profesional y sus siete días; arrastra una reserva para moverla de hora o de día.</figcaption>
+          </figure>
+          <figure>
+            <div class="frame"><div class="frame-bar" aria-hidden="true"><span></span><span></span><span></span></div><img src="/capturas/agenda-dia.webp" alt="Agenda del día con una columna por profesional y las reservas por estado." width="1410" height="1058" loading="lazy" decoding="async" class=""></div>
+            <figcaption class="mt-3 text-sm text-muted"><strong class="text-ink">Agenda del día.</strong> Una columna por profesional para ver quién está libre en cada hora.</figcaption>
+          </figure>
+          <figure>
+            <div class="frame"><div class="frame-bar" aria-hidden="true"><span></span><span></span><span></span></div><img src="/capturas/bandeja.webp" alt="Bandeja de conversaciones: una conversación pasada al equipo, con la respuesta de una persona." width="1410" height="1058" loading="lazy" decoding="async" class=""></div>
+            <figcaption class="mt-3 text-sm text-muted"><strong class="text-ink">Conversaciones.</strong> Cuando el cliente pide una persona, tu equipo toma la conversación y responde desde aquí.</figcaption>
+          </figure>
+          <figure>
+            <div class="frame"><div class="frame-bar" aria-hidden="true"><span></span><span></span><span></span></div><img src="/capturas/traza.webp" alt="Conversación con el detalle de lo que hizo el asistente: consultar disponibilidad, apartar y confirmar la reserva." width="1410" height="1058" loading="lazy" decoding="async" class=""></div>
+            <figcaption class="mt-3 text-sm text-muted"><strong class="text-ink">Qué hizo el asistente, paso a paso.</strong> Cada herramienta que usó y su resultado, para que nada sea una caja negra.</figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section id="rubros" class="border-y border-line bg-surface">
+        <div class="mx-auto max-w-6xl px-5 py-16">
+          <h2 class="text-3xl font-extrabold tracking-tight md:text-4xl">Para qué negocios sirve</h2>
+          <p class="mt-3 max-w-2xl text-lg text-muted">Cada rubro parte con servicios, horarios y textos de ejemplo que luego ajustas.</p>
+          <ul class="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+<li class="rounded-2xl border border-line bg-surface p-5"><h3 class="font-bold">Salones, spas y centros de estética</h3><p class="mt-1 text-sm text-muted">Cada profesional con su horario y sus servicios.</p></li>
+<li class="rounded-2xl border border-line bg-surface p-5"><h3 class="font-bold">Restaurantes</h3><p class="mt-1 text-sm text-muted">Reserva de mesas y pedidos para retiro, mesa o delivery.</p></li>
+<li class="rounded-2xl border border-line bg-surface p-5"><h3 class="font-bold">Hoteles y hostales</h3><p class="mt-1 text-sm text-muted">Habitaciones por noche, con el precio por noche y el total calculados por el sistema.</p></li>
+<li class="rounded-2xl border border-line bg-surface p-5"><h3 class="font-bold">Automotoras</h3><p class="mt-1 text-sm text-muted">Inventario de vehículos, consulta por modelo y precio, y cita con un asesor.</p></li>
+<li class="rounded-2xl border border-line bg-surface p-5"><h3 class="font-bold">Servicios con agenda</h3><p class="mt-1 text-sm text-muted">Consultas, técnicos, clases: cualquier negocio que atienda con horario.</p></li>
+          </ul>
+        </div>
+      </section>
+
+      <section id="como-funciona" class="mx-auto max-w-6xl px-5 py-16">
+        <h2 class="text-3xl font-extrabold tracking-tight md:text-4xl">Cómo funciona</h2>
+        <ol class="mt-8 grid gap-8 md:grid-cols-3">
+<li class="flex gap-4"><span class="flex h-9 w-9 flex-none items-center justify-center rounded-full bg-brand font-display text-lg font-bold text-white" aria-hidden="true">1</span><div><h3 class="text-lg font-bold">Cuentas cómo trabaja tu negocio</h3><p class="mt-1 text-muted">Servicios, precios, horarios, equipo y las respuestas que más das. Hay plantillas por rubro para partir rápido.</p></div></li>
+<li class="flex gap-4"><span class="flex h-9 w-9 flex-none items-center justify-center rounded-full bg-brand font-display text-lg font-bold text-white" aria-hidden="true">2</span><div><h3 class="text-lg font-bold">El asistente atiende</h3><p class="mt-1 text-muted">Tus clientes escriben por el chat de tu sitio (y por Instagram o WhatsApp, según el canal). Reserva, responde o te pasa la conversación.</p></div></li>
+<li class="flex gap-4"><span class="flex h-9 w-9 flex-none items-center justify-center rounded-full bg-brand font-display text-lg font-bold text-white" aria-hidden="true">3</span><div><h3 class="text-lg font-bold">Tú lo ves todo en la consola</h3><p class="mt-1 text-muted">Agenda del día y de la semana, conversaciones, qué hizo el asistente paso a paso, y métricas.</p></div></li>
+        </ol>
+      </section>
+
+      <section id="canales" class="border-y border-line bg-surface">
+        <div class="mx-auto grid max-w-6xl gap-10 px-5 py-16 md:grid-cols-2">
+          <div>
+            <h2 class="text-3xl font-extrabold tracking-tight md:text-4xl">Donde están tus clientes</h2>
+            <p class="mt-3 text-lg text-muted">El mismo asistente y las mismas reglas en cada canal. Te decimos con claridad en qué etapa está cada uno.</p>
+          </div>
+          <ul class="grid gap-3">
+<li class="flex items-start justify-between gap-4 rounded-2xl border border-line bg-surface p-4"><div><h3 class="font-bold">Chat web</h3><p class="mt-0.5 text-sm text-muted">Un botón en el sitio de tu negocio, o un enlace propio para compartir.</p></div><span class="flex-none rounded-full bg-success-bg text-success px-3 py-1 text-xs font-semibold">Disponible</span></li>
+<li class="flex items-start justify-between gap-4 rounded-2xl border border-line bg-surface p-4"><div><h3 class="font-bold">Instagram</h3><p class="mt-0.5 text-sm text-muted">Mensajes directos de tu cuenta profesional.</p></div><span class="flex-none rounded-full bg-info-bg text-info px-3 py-1 text-xs font-semibold">En piloto</span></li>
+<li class="flex items-start justify-between gap-4 rounded-2xl border border-line bg-surface p-4"><div><h3 class="font-bold">WhatsApp</h3><p class="mt-0.5 text-sm text-muted">Con el número de tu negocio y recordatorios de cita.</p></div><span class="flex-none rounded-full bg-info-bg text-info px-3 py-1 text-xs font-semibold">En piloto</span></li>
+<li class="flex items-start justify-between gap-4 rounded-2xl border border-line bg-surface p-4"><div><h3 class="font-bold">Messenger</h3><p class="mt-0.5 text-sm text-muted">Páginas de Facebook.</p></div><span class="flex-none rounded-full bg-warning-bg text-warning px-3 py-1 text-xs font-semibold">En preparación</span></li>
+          </ul>
+        </div>
+      </section>
+
+      <section id="confianza" class="mx-auto max-w-6xl px-5 py-16">
+        <h2 class="text-3xl font-extrabold tracking-tight md:text-4xl">Pensado para que confíes en él</h2>
+        <ul class="mt-8 grid gap-4 md:grid-cols-3">
+          <li class="rounded-2xl border border-line bg-surface p-5"><h3 class="text-lg font-bold">Los números los calcula el sistema</h3><p class="mt-1.5 text-muted">Precios, horarios libres y totales salen del motor de reservas, no de la inteligencia artificial.</p></li>
+          <li class="rounded-2xl border border-line bg-surface p-5"><h3 class="text-lg font-bold">Sin dobles reservas</h3><p class="mt-1.5 text-muted">Una misma hora no se puede vender dos veces: lo impide la base de datos, aunque dos clientes escriban a la vez.</p></li>
+          <li class="rounded-2xl border border-line bg-surface p-5"><h3 class="text-lg font-bold">Tú tienes el control</h3><p class="mt-1.5 text-muted">Puedes ver lo que hizo, tomar la conversación, mover o cancelar una reserva, y cada negocio ve solo sus propios datos.</p></li>
+        </ul>
+        <div class="mx-auto mt-12 grid max-w-3xl items-center gap-6 sm:grid-cols-[220px_1fr]">
+          <div class="mx-auto w-full max-w-[220px]"><div class="phone"><img src="/capturas/chat-movil.webp" alt="Chat en el teléfono con las respuestas del asistente sobre servicios y horarios." width="780" height="1688" loading="lazy" decoding="async" class=""></div></div>
+          <div>
+            <h3 class="text-2xl font-extrabold tracking-tight">Funciona en el teléfono de tu cliente</h3>
+            <p class="mt-2 text-muted">El chat se abre desde un botón en tu sitio o con un enlace propio que puedes compartir por redes o mensajes.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="preguntas" class="border-t border-line bg-surface">
+        <div class="mx-auto max-w-3xl px-5 py-16">
+          <h2 class="text-3xl font-extrabold tracking-tight md:text-4xl">Preguntas frecuentes</h2>
+          <div class="mt-8 grid gap-3">
+<details class="group rounded-2xl border border-line bg-surface px-5 py-4"><summary class="flex items-center justify-between gap-4 font-semibold">¿El asistente puede inventar precios o reservas?<svg class="chev h-5 w-5 flex-none text-muted transition-transform" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><p class="mt-3 text-muted">No. Los precios, la disponibilidad y los totales los calcula el sistema y se los entrega al asistente. Solo puede decir que reservó, movió o canceló algo si el sistema lo hizo.</p></details>
+<details class="group rounded-2xl border border-line bg-surface px-5 py-4"><summary class="flex items-center justify-between gap-4 font-semibold">¿Qué pasa si el cliente quiere hablar con una persona?<svg class="chev h-5 w-5 flex-none text-muted transition-transform" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><p class="mt-3 text-muted">El asistente deja de responder, te avisa por correo y tu equipo continúa la conversación desde la consola. Después puedes devolverle la conversación.</p></details>
+<details class="group rounded-2xl border border-line bg-surface px-5 py-4"><summary class="flex items-center justify-between gap-4 font-semibold">¿Puedo ver lo que hace el asistente?<svg class="chev h-5 w-5 flex-none text-muted transition-transform" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><p class="mt-3 text-muted">Sí. Cada conversación muestra qué herramientas usó y qué resultado obtuvo, además de la agenda con todas las reservas.</p></details>
+<details class="group rounded-2xl border border-line bg-surface px-5 py-4"><summary class="flex items-center justify-between gap-4 font-semibold">¿Mis datos se mezclan con los de otros negocios?<svg class="chev h-5 w-5 flex-none text-muted transition-transform" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><p class="mt-3 text-muted">No. Cada negocio ve solo su información, y esa separación la aplica la base de datos, no solo la aplicación.</p></details>
+<details class="group rounded-2xl border border-line bg-surface px-5 py-4"><summary class="flex items-center justify-between gap-4 font-semibold">¿Se cobra dentro del chat?<svg class="chev h-5 w-5 flex-none text-muted transition-transform" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><p class="mt-3 text-muted">Todavía no. El chat toma la reserva o el pedido; el pago se hace como hoy lo hace tu negocio.</p></details>
+<details class="group rounded-2xl border border-line bg-surface px-5 py-4"><summary class="flex items-center justify-between gap-4 font-semibold">¿Cuánto cuesta?<svg class="chev h-5 w-5 flex-none text-muted transition-transform" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><p class="mt-3 text-muted">Estamos definiendo los planes. Cuéntanos tu caso en una demo o escríbenos a <a class="font-semibold text-brand-text underline underline-offset-2" href="mailto:hola@hablahora.cl">hola@hablahora.cl</a>.</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section id="demo" class="mx-auto max-w-6xl px-5 py-20 text-center">
+        <h2 class="text-3xl font-extrabold tracking-tight text-balance md:text-5xl">Mira cómo atendería a los clientes de tu negocio</h2>
+        <p class="mx-auto mt-4 max-w-xl text-lg text-muted">Agenda una demo de 30 minutos. La reserva la toma el propio asistente de HablaHora.</p>
+        <div class="mt-8 flex flex-wrap items-center justify-center gap-3">
+          <a class="rounded-xl bg-brand px-7 py-3.5 text-base font-semibold text-white hover:bg-brand-strong" href="https://chat.hablahora.cl/hablahora" target="_blank" rel="noopener">Agenda una demo</a>
+          <a class="rounded-xl border border-line px-7 py-3.5 text-base font-semibold hover:border-brand" href="mailto:hola@hablahora.cl">hola@hablahora.cl</a>
+        </div>
+      </section>
+    </main>
+
+    <footer class="border-t border-line">
+      <div class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-5 py-8 text-sm text-muted">
+        <a href="/" aria-label="HablaHora, inicio" class="text-ink"><span role="img" aria-label="HablaHora" class="inline-flex items-center gap-[0.28em] font-display font-extrabold leading-none tracking-[-0.03em] text-xl"><svg viewBox="0 0 48 48" aria-hidden="true" class="h-[1.05em] w-[1.05em] flex-none text-brand"><path d="M16 4H32A12 12 0 0 1 44 16V26A12 12 0 0 1 32 38H19L10.2 44.6C9 45.5 7.4 44.5 7.7 43L9 36.2A12 12 0 0 1 4 26V16A12 12 0 0 1 16 4Z" fill="currentColor"/><path d="M24 21V12.5M24 21H31.5" fill="none" stroke="#ffffff" stroke-width="3.6" stroke-linecap="round"/><circle cx="24" cy="21" r="2.7" fill="var(--ui-highlight)"/></svg><span aria-hidden="true">habla<span class="text-brand-text">hora</span></span></span></a>
+        <p>© 2026 HablaHora. <a class="underline underline-offset-2" href="mailto:hola@hablahora.cl">hola@hablahora.cl</a></p>
+      </div>
+    </footer>
+
+    <script src="https://chat.hablahora.cl/embed.js" data-slug="hablahora" async></script>
+  </body>
+</html>

@@ -5,6 +5,8 @@ import { defineConfig } from "@playwright/test";
 // solo corren las de humo (@smoke): no gastan en el modelo ni cambian datos.
 const staging = !!process.env.E2E_CONSOLE_URL;
 const port = Number(process.env.E2E_PORT ?? 4319);
+// el sitio público (apps/web) es estático y no habla con la API: se sirve aparte, ya compilado (npm run build)
+export const landingPort = Number(process.env.E2E_LANDING_PORT ?? 4176);
 
 export default defineConfig({
   testDir: "e2e",
@@ -23,10 +25,18 @@ export default defineConfig({
   },
   webServer: staging
     ? undefined
-    : {
-        command: "node e2e/server.mjs",
-        url: `http://127.0.0.1:${port}/health`,
-        reuseExistingServer: !process.env.CI,
-        timeout: 120_000,
-      },
+    : [
+        {
+          command: "node e2e/server.mjs",
+          url: `http://127.0.0.1:${port}/health`,
+          reuseExistingServer: !process.env.CI,
+          timeout: 120_000,
+        },
+        {
+          command: `npm run preview -w @hablahora/web -- --host 127.0.0.1 --port ${landingPort} --strictPort`,
+          url: `http://127.0.0.1:${landingPort}/`,
+          reuseExistingServer: !process.env.CI,
+          timeout: 60_000,
+        },
+      ],
 });

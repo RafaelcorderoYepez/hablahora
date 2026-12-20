@@ -1,0 +1,21 @@
+{
+  "name": "@hablahora/web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Sitio público de HablaHora (landing): HTML estático, sin React ni servidor.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "capturas": "node scripts/capturas.mjs"
+  },
+  "dependencies": {
+    "@hablahora/ui": "*"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.3",
+    "tailwindcss": "4.3.3",
+    "vite": "8.3.4"
+  }
+}

@@ -776,6 +776,7 @@ packages/core/src/            motor de reservas, agente y acceso a datos
 packages/db/migrations/       esquema con RLS, en migraciones SQL (drizzle-kit)
 packages/db/src/              migrate(): aplica las migraciones pendientes
 apps/chat/                    chat público (React + Vite): una página por negocio, /{slug}
+apps/web/                     sitio público de HablaHora (landing): HTML estático + Tailwind, sin React ni servidor
 packages/ui/                  marca HablaHora: colores claro/oscuro, fuentes, logo, componentes
 packages/contracts/           esquemas Zod compartidos (contracts/browser: sin Zod, para el navegador)
 docs/marca/                   identidad de HablaHora (identidad.html) e ícono en vectorial
@@ -785,6 +786,30 @@ apps/api/src/main.ts          arranque: variables de entorno, pool, cliente de C
 test/support/                 Postgres embebido, fixtures y payloads compartidos por los tests
 compose.yaml                  Postgres de desarrollo
 ```
+
+## Sitio web (landing)
+
+`apps/web` es la página pública de HablaHora (`hablahora.cl`). Es **estática y aparte de la API**: no entra en la imagen del `Dockerfile`, no
+habla con la API y sigue en línea aunque Render esté suspendido. Se compila con `npm run build` (queda en `apps/web/dist`) y se publica como
+sitio estático (Cloudflare Pages, carpeta `apps/web`, comando `npm run build -w @hablahora/web`, salida `dist`).
+
+- **Sin librerías nuevas:** HTML + Tailwind v4 (el mismo plugin de Vite que el chat y la consola) y la marca de `packages/ui` (colores `--ui-*`,
+  fuentes `@fontsource`, logo del `BrandMark` en SVG). Los modos claro y oscuro siguen al del dispositivo (`public/theme.js`). No usa React.
+- **Sin scripts ni estilos en línea:** lo exige la CSP de `public/_headers` (`script-src 'self' https://chat.hablahora.cl`, `style-src 'self'`). Un
+  test (`e2e/landing.spec.ts`) lo vigila. Los estilos van en clases de Tailwind; un `style="..."` nuevo rompería la CSP.
+- **Contenido:** solo lo que existe hoy (README, no ROADMAP). Sin precios, testimonios ni logos de clientes mientras no existan. Los canales dicen su
+  estado real (chat web disponible; Instagram y WhatsApp en piloto; Messenger en preparación). Si cambia un estado, se cambia en `index.html`.
+- **Demo con HablaHora:** el botón "Agenda una demo" lleva al chat de un negocio HablaHora (slug `hablahora` en `chat.hablahora.cl`; **hay que
+  crearlo en staging**: rubro de servicios, un servicio "Demo de HablaHora (30 min)", un recurso y su horario) y la página carga su `embed.js`. Como
+  el chat depende de que staging esté activo, el correo `hola@hablahora.cl` (una dirección con regla en Cloudflare Email Routing) está siempre a la vista.
+- **Capturas** (`public/capturas/*.webp`): salen del chat y la consola locales con `npm run capturas -w @hablahora/web -- --confirmo-base-aislada`
+  (`apps/web/scripts/capturas.mjs`). **Crea datos de mentira**: córrelo solo contra una base aislada con el Salón Aurora recién sembrado (un
+  `createdb` aparte, migrar y sembrar con `DATABASE_ADMIN_URL`, y levantar `npm run dev` con las tres URLs de base de datos apuntando a ella), nunca
+  contra tu base de desarrollo ni con datos de otros negocios. Los nombres son inventados, los teléfonos son de la serie `+56 9 5555 xxxx` y los correos
+  `@example.com`. Convierte a WebP con el propio Chromium de Playwright (sin librerías). Revisa cada imagen a ojo antes de publicarla. Si cambian
+  las dimensiones, actualiza `width` y `height` en `index.html`.
+- **Pendiente:** crear el negocio HablaHora en staging y comprobar la reserva de punta a punta; publicar en Cloudflare Pages (`hablahora.cl` y `www`);
+  confirmar que `hola@hablahora.cl` reenvía; Lighthouse (no se midió); versión en inglés; política de privacidad propia del sitio (hoy el aviso es el del chat).
 
 ## Base de datos
 
