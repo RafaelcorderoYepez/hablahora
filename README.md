@@ -779,7 +779,7 @@ apps/chat/                    chat público (React + Vite): una página por nego
 apps/web/                     sitio público de HablaHora (landing): HTML estático + Tailwind, sin React ni servidor
 packages/ui/                  marca HablaHora: colores claro/oscuro, fuentes, logo, componentes
 packages/contracts/           esquemas Zod compartidos (contracts/browser: sin Zod, para el navegador)
-docs/marca/                   identidad de HablaHora (identidad.html) e ícono en vectorial
+docs/marca/                   marca de HablaHora: README, identidad.html, ícono en vectorial y logos en PNG (logo/)
 apps/api/src/server.ts        Fastify: /health y los canales activos
 apps/api/src/routes/          web-chat.ts (sesiones + mensajes por SSE), whatsapp.ts (/webhook)
 apps/api/src/main.ts          arranque: variables de entorno, pool, cliente de Claude, job de holds
