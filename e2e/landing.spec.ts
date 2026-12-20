@@ -64,11 +64,25 @@ test("en el teléfono, el menú se abre, navega y se cierra con Escape", async (
   await expect(page).toHaveURL(/#rubros$/);
 });
 
-test("no hay scripts ni estilos en línea (la CSP de _headers no los admite)", async ({ page }) => {
+test("la página de privacidad se abre desde el pie, explica los datos y enlaza al aviso del chat", async ({ page }) => {
   await page.goto(`${LANDING}/`);
-  const inline = await page.evaluate(() => ({
-    scripts: [...document.scripts].filter((s) => !s.src).length,
-    styles: document.querySelectorAll("style:not([data-vite-dev-id]), [style]").length,
-  }));
-  expect(inline).toEqual({ scripts: 0, styles: 0 });
+  await page.getByRole("contentinfo").getByRole("link", { name: "Privacidad" }).click();
+  await expect(page).toHaveURL(/\/privacidad\/$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Privacidad de este sitio");
+  for (const h of ["Datos técnicos de la visita", "El botón del chat", "Si nos escribes por correo", "Tus derechos"]) {
+    await expect(page.getByRole("heading", { name: h })).toBeVisible();
+  }
+  await expect(page.getByRole("link", { name: "aviso de privacidad del chat" })).toHaveAttribute("href", "https://chat.hablahora.cl/privacidad");
+  await expect(page.getByRole("link", { name: "Volver al inicio" })).toBeVisible();
+});
+
+test("no hay scripts ni estilos en línea (la CSP de _headers no los admite)", async ({ page }) => {
+  for (const ruta of ["/", "/privacidad/"]) {
+    await page.goto(`${LANDING}${ruta}`);
+    const inline = await page.evaluate(() => ({
+      scripts: [...document.scripts].filter((s) => !s.src).length,
+      styles: document.querySelectorAll("style:not([data-vite-dev-id]), [style]").length,
+    }));
+    expect(inline, ruta).toEqual({ scripts: 0, styles: 0 });
+  }
 });

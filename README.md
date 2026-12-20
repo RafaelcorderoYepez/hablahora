@@ -790,8 +790,13 @@ compose.yaml                  Postgres de desarrollo
 ## Sitio web (landing)
 
 `apps/web` es la página pública de HablaHora (`hablahora.cl`). Es **estática y aparte de la API**: no entra en la imagen del `Dockerfile`, no
-habla con la API y sigue en línea aunque Render esté suspendido. Se compila con `npm run build` (queda en `apps/web/dist`) y se publica como
-sitio estático (Cloudflare Pages, carpeta `apps/web`, comando `npm run build -w @hablahora/web`, salida `dist`).
+habla con la API y sigue en línea aunque Render esté suspendido. Se compila con `npm run build` (queda en `apps/web/dist`).
+
+**Publicada (20-dic-2026) en Cloudflare Pages:** proyecto `hablahora-web`, rama de producción `main`, comando `npm run build -w @hablahora/web`,
+salida `apps/web/dist`, raíz vacía (es un monorepo: instala desde la raíz) y la variable `NODE_VERSION=22`. Cada push a `main` la vuelve a compilar.
+Dominios `hablahora.cl` y `www.hablahora.cl` conectados (CNAME a `hablahora-web.pages.dev`; no tocan los registros MX del correo). Al crear el
+proyecto, Cloudflare ofrece primero el flujo de Workers: hay que elegir "Continue to Pages" (el flujo clásico), que no necesita un archivo `wrangler`.
+Ojo con el campo del comando de compilación: debe empezar por `npm`.
 
 - **Sin librerías nuevas:** HTML + Tailwind v4 (el mismo plugin de Vite que el chat y la consola) y la marca de `packages/ui` (colores `--ui-*`,
   fuentes `@fontsource`, logo del `BrandMark` en SVG). Los modos claro y oscuro siguen al del dispositivo (`public/theme.js`). No usa React.
@@ -799,17 +804,25 @@ sitio estático (Cloudflare Pages, carpeta `apps/web`, comando `npm run build -w
   test (`e2e/landing.spec.ts`) lo vigila. Los estilos van en clases de Tailwind; un `style="..."` nuevo rompería la CSP.
 - **Contenido:** solo lo que existe hoy (README, no ROADMAP). Sin precios, testimonios ni logos de clientes mientras no existan. Los canales dicen su
   estado real (chat web disponible; Instagram y WhatsApp en piloto; Messenger en preparación). Si cambia un estado, se cambia en `index.html`.
-- **Demo con HablaHora:** el botón "Agenda una demo" lleva al chat de un negocio HablaHora (slug `hablahora` en `chat.hablahora.cl`; **hay que
-  crearlo en staging**: rubro de servicios, un servicio "Demo de HablaHora (30 min)", un recurso y su horario) y la página carga su `embed.js`. Como
-  el chat depende de que staging esté activo, el correo `hola@hablahora.cl` (una dirección con regla en Cloudflare Email Routing) está siempre a la vista.
+- **Demo con HablaHora:** el botón "Agenda una demo" lleva al chat de un negocio HablaHora en staging (slug `hablahora` en `chat.hablahora.cl`: rubro
+  Servicios de Tecnología, un solo servicio activo "Demo de HablaHora" de 30 minutos, el dueño como profesional, instrucciones propias en
+  Agente) y la página carga su `embed.js`. Depende de que el servicio de Render esté activo; con Render suspendido el botón no aparece y queda el
+  correo `hola@hablahora.cl` (regla de Cloudflare Email Routing hacia el buzón del dueño), siempre a la vista. Las reservas de prueba se cancelan en
+  Reservas para no dejar horarios ocupados.
 - **Capturas** (`public/capturas/*.webp`): salen del chat y la consola locales con `npm run capturas -w @hablahora/web -- --confirmo-base-aislada`
   (`apps/web/scripts/capturas.mjs`). **Crea datos de mentira**: córrelo solo contra una base aislada con el Salón Aurora recién sembrado (un
   `createdb` aparte, migrar y sembrar con `DATABASE_ADMIN_URL`, y levantar `npm run dev` con las tres URLs de base de datos apuntando a ella), nunca
   contra tu base de desarrollo ni con datos de otros negocios. Los nombres son inventados, los teléfonos son de la serie `+56 9 5555 xxxx` y los correos
   `@example.com`. Convierte a WebP con el propio Chromium de Playwright (sin librerías). Revisa cada imagen a ojo antes de publicarla. Si cambian
   las dimensiones, actualiza `width` y `height` en `index.html`.
-- **Pendiente:** crear el negocio HablaHora en staging y comprobar la reserva de punta a punta; publicar en Cloudflare Pages (`hablahora.cl` y `www`);
-  confirmar que `hola@hablahora.cl` reenvía; Lighthouse (no se midió); versión en inglés; política de privacidad propia del sitio (hoy el aviso es el del chat).
+- **Vista previa en redes** (`public/og.png`, 1200×630): se genera con `npm run og -w @hablahora/web` (`scripts/og.html` + `og.mjs`, con las fuentes y
+  los colores de la marca y un chat de ejemplo sin datos reales). La imagen apunta a `https://hablahora.cl/og.png`; las redes guardan la vista previa
+  en caché (para probar sin esperar, pega el enlace con `?v=2`).
+- **Privacidad del sitio** (`privacidad/index.html`, en `/privacidad/`): dice lo que hace el sitio (sin cookies, sin analítica, sin formularios), los
+  datos técnicos que recibe Cloudflare, que el botón consulta a `chat.hablahora.cl` al cargar, y el correo `hola@`. Enlaza al aviso del chat. Es un
+  texto genérico, **sin revisión legal**: si el sitio suma analítica, formularios o cookies, hay que actualizarlo. Vite arma las dos páginas
+  (`appType: "mpa"` y dos entradas en `vite.config.ts`); los enlaces llevan barra final (`/privacidad/`) porque así sirve la vista previa de Vite.
+- **Pendiente:** Lighthouse (no se midió); versión en inglés; revisión legal del aviso de privacidad; en `Dockerfile`/CI nada cambia (el sitio no entra).
 
 ## Base de datos
 
