@@ -820,9 +820,15 @@ Ojo con el campo del comando de compilación: debe empezar por `npm`.
   en caché (para probar sin esperar, pega el enlace con `?v=2`).
 - **Privacidad del sitio** (`privacidad/index.html`, en `/privacidad/`): dice lo que hace el sitio (sin cookies, sin analítica, sin formularios), los
   datos técnicos que recibe Cloudflare, que el botón consulta a `chat.hablahora.cl` al cargar, y el correo `hola@`. Enlaza al aviso del chat. Es un
-  texto genérico, **sin revisión legal**: si el sitio suma analítica, formularios o cookies, hay que actualizarlo. Vite arma las dos páginas
-  (`appType: "mpa"` y dos entradas en `vite.config.ts`); los enlaces llevan barra final (`/privacidad/`) porque así sirve la vista previa de Vite.
-- **Pendiente:** Lighthouse (no se midió); versión en inglés; revisión legal del aviso de privacidad; en `Dockerfile`/CI nada cambia (el sitio no entra).
+  texto genérico, **sin revisión legal**: si el sitio suma analítica, formularios o cookies, hay que actualizarlo. Vite arma las páginas
+  (`appType: "mpa"` y una entrada por página en `vite.config.ts`); los enlaces llevan barra final (`/privacidad/`) porque así sirve la vista previa de Vite.
+- **Español e inglés** (20-dic-2026): el español está en la raíz (`/`, `/privacidad/`) y el inglés en `/en/` y `/en/privacy/`. Son HTML paralelos, no un
+  traductor en tiempo de ejecución: **un texto nuevo se escribe en los dos archivos** (misma estructura, ids de ancla en inglés en la versión inglesa).
+  Cada página trae `hreflang` hacia su par y el sitemap lo declara; un selector ("English" / "Español") en la cabecera y el pie de privacidad lleva
+  de una a otra, sin redirigir por idioma del navegador. `og.png` y `og-en.png` (misma plantilla, textos en `scripts/og.mjs`) son las vistas previas de
+  cada idioma. Las capturas son del Salón Aurora en español y la página en inglés lo avisa; para tenerlas en inglés habría que sembrar un negocio con
+  textos en inglés y correr `capturas.mjs` con el idioma del chat y de la consola en inglés. El chat de la demo detecta el idioma del navegador del visitante.
+- **Pendiente:** Lighthouse (no se midió); revisión legal del aviso de privacidad (en los dos idiomas); capturas en inglés.
 
 ## Base de datos
 

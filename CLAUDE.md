@@ -222,6 +222,7 @@ Archivos estáticos: `@fastify/static`. Pruebas de punta a punta: Playwright (`e
 
 Detalle en el README ("Sitio web (landing)"). `apps/web` es la página pública de `hablahora.cl`: **estática, aparte de la API** (no va en el `Dockerfile`).
 - **Sin React ni librerías nuevas** (HTML + Tailwind + `packages/ui`) y **sin scripts ni estilos en línea** (la CSP de `public/_headers` no los admite; lo vigila `e2e/landing.spec.ts`).
+- **Bilingüe con páginas paralelas:** español en la raíz e inglés en `/en/`; un texto nuevo se escribe en las dos y las dos llevan `hreflang`.
 - **Solo lo que existe hoy**, con el estado real de cada canal. Sin precios, testimonios ni logos de clientes sin acuerdo. Sin marcas de terceros.
 - **Las capturas son de mentira:** se generan contra una base aislada con el Salón Aurora (`capturas.mjs` exige `--confirmo-base-aislada`); nunca datos reales ni de Autana.
 

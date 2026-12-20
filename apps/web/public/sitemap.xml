@@ -1,5 +1,23 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>https://hablahora.cl/</loc></url>
-  <url><loc>https://hablahora.cl/privacidad/</loc></url>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
+  <url>
+    <loc>https://hablahora.cl/</loc>
+    <xhtml:link rel="alternate" hreflang="es" href="https://hablahora.cl/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://hablahora.cl/en/" />
+  </url>
+  <url>
+    <loc>https://hablahora.cl/en/</loc>
+    <xhtml:link rel="alternate" hreflang="es" href="https://hablahora.cl/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://hablahora.cl/en/" />
+  </url>
+  <url>
+    <loc>https://hablahora.cl/privacidad/</loc>
+    <xhtml:link rel="alternate" hreflang="es" href="https://hablahora.cl/privacidad/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://hablahora.cl/en/privacy/" />
+  </url>
+  <url>
+    <loc>https://hablahora.cl/en/privacy/</loc>
+    <xhtml:link rel="alternate" hreflang="es" href="https://hablahora.cl/privacidad/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://hablahora.cl/en/privacy/" />
+  </url>
 </urlset>

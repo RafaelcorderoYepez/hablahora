@@ -8,7 +8,7 @@ export default defineConfig({
   // los paquetes del monorepo se usan desde su código fuente
   resolve: { conditions: ["@hablahora/source", ...defaultClientConditions] },
   server: { port: 5175, strictPort: true },
-  // dos páginas: el inicio y la de privacidad (sin enrutador: cada una es un HTML)
+  // cuatro páginas, cada una un HTML (sin enrutador): inicio y privacidad, en español y en inglés (/en/)
   appType: "mpa",
   build: {
     outDir: "dist",
@@ -17,6 +17,8 @@ export default defineConfig({
       input: {
         index: fileURLToPath(new URL("index.html", import.meta.url)),
         privacidad: fileURLToPath(new URL("privacidad/index.html", import.meta.url)),
+        en: fileURLToPath(new URL("en/index.html", import.meta.url)),
+        privacy: fileURLToPath(new URL("en/privacy/index.html", import.meta.url)),
       },
     },
   },

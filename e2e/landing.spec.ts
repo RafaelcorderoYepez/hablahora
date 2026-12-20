@@ -76,8 +76,56 @@ test("la página de privacidad se abre desde el pie, explica los datos y enlaza 
   await expect(page.getByRole("link", { name: "Volver al inicio" })).toBeVisible();
 });
 
+test("la versión en inglés abre, se lee y se puede ir y volver del español", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(`${LANDING}/`);
+  await page.getByRole("banner").getByRole("link", { name: "English" }).first().click();
+  await expect(page).toHaveURL(/\/en\/$/);
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await expect(page).toHaveTitle(/an assistant that answers your customers/);
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Answer your customers");
+  for (const h of ["What it does for your business", "A console for your team", "Which businesses it fits", "How it works", "Frequently asked questions"]) {
+    await expect(page.getByRole("heading", { name: h })).toBeVisible();
+  }
+  // las alternativas de idioma para los buscadores y la imagen propia en inglés
+  await expect(page.locator('link[rel="alternate"][hreflang="es"]')).toHaveAttribute("href", "https://hablahora.cl/");
+  await expect(page.locator('link[rel="alternate"][hreflang="en"]')).toHaveAttribute("href", "https://hablahora.cl/en/");
+  await expect(page.locator('meta[property="og:image"]')).toHaveAttribute("content", "https://hablahora.cl/og-en.png");
+  // ninguna sección quedó sin traducir: no hay frases del español de la portada
+  const texto = await page.locator("body").innerText();
+  for (const es of ["Agenda una demo", "Qué hace por tu negocio", "Preguntas frecuentes", "Escríbenos"]) expect(texto).not.toContain(es);
+  // imágenes cargadas y con texto alternativo en inglés
+  await page.evaluate(() => document.querySelectorAll("img").forEach((i) => (i.loading = "eager")));
+  await expect.poll(() => page.locator("img").evaluateAll((l) => l.every((i) => (i as HTMLImageElement).complete && (i as HTMLImageElement).naturalWidth > 0))).toBe(true);
+  // los enlaces de ancla y el demo apuntan bien
+  await page.getByRole("banner").getByRole("link", { name: "Channels" }).first().click();
+  await expect(page).toHaveURL(/#channels$/);
+  await expect(page.getByRole("link", { name: "Book a demo" }).first()).toHaveAttribute("href", /^https:\/\/chat\.hablahora\.cl\/[a-z0-9-]+$/);
+  await expect(page.getByRole("link", { name: "hola@hablahora.cl" }).first()).toBeVisible();
+  // y se vuelve al español
+  await page.getByRole("banner").getByRole("link", { name: "Español" }).first().click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.locator("html")).toHaveAttribute("lang", "es");
+  expect(errors).toEqual([]);
+});
+
+test("la privacidad en inglés se abre desde el pie, enlaza al aviso del chat en inglés y vuelve al español", async ({ page }) => {
+  await page.goto(`${LANDING}/en/`);
+  await page.getByRole("contentinfo").getByRole("link", { name: "Privacy" }).click();
+  await expect(page).toHaveURL(/\/en\/privacy\/$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Privacy of this site");
+  for (const h of ["Technical data from your visit", "The chat button", "If you email us", "Your rights"]) {
+    await expect(page.getByRole("heading", { name: h })).toBeVisible();
+  }
+  await expect(page.getByRole("link", { name: "chat privacy notice" })).toHaveAttribute("href", "https://chat.hablahora.cl/privacidad?lang=en");
+  await page.getByRole("contentinfo").getByRole("link", { name: "Español" }).click();
+  await expect(page).toHaveURL(/\/privacidad\/$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Privacidad de este sitio");
+});
+
 test("no hay scripts ni estilos en línea (la CSP de _headers no los admite)", async ({ page }) => {
-  for (const ruta of ["/", "/privacidad/"]) {
+  for (const ruta of ["/", "/privacidad/", "/en/", "/en/privacy/"]) {
     await page.goto(`${LANDING}${ruta}`);
     const inline = await page.evaluate(() => ({
       scripts: [...document.scripts].filter((s) => !s.src).length,
