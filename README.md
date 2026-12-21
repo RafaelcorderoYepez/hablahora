@@ -806,7 +806,9 @@ Ojo con el campo del comando de compilación: debe empezar por `npm`.
   estado real (chat web disponible; Instagram y WhatsApp en piloto; Messenger en preparación). Si cambia un estado, se cambia en `index.html`.
 - **Demo con HablaHora:** el botón "Agenda una demo" lleva al chat de un negocio HablaHora en staging (slug `hablahora` en `chat.hablahora.cl`: rubro
   Servicios de Tecnología, un solo servicio activo "Demo de HablaHora" de 30 minutos, el dueño como profesional, instrucciones propias en
-  Agente) y la página carga su `embed.js`. Depende de que el servicio de Render esté activo; con Render suspendido el botón no aparece y queda el
+  Agente) y la página carga su `embed.js`. Depende de que el servicio de Render esté activo. **Con el chat apagado la página se adapta sola** (`src/site.js` consulta
+  `/api/chat/hablahora` al cargar; si no responde o viene desactivado, los botones pasan a "Pedir una demo" / "Request a demo" por correo, los
+  párrafos cambian y el botón flotante no aparece): no hay que tocar nada al suspender o reanudar Render. Queda siempre a la vista el
   correo `hola@hablahora.cl` (regla de Cloudflare Email Routing hacia el buzón del dueño), siempre a la vista. Las reservas de prueba se cancelan en
   Reservas para no dejar horarios ocupados.
 - **Capturas** (`public/capturas/*.webp`): salen del chat y la consola locales con `npm run capturas -w @hablahora/web -- --confirmo-base-aislada`

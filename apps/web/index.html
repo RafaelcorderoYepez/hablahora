@@ -40,7 +40,7 @@
           <a class="hover:text-brand-text" href="#canales">Canales</a>
           <a class="hover:text-brand-text" href="#preguntas">Preguntas</a>
           <a class="hover:text-brand-text" href="/en/" hreflang="en" lang="en">English</a>
-          <a class="rounded-xl bg-brand px-4 py-2 text-white hover:bg-brand-strong" href="https://chat.hablahora.cl/hablahora" target="_blank" rel="noopener">Agenda una demo</a>
+          <a class="rounded-xl bg-brand px-4 py-2 text-white hover:bg-brand-strong" href="https://chat.hablahora.cl/hablahora" target="_blank" rel="noopener" data-demo="Pedir una demo" data-demo-href="mailto:hola@hablahora.cl?subject=Demo%20de%20HablaHora">Agenda una demo</a>
         </nav>
         <button id="menu-button" type="button" class="rounded-lg border border-line p-2 md:hidden" aria-expanded="false" aria-controls="menu" aria-label="Menú">
           <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
@@ -54,7 +54,7 @@
           <li><a class="block py-2" href="#canales">Canales</a></li>
           <li><a class="block py-2" href="#preguntas">Preguntas</a></li>
           <li><a class="block py-2" href="/en/" hreflang="en" lang="en">English</a></li>
-          <li><a class="mt-1 block rounded-xl bg-brand px-4 py-3 text-center text-white" href="https://chat.hablahora.cl/hablahora" target="_blank" rel="noopener">Agenda una demo</a></li>
+          <li><a class="mt-1 block rounded-xl bg-brand px-4 py-3 text-center text-white" href="https://chat.hablahora.cl/hablahora" target="_blank" rel="noopener" data-demo="Pedir una demo" data-demo-href="mailto:hola@hablahora.cl?subject=Demo%20de%20HablaHora">Agenda una demo</a></li>
         </ul>
       </nav>
     </header>
@@ -66,10 +66,11 @@
           <h1 class="mt-3 text-4xl font-extrabold leading-[1.05] tracking-tight text-balance md:text-6xl">Atiende a tus clientes y agenda por ti, por chat.</h1>
           <p class="mt-5 max-w-xl text-lg text-muted">HablaHora responde las preguntas de tus clientes, reserva horas, mesas o habitaciones y te pasa la conversación cuando hace falta. Tú ves todo en una consola.</p>
           <div class="mt-8 flex flex-wrap items-center gap-3">
-            <a class="rounded-xl bg-brand px-6 py-3 text-base font-semibold text-white hover:bg-brand-strong" href="https://chat.hablahora.cl/hablahora" target="_blank" rel="noopener">Agenda una demo</a>
+            <a class="rounded-xl bg-brand px-6 py-3 text-base font-semibold text-white hover:bg-brand-strong" href="https://chat.hablahora.cl/hablahora" target="_blank" rel="noopener" data-demo="Pedir una demo" data-demo-href="mailto:hola@hablahora.cl?subject=Demo%20de%20HablaHora">Agenda una demo</a>
             <a class="rounded-xl border border-line px-6 py-3 text-base font-semibold hover:border-brand" href="mailto:hola@hablahora.cl">Escríbenos</a>
           </div>
-          <p class="mt-3 text-sm text-muted">La demo la agenda el propio asistente de HablaHora. Si prefieres, escríbenos a hola@hablahora.cl.</p>
+          <p class="mt-3 text-sm text-muted" data-chat-on>La demo la agenda el propio asistente de HablaHora. Si prefieres, escríbenos a hola@hablahora.cl.</p>
+          <p class="mt-3 text-sm text-muted" data-chat-off hidden>Escríbenos a hola@hablahora.cl y coordinamos la demo.</p>
         </div>
         <div class="mx-auto w-full max-w-[300px]">
           <div class="phone">
@@ -189,9 +190,10 @@
 
       <section id="demo" class="mx-auto max-w-6xl px-5 py-20 text-center">
         <h2 class="text-3xl font-extrabold tracking-tight text-balance md:text-5xl">Mira cómo atendería a los clientes de tu negocio</h2>
-        <p class="mx-auto mt-4 max-w-xl text-lg text-muted">Agenda una demo de 30 minutos. La reserva la toma el propio asistente de HablaHora.</p>
+        <p class="mx-auto mt-4 max-w-xl text-lg text-muted" data-chat-on>Agenda una demo de 30 minutos. La reserva la toma el propio asistente de HablaHora.</p>
+        <p class="mx-auto mt-4 max-w-xl text-lg text-muted" data-chat-off hidden>Pide una demo de 30 minutos. Escríbenos y coordinamos el horario.</p>
         <div class="mt-8 flex flex-wrap items-center justify-center gap-3">
-          <a class="rounded-xl bg-brand px-7 py-3.5 text-base font-semibold text-white hover:bg-brand-strong" href="https://chat.hablahora.cl/hablahora" target="_blank" rel="noopener">Agenda una demo</a>
+          <a class="rounded-xl bg-brand px-7 py-3.5 text-base font-semibold text-white hover:bg-brand-strong" href="https://chat.hablahora.cl/hablahora" target="_blank" rel="noopener" data-demo="Pedir una demo" data-demo-href="mailto:hola@hablahora.cl?subject=Demo%20de%20HablaHora">Agenda una demo</a>
           <a class="rounded-xl border border-line px-7 py-3.5 text-base font-semibold hover:border-brand" href="mailto:hola@hablahora.cl">hola@hablahora.cl</a>
         </div>
       </section>

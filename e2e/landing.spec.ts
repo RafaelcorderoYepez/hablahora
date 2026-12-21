@@ -1,11 +1,20 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 
 // El sitio público (apps/web). Estático: corre solo en local y en CI, no contra staging.
 const LANDING = `http://127.0.0.1:${Number(process.env.E2E_LANDING_PORT ?? 4176)}`;
 
+const CHAT_API = "https://chat.hablahora.cl/api/chat/hablahora";
+
+// el chat responde: es el caso normal
+const chatUp = (page: Page) =>
+  page.route(CHAT_API, (route) =>
+    route.fulfill({ json: { available: true, name: "Hablahora" }, headers: { "access-control-allow-origin": "*" } }),
+  );
+
 test.beforeEach(async ({ page }) => {
-  // el botón del chat viene de chat.hablahora.cl: en las pruebas no hay red hacia afuera
+  // el chat vive en chat.hablahora.cl: en las pruebas no hay red hacia afuera
   await page.route("https://chat.hablahora.cl/**", (route) => route.abort());
+  await chatUp(page);
 });
 
 test("la landing abre, se lee y las capturas cargan", async ({ page }) => {
@@ -26,15 +35,44 @@ test("la landing abre, se lee y las capturas cargan", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test("las demos y el correo están a la vista aunque el chat no cargue", async ({ page }) => {
+test("con el chat disponible, los botones de demo llevan al chat y el correo está a la vista", async ({ page }) => {
+  const answered = page.waitForResponse(CHAT_API);
   await page.goto(`${LANDING}/`);
+  await answered;
   const demo = page.getByRole("link", { name: "Agenda una demo" }).first();
   await expect(demo).toHaveAttribute("href", /^https:\/\/chat\.hablahora\.cl\/[a-z0-9-]+$/);
   await expect(demo).toHaveAttribute("rel", /noopener/);
+  await expect(page.locator("[data-chat-off]").first()).toBeHidden();
   const mail = page.getByRole("link", { name: /@hablahora\.cl$/ }).first();
   await expect(mail).toBeVisible();
   await expect(mail).toHaveAttribute("href", /^mailto:[^@]+@hablahora\.cl$/);
 });
+
+for (const { path, offline, online } of [
+  { path: "/", offline: "Pedir una demo", online: "Agenda una demo" },
+  { path: "/en/", offline: "Request a demo", online: "Book a demo" },
+]) {
+  for (const [caso, answer] of [
+    ["responde 503 (servidor suspendido)", { status: 503, body: "Service Suspended" }],
+    ["está desactivado", { json: { available: false }, headers: { "access-control-allow-origin": "*" } }],
+  ] as const) {
+    test(`${path}: si el chat ${caso}, la demo se pide por correo`, async ({ page }) => {
+      await page.route(CHAT_API, (route) => route.fulfill(answer));
+      await page.goto(`${LANDING}${path}`);
+      const links = page.locator("a[data-demo]");
+      await expect(links).toHaveCount(4);
+      for (const link of await links.all()) {
+        await expect(link).toHaveText(offline);
+        await expect(link).toHaveAttribute("href", /^mailto:hola@hablahora\.cl\?subject=/);
+        await expect(link).not.toHaveAttribute("target", "_blank");
+      }
+      await expect(page.getByRole("link", { name: online })).toHaveCount(0);
+      await expect(page.locator('a[href^="https://chat.hablahora.cl/hablahora"]')).toHaveCount(0);
+      for (const el of await page.locator("[data-chat-off]").all()) await expect(el).toBeVisible();
+      for (const el of await page.locator("[data-chat-on]").all()) await expect(el).toBeHidden();
+    });
+  }
+}
 
 test("los enlaces de ancla llevan a su sección y las preguntas se abren", async ({ page }) => {
   await page.goto(`${LANDING}/`);
