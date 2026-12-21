@@ -53,3 +53,8 @@ Siempre en minúsculas y en una sola palabra: **hablahora**, con "habla" en el c
 - Es la marca del autor: no se agregan marcas de terceros ni logos de clientes a este repositorio.
 - Cambiar el logo se hace en `hablahora-icon.svg`, `logo.tsx` y los `favicon.svg`; después se regeneran los PNG y la imagen para redes.
 - La hoja `identidad.html` es de noviembre de 2026 y su pie dice "propuesta para aprobar antes de aplicarla al código": ya se aplicó.
+
+## Redes sociales
+
+Las publicaciones de Instagram (@hablahora.cl) están en `redes/`: las piezas (`publicaciones.html`), sus textos y calendario
+(`textos.md`) y los PNG (`png/`), que se regeneran con `node docs/marca/redes/generar.mjs`.

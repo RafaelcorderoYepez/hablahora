@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<title>HablaHora · publicaciones de Instagram</title>
+<!-- Las 12 piezas, 1080×1350. Para generar los PNG: node docs/marca/redes/generar.mjs
+     Solo dicen lo que dice hoy el sitio (apps/web/index.html). Las capturas son del negocio ficticio Salón Aurora. -->
+<style>
+  @font-face { font-family: "Bricolage"; font-weight: 200 800; src: url("../../../node_modules/@fontsource-variable/bricolage-grotesque/files/bricolage-grotesque-latin-wght-normal.woff2") format("woff2"); }
+  @font-face { font-family: "Figtree"; font-weight: 500; src: url("../../../node_modules/@fontsource/figtree/files/figtree-latin-500-normal.woff2") format("woff2"); }
+  @font-face { font-family: "Figtree"; font-weight: 600; src: url("../../../node_modules/@fontsource/figtree/files/figtree-latin-600-normal.woff2") format("woff2"); }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root { --brand: #0b6b6b; --brand-strong: #085453; --highlight: #f08a3c; --ink: #13282b; --mist: #f3f6f5; --surface: #fafcfb; --line: #d5e0de; --muted: #3d5558; --soft: #e1ecea; }
+  body { background: #777; font-family: "Figtree", sans-serif; font-weight: 500; }
+  .post { width: 1080px; height: 1350px; margin: 0 auto 40px; padding: 80px 84px 64px; display: flex; flex-direction: column; gap: 40px; overflow: hidden; background: var(--mist); color: var(--ink); }
+  .post.dark { background: var(--ink); color: #fff; }
+  .post.teal { background: var(--brand); color: #fff; }
+  .kicker { display: flex; align-items: center; gap: 16px; font-size: 30px; font-weight: 600; color: var(--brand-strong); }
+  .kicker::before { content: ""; width: 14px; height: 14px; border-radius: 50%; background: var(--highlight); }
+  .dark .kicker, .teal .kicker { color: #fff; }
+  h1 { font-family: "Bricolage", sans-serif; font-weight: 800; font-size: 86px; line-height: 1.04; letter-spacing: -0.03em; text-wrap: balance; }
+  h1 em { font-style: normal; color: var(--brand); }
+  .dark h1 em { color: #5fc4be; }
+  .teal h1 em { color: #fff; }
+  .lead { font-size: 38px; line-height: 1.38; color: var(--muted); text-wrap: pretty; }
+  .dark .lead, .teal .lead { color: #fff; }
+  .body { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: center; gap: 24px; }
+  .foot { display: flex; justify-content: space-between; align-items: center; }
+  .logo { display: flex; align-items: center; gap: 12px; font-family: "Bricolage", sans-serif; font-weight: 800; font-size: 44px; letter-spacing: -0.03em; line-height: 1; }
+  .logo svg { width: 46px; height: 46px; color: var(--brand); }
+  .logo b { color: var(--brand); }
+  .dark .logo b, .dark .logo svg { color: #5fc4be; }
+  .teal .logo b { color: #fff; }
+  .teal .logo svg { color: var(--ink); }
+  .note { font-size: 28px; color: var(--muted); }
+  .dark .note, .teal .note { color: #fff; }
+
+  .msg { max-width: 82%; padding: 26px 34px; border-radius: 34px; font-size: 36px; line-height: 1.32; background: var(--surface); color: var(--ink); border: 2px solid var(--line); border-bottom-left-radius: 10px; }
+  .msg small { display: block; margin-top: 6px; font-size: 26px; color: var(--muted); }
+  .msg.bot { align-self: flex-end; background: var(--brand); border-color: var(--brand); color: #fff; border-bottom-left-radius: 34px; border-bottom-right-radius: 10px; }
+
+  .card { background: var(--surface); color: var(--ink); border: 2px solid var(--line); border-radius: 34px; padding: 34px 40px; }
+  .card h2 { font-family: "Bricolage", sans-serif; font-weight: 800; font-size: 40px; letter-spacing: -0.02em; margin-bottom: 8px; }
+  .card p { font-size: 32px; line-height: 1.36; color: var(--muted); }
+
+  .step { display: flex; gap: 32px; align-items: flex-start; }
+  .step > i { flex: none; width: 72px; height: 72px; border-radius: 50%; background: var(--brand); color: #fff; font-style: normal; font-family: "Bricolage", sans-serif; font-weight: 800; font-size: 36px; display: grid; place-items: center; }
+  .step .card { flex: 1; }
+
+  /* recorte de una captura: el alto de la ventana y el desplazamiento de la imagen lo fijan cada pieza */
+  .shot { flex: none; align-self: center; overflow: hidden; border-radius: 36px; border: 2px solid var(--line); background: var(--surface); box-shadow: 0 30px 70px rgba(19, 40, 43, 0.16); }
+  .shot img { display: block; width: 100%; }
+
+  .agenda { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; background: var(--surface); border: 2px solid var(--line); border-radius: 36px; padding: 28px; }
+  .col { display: grid; grid-template-rows: 56px repeat(6, 70px); gap: 10px; }
+  .col > strong { font-family: "Bricolage", sans-serif; font-size: 36px; text-align: center; }
+  .slot { border-radius: 16px; background: var(--mist); }
+  .appt { border-radius: 16px; background: #e0efe4; border-left: 8px solid var(--brand); padding: 6px 16px; font-size: 24px; line-height: 1.25; color: var(--ink); }
+  .appt b { display: block; font-weight: 600; font-size: 28px; }
+  .tall { grid-row: span 2; }
+  [data-chat] .body { gap: 16px; }
+  [data-chat] .msg { padding: 18px 28px; font-size: 31px; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="mark" viewBox="0 0 48 48">
+    <path d="M16 4H32A12 12 0 0 1 44 16V26A12 12 0 0 1 32 38H19L10.2 44.6C9 45.5 7.4 44.5 7.7 43L9 36.2A12 12 0 0 1 4 26V16A12 12 0 0 1 16 4Z" fill="currentColor" />
+    <path d="M24 21V12.5M24 21H31.5" fill="none" stroke="#fff" stroke-width="3.6" stroke-linecap="round" />
+    <circle cx="24" cy="21" r="2.7" fill="#f08a3c" />
+  </symbol>
+</svg>
+
+<section class="post" id="p01">
+  <div class="kicker">Para negocios que atienden con reserva</div>
+  <h1>Atiende a tus clientes y <em>agenda por ti</em></h1>
+  <p class="lead">Un asistente por chat que responde a tus clientes y reserva horas, mesas o habitaciones.</p>
+  <div class="body">
+    <div class="msg">Hola, ¿tienes hora para mañana en la tarde?</div>
+    <div class="msg bot">¡Hola! Tengo 16:00 y 17:30. ¿Cuál te acomoda?</div>
+    <div class="msg">16:00, porfa</div>
+  </div>
+  <div class="foot"><div class="logo"><svg><use href="#mark" /></svg><span>habla<b>hora</b></span></div><div class="note">Conversación de ejemplo</div></div>
+</section>
+
+<section class="post teal" id="p02">
+  <div class="kicker">Para qué negocios sirve</div>
+  <h1>Si atiendes con reserva, es para ti</h1>
+  <div class="body" style="gap:18px">
+    <div class="card" style="padding:22px 40px"><h2>Salones y estética</h2><p>Cada profesional con su horario y sus servicios.</p></div>
+    <div class="card" style="padding:22px 40px"><h2>Restaurantes</h2><p>Reserva de mesas y pedidos.</p></div>
+    <div class="card" style="padding:22px 40px"><h2>Hoteles y hostales</h2><p>Habitaciones por noche.</p></div>
+    <div class="card" style="padding:22px 40px"><h2>Automotoras</h2><p>Consulta de vehículos y cita con un asesor.</p></div>
+    <div class="card" style="padding:22px 40px"><h2>Servicios con agenda</h2><p>Consultas, técnicos, clases y más.</p></div>
+  </div>
+  <div class="foot"><div class="logo"><svg><use href="#mark" /></svg><span>habla<b>hora</b></span></div><div class="note">hablahora.cl</div></div>
+</section>
+
+<section class="post dark" id="p03">
+  <div class="kicker">¿Te suena?</div>
+  <h1>Tienes las manos ocupadas y el teléfono <em>no para</em></h1>
+  <div class="body">
+    <div class="msg">¿Tienen hora el sábado?<small>mientras atiendes en el salón</small></div>
+    <div class="msg">¿Hay mesa para 4 hoy?<small>en plena hora de almuerzo</small></div>
+    <div class="msg">¿Les queda una habitación?<small>a las 11 de la noche</small></div>
+    <div class="msg bot">HablaHora contesta y agenda por chat mientras tú atiendes.</div>
+  </div>
+  <div class="foot"><div class="logo"><svg><use href="#mark" /></svg><span>habla<b>hora</b></span></div><div class="note">hablahora.cl</div></div>
+</section>
+
+<section class="post" id="p04">
+  <div class="kicker">Una reserva de principio a fin</div>
+  <h1>Confirma solo cuando tu cliente <em>dice que sí</em></h1>
+  <div class="body">
+    <div class="shot" style="width:780px;height:715px"><img src="../../../apps/web/public/capturas/chat-reserva.webp" style="margin-top:-790px" alt="" /></div>
+  </div>
+  <div class="foot"><div class="logo"><svg><use href="#mark" /></svg><span>habla<b>hora</b></span></div><div class="note">Salón ficticio de ejemplo</div></div>
+</section>
+
+<section class="post" id="p05" data-chat>
+  <div class="kicker">Restaurantes</div>
+  <h1>Reserva mesas <em>mientras tú cocinas</em></h1>
+  <div class="body">
+    <div class="msg">Hola, ¿hay mesa para 4 el viernes en la noche?</div>
+    <div class="msg bot">¡Hola! Tengo a las 20:30 y a las 21:00. ¿Cuál prefieres?</div>
+    <div class="msg">A las 21:00, a nombre de Andrés</div>
+    <div class="msg bot">Te aparté la mesa para 4, viernes a las 21:00, a nombre de Andrés. ¿La confirmo?</div>
+    <div class="msg">Sí, confírmala</div>
+    <div class="msg bot">Listo, Andrés: tu mesa quedó confirmada.</div>
+  </div>
+  <div class="foot"><div class="logo"><svg><use href="#mark" /></svg><span>habla<b>hora</b></span></div><div class="note">Conversación de ejemplo</div></div>
+</section>
+
+<section class="post" id="p06" data-chat>
+  <div class="kicker">Hoteles y hostales</div>
+  <h1>Habitaciones por noche, <em>con el total claro</em></h1>
+  <div class="body">
+    <div class="msg">¿Tienen habitación para 2 del 12 al 14 de febrero?</div>
+    <div class="msg bot">Sí, tengo una doble. Son 2 noches a $45.000: $90.000 en total. ¿Te la aparto?</div>
+    <div class="msg">Sí, a nombre de Paula</div>
+    <div class="msg bot">Apartada, Paula: doble, del 12 al 14, total $90.000. ¿Confirmo?</div>
+    <div class="msg">Confirmo</div>
+    <div class="msg bot">Listo: tu reserva quedó confirmada.</div>
+  </div>
+  <div class="foot"><div class="logo"><svg><use href="#mark" /></svg><span>habla<b>hora</b></span></div><div class="note">Conversación de ejemplo</div></div>
+</section>
+
+<section class="post" id="p07">
+  <div class="kicker">Tu consola</div>
+  <h1>La agenda de todo tu equipo, <em>en un solo lugar</em></h1>
+  <p class="lead">Por profesional, del día o de la semana.</p>
+  <div class="body">
+    <div class="agenda">
+      <div class="col"><strong>Valeria</strong>
+        <div class="appt tall"><b>10:00</b>Color</div><div class="slot"></div>
+        <div class="appt"><b>13:00</b>Corte</div><div class="slot"></div><div class="appt"><b>15:00</b>Peinado</div>
+      </div>
+      <div class="col"><strong>Camila</strong>
+        <div class="slot"></div><div class="appt"><b>11:00</b>Manicure</div><div class="appt"><b>12:00</b>Manicure</div>
+        <div class="slot"></div><div class="appt tall"><b>14:00</b>Pedicure</div>
+      </div>
+      <div class="col"><strong>Diego</strong>
+        <div class="appt"><b>10:00</b>Corte</div><div class="slot"></div><div class="slot"></div>
+        <div class="appt"><b>13:00</b>Barba</div><div class="appt"><b>14:00</b>Corte</div><div class="slot"></div>
+      </div>
+    </div>
+  </div>
+  <div class="foot"><div class="logo"><svg><use href="#mark" /></svg><span>habla<b>hora</b></span></div><div class="note">Vista simplificada, datos de ejemplo</div></div>
+</section>
+
+<section class="post teal" id="p08">
+  <div class="kicker">Pensado para que confíes</div>
+  <h1>No inventa precios ni horas</h1>
+  <div class="body">
+    <div class="card"><h2>Los números los calcula el sistema</h2><p>Precios, horas libres y totales salen del motor de reservas, no de la inteligencia artificial.</p></div>
+    <div class="card"><h2>Sin dobles reservas</h2><p>Una misma hora no se puede vender dos veces, aunque dos clientes escriban a la vez.</p></div>
+    <div class="card"><h2>Tú tienes el control</h2><p>Ves lo que hizo, tomas la conversación y mueves o cancelas una reserva.</p></div>
+  </div>
+  <div class="foot"><div class="logo"><svg><use href="#mark" /></svg><span>habla<b>hora</b></span></div><div class="note">hablahora.cl</div></div>
+</section>
+
+<section class="post" id="p09">
+  <div class="kicker">Paso a una persona</div>
+  <h1>Cuando hace falta, <em>sigues tú</em></h1>
+  <p class="lead">El asistente deja de responder y tu equipo continúa desde la consola.</p>
+  <div class="body">
+    <div class="shot" style="width:640px;height:672px"><img src="../../../apps/web/public/capturas/chat-movil.webp" alt="" /></div>
+  </div>
+  <div class="foot"><div class="logo"><svg><use href="#mark" /></svg><span>habla<b>hora</b></span></div><div class="note">Salón ficticio de ejemplo</div></div>
+</section>
+
+<section class="post dark" id="p10">
+  <div class="kicker">Avisos por correo</div>
+  <h1>Tu cliente se entera <em>y tu equipo también</em></h1>
+  <div class="body">
+    <div class="card"><h2>Recordatorio antes de la cita</h2><p>Si dejó su correo, le llega antes de su hora. Tú decides si activarlo.</p></div>
+    <div class="card"><h2>Cambios en la reserva</h2><p>Si tu equipo la confirma, mueve o cancela, a tu cliente le llega un correo.</p></div>
+    <div class="card"><h2>Aviso a tu equipo</h2><p>Cuando entra una reserva por el chat, te llega un correo.</p></div>
+  </div>
+  <div class="foot"><div class="logo"><svg><use href="#mark" /></svg><span>habla<b>hora</b></span></div><div class="note">hablahora.cl</div></div>
+</section>
+
+<section class="post" id="p11">
+  <div class="kicker">Cómo se parte</div>
+  <h1>Le cuentas <em>cómo trabaja</em> tu negocio</h1>
+  <div class="body" style="gap:32px">
+    <div class="step"><i>1</i><div class="card"><h2>Tus datos</h2><p>Servicios, precios, horarios, equipo y las respuestas que más das.</p></div></div>
+    <div class="step"><i>2</i><div class="card"><h2>El asistente atiende</h2><p>Tus clientes escriben por el chat: un botón en tu sitio o un enlace propio.</p></div></div>
+    <div class="step"><i>3</i><div class="card"><h2>Tú lo ves todo</h2><p>Agenda, conversaciones y métricas en una consola.</p></div></div>
+  </div>
+  <div class="foot"><div class="logo"><svg><use href="#mark" /></svg><span>habla<b>hora</b></span></div><div class="note">Hay plantillas por rubro</div></div>
+</section>
+
+<section class="post" id="p12">
+  <div class="kicker">Preguntas frecuentes</div>
+  <h1>¿Lo vemos para <em>tu negocio?</em></h1>
+  <div class="body">
+    <div class="card"><h2>¿Dónde funciona hoy?</h2><p>En el chat web. Instagram y WhatsApp están en piloto.</p></div>
+    <div class="card"><h2>¿Se cobra dentro del chat?</h2><p>Todavía no. El pago se hace como lo haces hoy.</p></div>
+    <div class="card"><h2>¿Cuánto cuesta?</h2><p>Estamos definiendo los planes. Cuéntanos tu caso.</p></div>
+    <div class="msg bot" style="align-self:stretch;max-width:100%;text-align:center;border-radius:40px;font-weight:600">Escríbenos por mensaje directo</div>
+  </div>
+  <div class="foot"><div class="logo"><svg><use href="#mark" /></svg><span>habla<b>hora</b></span></div><div class="note">hablahora.cl</div></div>
+</section>
+</body>
+</html>
