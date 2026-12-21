@@ -81,3 +81,10 @@ primeros clientes y empezar por ese.
   en H7a parte 4).
 - Equivalente en pesos del costo del modelo en la plataforma, cuando los planes tengan precio.
 - Instalación con otra marca para un tercero (por configuración), solo si hay acuerdo firmado.
+- **Reserva de espacios comunes para edificios (conserjería)** (idea del 21-dic-2026, sin validar con ninguna administración). Ya
+  funciona sin desarrollo, con un rubro de profesionales donde cada espacio (quincho, salón gourmet, sala multiuso) es un "profesional":
+  reservar, mover y cancelar por chat sin choques de hora, horario, bloques por servicio, plazo para cancelar y precio informado. El cobro
+  no hace falta: se carga a los gastos comunes del departamento. Faltaría: torre y departamento obligatorios en la reserva, verificar que la
+  persona es residente, límites de uso por departamento, listado mensual de cargos, y revisar los topes (20 personas por reserva y
+  profesionales activos según el plan). **Antes de construir nada**, preguntar a una administración o conserje cómo reservan hoy y qué les
+  molesta de eso; si hay interés, reglas de uso, morosos, aprobación y programa de gastos comunes.
