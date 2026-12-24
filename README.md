@@ -83,7 +83,7 @@ soporte). HablaHora lo resuelve **por el país del negocio**, sin versiones apar
 
 - `CLAUDE_UNSUPPORTED_COUNTRIES` (`packages/contracts/src/browser.ts`) es el único lugar donde se edita la lista (hoy: Venezuela, `VE`, con precios en dólares).
 - `resolveAgentModel` (`packages/core/src/agent/provider.ts`) elige el modelo de cada llamada: un negocio de esos países **nunca** usa un modelo de Claude,
-  aunque él o la plataforma lo hayan elegido; usa `GEMINI_MODEL` (por defecto `gemini-2.5-flash`). Es una regla del servidor, no una instrucción al modelo.
+  aunque él o la plataforma lo hayan elegido; usa `GEMINI_MODEL` (por defecto `gemini-3.5-flash`; Google retira modelos con frecuencia y un modelo retirado responde 404: cambiar la variable). Es una regla del servidor, no una instrucción al modelo.
 - El enrutador (`apps/api/src/llm/router.ts`) es el último candado: rechaza cualquier llamada a Claude desde uno de esos países.
   **No hay respaldo con Claude**: sin `GEMINI_API_KEY` esos negocios no tienen agente (el chat responde el aviso fijo de error).
 - El adaptador (`apps/api/src/llm/gemini.ts`) habla con la API REST de Gemini (`fetch`, sin librerías nuevas) y traduce de ida y vuelta el formato que usa el agente.

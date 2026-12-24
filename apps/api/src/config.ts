@@ -42,7 +42,7 @@ const Env = z.object({
   // otro proveedor para los negocios de países donde Claude no está disponible (CLAUDE_UNSUPPORTED_COUNTRIES): sin
   // clave, esos negocios no tienen agente (nunca se usa Claude como respaldo)
   GEMINI_API_KEY: z.string().optional(),
-  GEMINI_MODEL: z.string().min(1).regex(/^gemini-/, "GEMINI_MODEL debe empezar con gemini-").default("gemini-2.5-flash"),
+  GEMINI_MODEL: z.string().min(1).regex(/^gemini-/, "GEMINI_MODEL debe empezar con gemini-").default("gemini-3.5-flash"),
   GEMINI_API_BASE: url("GEMINI_API_BASE").optional(),
   CLAUDE_EFFORT: z
     .string()
