@@ -38,7 +38,7 @@ export const bookingTools = [
   {
     name: "list_services",
     description:
-      "Lista los servicios que se pueden reservar en este negocio (p. ej. 'Mesa cena', 'Corte de pelo'), con su id, duración, precio y descripción. Úsalo antes de consultar disponibilidad si no sabes el service_id, y para responder qué incluye cada servicio.",
+      "Lista los servicios que se pueden reservar en este negocio (p. ej. 'Mesa cena', 'Corte de pelo'), con su id, duración, precio y descripción, y (si el servicio lo hacen profesionales) el campo team con sus nombres: úsalo para decir quién atiende, nunca inventes nombres. Úsalo antes de consultar disponibilidad si no sabes el service_id, y para responder qué incluye cada servicio.",
     input_schema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
@@ -536,6 +536,8 @@ export async function handleBookingTool(
     switch (name as BookingToolName) {
       case "list_services": {
         const services = await service.listServices(ctx, site);
+        // quiénes atienden cada servicio (solo profesionales): así el agente responde "¿qué estilistas tienen?" sin inventar ni derivar
+        const team = await service.listServiceTeam(ctx, site);
         // habitaciones: capacidad, noches y horas de entrada y salida; el resto, como siempre
         const stays = services.some((s) => s.resourceKind === "room") ? await service.listStayCatalog(ctx, site) : [];
         const stayById = new Map(stays.map((c) => [c.service.id, c]));
@@ -561,6 +563,7 @@ export async function handleBookingTool(
                     duration_min: s.durationMin,
                     ...(s.price != null ? { price: formatMoney(s.price, s.currency), currency: s.currency } : {}),
                   }),
+              ...(team.has(s.id) ? { team: team.get(s.id) } : {}),
               ...(s.description ? { description: s.description } : {}),
               ...(s.nameEn ? { name_en: s.nameEn } : {}),
               ...(s.descriptionEn ? { description_en: s.descriptionEn } : {}),

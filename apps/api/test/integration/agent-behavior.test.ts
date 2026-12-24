@@ -117,6 +117,40 @@ const freeTimes = async (service: string, date: string) =>
     (s) => s.time,
   );
 
+describe("quién atiende cada servicio", () => {
+  it("list_services trae los nombres de los profesionales de cada servicio (y el agente los dice sin inventar)", async () => {
+    const sessionId = await chat.newSession();
+    let services: any[] = [];
+    const { reply } = await turn(sessionId, "¿Qué estilistas tienen para un corte de mujer?", [
+      call("list_services", {}),
+      (p) => {
+        services = lastToolResult(p).services;
+        return say("Para el corte de mujer atienden Valeria y Camila.")(p);
+      },
+    ]);
+    expect(reply).toContain("Valeria");
+    const team = (name: string) => services.find((s) => s.name === name)?.team;
+    // en el orden del equipo en la consola
+    expect(team("Corte de mujer")).toEqual(["Valeria", "Camila"]);
+    // un servicio que hace una sola persona
+    expect(team("Corte de hombre")).toEqual(["Diego"]);
+  });
+
+  it("un profesional dado de baja no aparece", async () => {
+    await admin.query("UPDATE resources SET is_active = false WHERE id = $1", [AURORA.staff.camila]);
+    const sessionId = await chat.newSession();
+    let team: string[] = [];
+    await turn(sessionId, "¿Quién hace cortes de mujer?", [
+      call("list_services", {}),
+      (p) => {
+        team = lastToolResult(p).services.find((s: any) => s.name === "Corte de mujer").team;
+        return say("Valeria.")(p);
+      },
+    ]);
+    expect(team).toEqual(["Valeria"]);
+  });
+});
+
 // ---------- guiones reutilizables ----------
 
 /** Reserva completa: consulta → contacto → aparta → (sí) confirma. Devuelve la sesión. */

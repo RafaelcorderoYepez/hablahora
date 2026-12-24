@@ -142,6 +142,7 @@ describe("agente", () => {
           name_en: "Keratin smoothing",
           description: "Con keratina.",
           duration_min: 90,
+          team: ["Valeria"],
         });
         // el precio llega formateado en la moneda del negocio (el Salón Aurora es de Chile)
         expect(services.find((s: any) => s.name === "Corte de mujer")).toMatchObject({ name_en: "Women's haircut", price: "$18.000", currency: "CLP" });

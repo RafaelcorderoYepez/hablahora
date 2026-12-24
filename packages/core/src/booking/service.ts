@@ -418,6 +418,28 @@ export class BookingService {
   }
 
   /**
+   * Quiénes atienden cada servicio (solo servicios con profesionales): nombres de los profesionales activos del sitio.
+   * Son los mismos nombres que `checkAvailability` ya entrega ("con Carla"), así que listarlos antes no revela nada nuevo.
+   * Mesas y habitaciones no se listan: "Mesa 3" no es información para el cliente.
+   */
+  async listServiceTeam(ctx: ConversationContext, siteSlug?: string): Promise<Map<string, string[]>> {
+    return withTenant(this.db, ctx.tenantId, async (tx) => {
+      const { sctx } = await this.siteContext(tx, ctx, siteSlug);
+      const [services, resources] = await Promise.all([listServices(tx, sctx.locationId), getResources(tx, sctx.locationId)]);
+      const staff = resources
+        .filter((r) => r.kind === "staff" && r.isActive)
+        .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.name.localeCompare(b.name));
+      const team = new Map<string, string[]>();
+      for (const s of services) {
+        if (s.resourceKind !== "staff") continue;
+        const names = staff.filter((r) => s.resourceIds.includes(r.id)).map((r) => r.name);
+        if (names.length) team.set(s.id, names.slice(0, 20));
+      }
+      return team;
+    });
+  }
+
+  /**
    * Catálogo de habitaciones para el agente: cada tipo con su capacidad máxima (la mayor entre sus
    * habitaciones activas) y las horas de entrada y salida de su política. Solo tipos de habitación.
    */

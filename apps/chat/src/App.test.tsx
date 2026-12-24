@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App.js";
 import { PrivacyPage } from "./Privacy.js";
-import { HANDOFF_POLL_MS } from "./useChat.js";
+import { HANDOFF_POLL_MS, TAKEOVER_POLL_MS } from "./useChat.js";
 
 const SLUG = "salon-aurora";
 const SESSION = "S".repeat(22);
@@ -237,6 +237,36 @@ describe("chat público", () => {
         vi.advanceTimersByTime(HANDOFF_POLL_MS);
       });
       await waitFor(() => expect(screen.queryByText(/Una persona del equipo/)).toBeNull());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("si el equipo toma la conversación desde la consola con el chat abierto, su mensaje llega solo", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    localStorage.setItem(`hablahora-chat:${SLUG}`, JSON.stringify({ sessionId: SESSION }));
+    const base = [
+      { role: "customer", text: "Quiero un corte a las 4", at: "2026-10-12T16:00:00Z" },
+      { role: "agent", text: "Tu reserva quedó confirmada.", at: "2026-10-12T16:00:02Z" },
+    ];
+    const staff = { role: "staff", text: "La moví para las 5, ¿le sirve?", at: "2026-10-12T16:01:00Z" };
+    mockApi({
+      transcripts: [
+        // al abrir el chat, el agente atiende
+        () => json({ locale: "es", handoff: false, messages: base }),
+        // el equipo la tomó desde la consola y escribió; el agente nunca pidió una persona
+        () => json({ locale: "es", handoff: true, messages: [...base, staff] }),
+      ],
+    });
+    try {
+      render(<App slug={SLUG} />);
+      expect(await screen.findByText("Tu reserva quedó confirmada.")).toBeTruthy();
+      expect(screen.queryByText(/Una persona del equipo/)).toBeNull();
+      await act(async () => {
+        vi.advanceTimersByTime(TAKEOVER_POLL_MS);
+      });
+      expect(await screen.findByText("La moví para las 5, ¿le sirve?")).toBeTruthy();
+      expect(screen.getByText(/Una persona del equipo/)).toBeTruthy();
     } finally {
       vi.useRealTimers();
     }

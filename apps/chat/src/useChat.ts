@@ -24,6 +24,11 @@ export type ChatState =
 
 /** Cada cuánto se buscan respuestas del equipo durante el paso a humano. */
 export const HANDOFF_POLL_MS = 5000;
+/**
+ * Cada cuánto se pregunta, con la conversación aún con el agente, si el equipo la tomó desde la consola (en ese caso
+ * el chat no se entera solo: el agente no pidió una persona). Es una consulta liviana y solo con la pestaña visible.
+ */
+export const TAKEOVER_POLL_MS = 15000;
 
 let seq = 0;
 const nextId = () => `m${++seq}`;
@@ -107,6 +112,26 @@ export function useChat(slug: string) {
         /* sin conexión: se reintenta en la próxima vuelta */
       }
     }, HANDOFF_POLL_MS);
+    return () => clearInterval(id);
+  }, [handoff, state.phase, slug]);
+
+  // Con el agente atendiendo, el equipo puede tomar la conversación desde la consola y escribir: el chat no lo sabe porque
+  // el agente no pidió una persona. Se pregunta de vez en cuando (solo con la pestaña visible); si la tomaron, se pasa al
+  // ciclo de arriba (cada 5 s), que muestra sus respuestas.
+  useEffect(() => {
+    if (handoff || state.phase !== "ready") return;
+    const id = setInterval(async () => {
+      const sessionId = sessionRef.current;
+      if (!sessionId || busyRef.current || document.visibilityState !== "visible") return;
+      try {
+        const transcript = await getTranscript(slug, sessionId);
+        if (transcript === "not_found" || busyRef.current || !transcript.handoff) return;
+        setMessages(transcript.messages.map((m) => ({ id: nextId(), role: m.role, text: m.text })));
+        setHandoff(true);
+      } catch {
+        /* sin conexión: se reintenta en la próxima vuelta */
+      }
+    }, TAKEOVER_POLL_MS);
     return () => clearInterval(id);
   }, [handoff, state.phase, slug]);
 
