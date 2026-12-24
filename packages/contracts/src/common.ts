@@ -38,7 +38,7 @@ export const TimeZone = z.string().refine((tz) => {
 export const Locale = z.enum(["es", "en"]);
 
 /** País del negocio (decide moneda, teléfonos y valores por defecto; ver COUNTRIES). */
-export const Country = z.enum(["CL", "US"]);
+export const Country = z.enum(["CL", "US", "VE"]);
 export const Currency = z.enum(["CLP", "USD"]);
 
 /** Caminos del dominio del chat que no pueden ser el enlace de un negocio. */

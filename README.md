@@ -76,6 +76,26 @@ Lo que cambia frente a la API (sirve para probar el chat, no para afinar el prom
   facturación y no suman en "Uso y costo". El log muestra el estimado del SDK, rotulado como no facturado.
 - No mezcles modos en una misma conversación: abre una nueva (ícono del lápiz en el chat) al cambiar.
 
+## Países donde Claude no está disponible (Venezuela)
+
+Anthropic solo ofrece Claude en los países de su lista de regiones con soporte (anthropic.com/supported-countries; lo que no está en la lista no tiene
+soporte). HablaHora lo resuelve **por el país del negocio**, sin versiones aparte del código:
+
+- `CLAUDE_UNSUPPORTED_COUNTRIES` (`packages/contracts/src/browser.ts`) es el único lugar donde se edita la lista (hoy: Venezuela, `VE`, con precios en dólares).
+- `resolveAgentModel` (`packages/core/src/agent/provider.ts`) elige el modelo de cada llamada: un negocio de esos países **nunca** usa un modelo de Claude,
+  aunque él o la plataforma lo hayan elegido; usa `GEMINI_MODEL` (por defecto `gemini-2.5-flash`). Es una regla del servidor, no una instrucción al modelo.
+- El enrutador (`apps/api/src/llm/router.ts`) es el último candado: rechaza cualquier llamada a Claude desde uno de esos países.
+  **No hay respaldo con Claude**: sin `GEMINI_API_KEY` esos negocios no tienen agente (el chat responde el aviso fijo de error).
+- El adaptador (`apps/api/src/llm/gemini.ts`) habla con la API REST de Gemini (`fetch`, sin librerías nuevas) y traduce de ida y vuelta el formato que usa el agente.
+  La clave solo viaja en la cabecera `x-goog-api-key`; en logs y en `llm_usage` solo queda el estado HTTP, nunca el cuerpo de la respuesta.
+- La consola de la plataforma muestra el proveedor de cada negocio (Plataforma → Negocios).
+- Hay que **nombrar los proveedores de IA en el aviso de privacidad** del chat (Plataforma → Configuración): Anthropic y, para esos países, Google.
+
+**Límites conocidos:** el agente está afinado con Claude y no se ha medido con Gemini real (un guion de pruebas no mide el criterio de un modelo: falta correr los casos
+del Salón Aurora con la API); no hay precios de Gemini en `pricing.ts` (el costo queda en `null`); el país de quien escribe no se conoce, así que un negocio de otro
+país con clientes en Venezuela sigue con Claude; las sanciones de EE.UU. y las condiciones de Meta, el correo y el hosting para Venezuela no se han revisado.
+Esto no es asesoría legal: confirmar con los términos de Anthropic y de Google antes de ofrecerlo.
+
 ## Modelos de reserva
 
 Cada negocio reserva con uno de tres modelos, que fija su rubro:

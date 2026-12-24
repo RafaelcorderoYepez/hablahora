@@ -35,9 +35,21 @@ export const BRAND = {
 export const COUNTRIES = {
   CL: { currency: "CLP", timezone: "America/Santiago", locale: "es", phonePrefix: "56", es: "Chile", en: "Chile" },
   US: { currency: "USD", timezone: "America/New_York", locale: "en", phonePrefix: "1", es: "Estados Unidos", en: "United States" },
+  // precios en dólares: es lo que se usa en la práctica y evita una moneda más (VES)
+  VE: { currency: "USD", timezone: "America/Caracas", locale: "es", phonePrefix: "58", es: "Venezuela", en: "Venezuela" },
 } as const;
 export type CountryCode = keyof typeof COUNTRIES;
 export const COUNTRY_CODES = Object.keys(COUNTRIES) as CountryCode[];
+
+/**
+ * Países donde Anthropic no ofrece Claude (su lista de regiones con soporte, anthropic.com/supported-countries).
+ * Un negocio de uno de estos países NUNCA usa un modelo de Claude: el agente responde con otro proveedor
+ * (`resolveAgentModel`, core). Es el único lugar donde se edita la lista cuando Anthropic la cambie.
+ */
+export const CLAUDE_UNSUPPORTED_COUNTRIES: readonly CountryCode[] = ["VE"];
+export function claudeAvailableIn(country: CountryCode): boolean {
+  return !CLAUDE_UNSUPPORTED_COUNTRIES.includes(country);
+}
 
 /** Monedas: los montos se guardan enteros en la unidad mínima (pesos, centavos). */
 export const CURRENCIES = {

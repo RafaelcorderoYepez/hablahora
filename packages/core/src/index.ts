@@ -67,6 +67,7 @@ export {
 } from "./agent/conversations.js";
 export { getConversationTrace, SUBSCRIPTION_BILLING, type ConversationTrace, type TraceLlmCall, type TraceToolCall } from "./agent/trace.js";
 export { estimateCostUsd } from "./agent/pricing.js";
+export { modelProvider, resolveAgentModel, assertProviderAllowed, ProviderUnavailableError, type ModelProvider } from "./agent/provider.js";
 export { WebChatProcessor, type WebChatSession } from "./web/chat.js";
 export { InboundProcessor } from "./whatsapp/inbound.js";
 export { GraphWhatsAppSender, UncertainSendError, type WhatsAppSender, type WhatsAppTemplateSender, type TemplateMessage } from "./whatsapp/sender.js";

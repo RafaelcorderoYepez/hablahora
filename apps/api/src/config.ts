@@ -39,6 +39,11 @@ const Env = z.object({
   // obligatoria con LLM_PROVEEDOR=api_key (se valida en loadConfig, junto con lo demás)
   ANTHROPIC_API_KEY: z.string().optional(),
   CLAUDE_MODEL: z.string().min(1).default("claude-sonnet-5-5"),
+  // otro proveedor para los negocios de países donde Claude no está disponible (CLAUDE_UNSUPPORTED_COUNTRIES): sin
+  // clave, esos negocios no tienen agente (nunca se usa Claude como respaldo)
+  GEMINI_API_KEY: z.string().optional(),
+  GEMINI_MODEL: z.string().min(1).regex(/^gemini-/, "GEMINI_MODEL debe empezar con gemini-").default("gemini-2.5-flash"),
+  GEMINI_API_BASE: url("GEMINI_API_BASE").optional(),
   CLAUDE_EFFORT: z
     .string()
     .optional()
@@ -117,6 +122,8 @@ export interface Config {
   chatPublicURL: string;
   /** `suscripcion`: solo en desarrollo local, sin clave (el agente usa la sesión de Claude Code) */
   anthropic: { provider: LlmProvider; apiKey?: string; model: string; effort?: (typeof EFFORTS)[number] };
+  /** Gemini para los países sin Claude; `null` sin clave */
+  gemini: { apiKey: string; model: string; apiBase?: string } | null;
   /** avisos para mostrar al arrancar (no impiden arrancar) */
   warnings: string[];
   chat: { maxMessagesPerSession: number; sessionsPerIpPerHour: number };
@@ -305,6 +312,14 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     );
   }
 
+  if (e.GEMINI_API_BASE && deployed) {
+    // mandaría la clave de Gemini y las conversaciones a otro servidor
+    problems.push(`GEMINI_API_BASE no se permite en un entorno desplegado (${deployed}): solo sirve para tests con un Gemini falso. Quítala`);
+  }
+  if (e.LLM_PROVEEDOR === "suscripcion" && e.GEMINI_API_KEY) {
+    warnings.push("GEMINI_API_KEY está definida: los negocios de países sin Claude (p. ej. Venezuela) responderán con Gemini");
+  }
+
   if (e.WHATSAPP_TICK_MS !== undefined && deployed) {
     problems.push(`WHATSAPP_TICK_MS no se permite en un entorno desplegado (${deployed}): es solo para pruebas. Quítala`);
   }
@@ -405,6 +420,7 @@ export function loadConfig(source: Record<string, string | undefined> = process.
       model: e.CLAUDE_MODEL,
       effort: e.CLAUDE_EFFORT,
     },
+    gemini: e.GEMINI_API_KEY ? { apiKey: e.GEMINI_API_KEY, model: e.GEMINI_MODEL, apiBase: e.GEMINI_API_BASE?.replace(/\/+$/, "") } : null,
     warnings,
     chat: { maxMessagesPerSession: e.CHAT_MAX_MESSAGES_PER_SESSION, sessionsPerIpPerHour: e.CHAT_SESSIONS_PER_IP_PER_HOUR },
     email:

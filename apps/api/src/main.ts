@@ -1,4 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { geminiLlm } from "./llm/gemini.js";
+import { routeLlm } from "./llm/router.js";
 import pg from "pg";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -166,7 +168,11 @@ async function subscriptionLlm(): Promise<LlmClient> {
   return create({ sdk, log });
 }
 
-const llm = config.anthropic.provider === "suscripcion" ? await subscriptionLlm() : apiKeyLlm();
+// El modelo lo elige el negocio, y el país manda: un negocio de un país sin Claude usa Gemini (resolveAgentModel) y el
+// enrutador rechaza cualquier llamada a Claude desde ahí. Con LLM_PROVEEDOR=suscripcion (solo desarrollo) todo va por esa sesión.
+const gemini = config.gemini ? geminiLlm({ apiKey: config.gemini.apiKey, apiBase: config.gemini.apiBase }) : undefined;
+const llm = routeLlm({ anthropic: config.anthropic.provider === "suscripcion" ? await subscriptionLlm() : apiKeyLlm(), gemini });
+if (!gemini) console.info("[llm] Sin GEMINI_API_KEY: los negocios de países donde Claude no está disponible no tendrán agente");
 
 const runner = new AgentRunner({
   db,
@@ -179,6 +185,7 @@ const runner = new AgentRunner({
   chatPublicURL,
   // el de la plataforma o el del negocio, si los fijaron desde la consola del owner, tienen prioridad
   model: serverModel,
+  restrictedModel: config.gemini?.model,
   effort: config.anthropic.effort,
   log,
   // aviso por correo a los administradores del negocio (el staff ve el contador de la consola)

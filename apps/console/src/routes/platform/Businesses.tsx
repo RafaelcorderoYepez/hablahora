@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { COUNTRIES, COUNTRY_CODES, type CountryCode, type PlatformBusiness, type PlatformBusinessCreate } from "@hablahora/contracts";
+import { claudeAvailableIn, COUNTRIES, COUNTRY_CODES, type CountryCode, type PlatformBusiness, type PlatformBusinessCreate } from "@hablahora/contracts";
 import { Badge, Button, ConfirmDialog, Field, Input, Select, Sheet } from "@hablahora/ui";
 import { Plus } from "lucide-react";
 import { useState } from "react";
@@ -230,6 +230,7 @@ function BusinessDetail({ business: b }: { business: PlatformBusiness }) {
         <Row label={p.countryAndCurrency}>
           {COUNTRIES[b.country][locale]} · {b.currency}
         </Row>
+        <Row label={p.aiProvider}>{claudeAvailableIn(b.country) ? p.aiProviderClaude : p.aiProviderRestricted}</Row>
         <Row label={p.owner}>{b.owner ? `${b.owner.name} · ${b.owner.email}` : p.noOwner}</Row>
         <Row label={p.chatLink}>{b.slug ? `/${b.slug}${b.chatEnabled ? "" : ` · ${p.chatOff}`}` : "—"}</Row>
         <Row label={p.since}>{formatDate(b.createdAt, locale)}</Row>

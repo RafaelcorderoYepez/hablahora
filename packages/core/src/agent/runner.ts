@@ -19,7 +19,8 @@ import type { EmailCodeService } from "../customers/email-code.js";
 import type { KnowledgeService } from "../knowledge/service.js";
 import type { OrderService } from "../orders/service.js";
 import type { VehicleService } from "../vehicles/service.js";
-import { formatMoney, type CurrencyCode, type OrderSettings } from "@hablahora/contracts";
+import { formatMoney, type CountryCode, type CurrencyCode, type OrderSettings } from "@hablahora/contracts";
+import { resolveAgentModel } from "./provider.js";
 import { dateContextLine, emailCodeTools, handleBookingTool, orderTools, vehicleTools, saveCustomerContactTool, saveCustomerContactWithRemindersTool, searchBusinessInfoTool, siteKeysFor, toolsForModel, withSiteParam } from "./tools.js";
 import { recordLlmCall, recordToolCall } from "./trace.js";
 
@@ -29,7 +30,7 @@ import { recordLlmCall, recordToolCall } from "./trace.js";
  */
 export type LlmClient = (
   params: Anthropic.MessageCreateParamsNonStreaming,
-  opts?: { onText?: (delta: string) => void },
+  opts?: { onText?: (delta: string) => void; /** país del negocio: el enrutador no llama a Claude desde un país sin Claude */ country?: CountryCode },
 ) => Promise<Anthropic.Message>;
 
 /** Lo que el canal puede mostrar mientras el agente trabaja. */
@@ -63,6 +64,8 @@ export interface AgentRunnerOptions {
   /** inventario de vehículos: con el módulo, el ajuste encendido y unidades disponibles, el agente ofrece search_vehicles y get_vehicle */
   vehicles?: VehicleService;
   model: string;
+  /** modelo (de otro proveedor) para los países donde Claude no está disponible; sin él, esos negocios no tienen agente */
+  restrictedModel?: string;
   clock?: () => Date;
   maxToolRounds?: number;
   /** incluye el pensamiento del modelo (Sonnet 5.5 piensa por defecto) */
@@ -147,7 +150,7 @@ export class AgentRunner {
       verifiedEmail: conv.verifiedEmail,
     };
     const turnId = randomUUID();
-    const model = settings.model ?? this.opts.model;
+    const model = resolveAgentModel({ chosen: settings.model, serverModel: this.opts.model, country: settings.country, restrictedModel: this.opts.restrictedModel });
     // la hora del turno es una sola: así el contexto no cambia entre vueltas del mismo turno
     const now = this.clock();
     // una sola vez por turno: el prompt y la lista de herramientas dependen de esto y tienen que coincidir
@@ -195,6 +198,7 @@ export class AgentRunner {
       let response: Anthropic.Message;
       try {
         response = await this.opts.llm(params, {
+          country: settings.country,
           onText: (text) => {
             streamed = true;
             emit({ type: "text", text });
@@ -671,9 +675,11 @@ const TONES: Record<string, string> = {
 /** País y moneda del negocio: se fijan en el alta, así que no cambian dentro de una conversación. */
 function regionRules(s: AgentSettings): string {
   const prices = `- Los precios, tal como los entrega list_services (campo price, en ${s.currency === "CLP" ? "pesos chilenos" : "dólares"}). No los conviertas a otra moneda.`;
-  return s.country === "CL"
-    ? `- El negocio está en Chile. En español, usa el de Chile: "pedir hora", "te la aparté", "¿la confirmo?"; en español, las horas en formato de 24 horas (16:30).\n${prices}`
-    : `- El negocio está en Estados Unidos.\n${prices}`;
+  if (s.country === "CL") {
+    return `- El negocio está en Chile. En español, usa el de Chile: "pedir hora", "te la aparté", "¿la confirmo?"; en español, las horas en formato de 24 horas (16:30).\n${prices}`;
+  }
+  if (s.country === "VE") return `- El negocio está en Venezuela. En español, usa un español neutro y cercano; las horas en formato de 24 horas (16:30).\n${prices}`;
+  return `- El negocio está en Estados Unidos.\n${prices}`;
 }
 
 /** "Cuándo pasar con una persona", según lo que escribió el negocio (en sus dos idiomas). */

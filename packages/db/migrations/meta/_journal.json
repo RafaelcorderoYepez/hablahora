@@ -232,6 +232,13 @@
       "when": 1797440867315,
       "tag": "0032_recordatorios-email",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1798123834466,
+      "tag": "0033_pais-venezuela",
+      "breakpoints": true
     }
   ]
 }
