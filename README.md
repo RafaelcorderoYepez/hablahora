@@ -76,6 +76,36 @@ Lo que cambia frente a la API (sirve para probar el chat, no para afinar el prom
   facturación y no suman en "Uso y costo". El log muestra el estimado del SDK, rotulado como no facturado.
 - No mezcles modos en una misma conversación: abre una nueva (ícono del lápiz en el chat) al cambiar.
 
+## Instalaciones con otra marca
+
+Paso a paso para montarla: `docs/INSTALACION-OTRA-MARCA.md`.
+
+Una misma versión del código sirve a varias compañías, **cada una con su propia instalación** (su servidor, su base, sus variables de entorno y sus cuentas de
+Meta, Google y correo): la marca se configura, nunca se copia el código. Sin ninguna variable `BRAND_*` la marca es HablaHora, exactamente como antes.
+
+| Variable | Qué cambia |
+|---|---|
+| `BRAND_NAME` | Nombre en los correos (invitaciones, recuperar contraseña), el espejo de Google Calendar, el título de la consola, el texto de ayuda de la consola y el logo si no hay archivo (2 a 40 caracteres) |
+| `BRAND_COLOR` | Color principal (`#RRGGBB`): botones, enlaces, el color por defecto de cada negocio. Debe dar 4,5:1 con texto blanco y con el fondo claro; la variante para modo oscuro se calcula sola |
+| `BRAND_HIGHLIGHT` | Color de detalle (`#RRGGBB`); si falta queda el de HablaHora |
+| `BRAND_DIR` | Carpeta con `logo`, `mark` (ícono solo) y `favicon`, cada uno `.svg` (hasta 64 KB) o `.png` (hasta 256 KB). Faltan unos: `mark` usa `logo` y viceversa, y `favicon` usa `mark`; nunca se usa el de HablaHora |
+| `EMAIL_FROM` | Ya existía: cada instalación firma con su propio dominio |
+
+Cómo funciona: `apps/api/src/brand.ts` lee y valida todo **al arrancar** (un problema impide arrancar) y la API entrega la marca de tres maneras: al servir el
+`index.html` de la consola y del chat (`<meta name="brand-…">`, un `<style>` con las variables `--ui-*`, título y favicon; sin scripts en línea, la CSP no los admite),
+en `GET /api/brand` (datos públicos) y en `GET /api/brand/{logo|mark|favicon}` (los archivos, con `nosniff` y una CSP que no deja ejecutar nada). Los logos solo vienen
+de la carpeta del operador: la plataforma no recibe archivos de usuarios para esto. Un SVG con `<script>`, manejadores `on…=`, `<foreignObject>`, DOCTYPE/ENTITY,
+`@import` o recursos externos se rechaza al arrancar. En desarrollo con Vite (sin pasar por la API) se ve la marca por defecto.
+
+**La carpeta de marca de cada compañía vive fuera del repositorio** (su servidor o un volumen); el repositorio solo trae `docs/marca/ejemplo-marca-externa/`, con una
+marca ficticia que sirve de modelo. Los tests usan "Marca de Prueba". Para probar una marca localmente: otra instalación (otros puertos y otra base) con
+`BRAND_NAME`, `BRAND_COLOR` y `BRAND_DIR` apuntando a esa carpeta.
+
+**Límites:** una instalación = una marca (no hay varias marcas en una misma instalación); la landing (`apps/web`) es un sitio aparte que cada compañía hace
+por su cuenta; los tipos de letra son los dos de siempre; los identificadores internos de `embed.js` (`data-hablahora-chat`, `HablaHoraChatEmbed`) no cambian
+para no romper sitios ya instalados; el `User-Agent` del rastreador de la base de conocimiento sigue diciendo `HablaHoraBot`; los textos legales (aviso de
+privacidad) los escribe cada instalación en Plataforma → Configuración. Que otra compañía use el producto con su marca exige un acuerdo previo.
+
 ## Países donde Claude no está disponible (Venezuela)
 
 Anthropic solo ofrece Claude en los países de su lista de regiones con soporte (anthropic.com/supported-countries; lo que no está en la lista no tiene

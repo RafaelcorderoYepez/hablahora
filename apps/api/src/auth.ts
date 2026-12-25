@@ -1,7 +1,6 @@
 import { betterAuth } from "better-auth";
 import { APIError } from "better-auth/api";
 import { admin, organization } from "better-auth/plugins";
-import { BRAND } from "@hablahora/contracts";
 import type { EmailSender } from "@hablahora/core";
 import pg from "pg";
 
@@ -18,6 +17,8 @@ export interface AuthOptions {
   /** Dónde vive la consola, para los enlaces de invitación. */
   consoleURL: string;
   email: EmailSender;
+  /** Nombre de la marca de la instalación (asuntos de los correos); por defecto, HablaHora. */
+  brandName?: string;
   /** Idioma del negocio de una organización (para las invitaciones); por defecto, español. */
   organizationLocale?: (organizationId: string) => Promise<Locale>;
 }
@@ -40,6 +41,7 @@ export function createAuth(opts: AuthOptions) {
   const pool = new pg.Pool({ connectionString: opts.databaseUrl, options: "-c search_path=auth" });
   // sin manejador, una conexión cortada (p. ej. la base se reinicia) cerraría la API entera
   pool.on("error", (err) => console.error("[auth db] conexión perdida:", err.message));
+  const brandName = opts.brandName ?? "HablaHora";
   const orgLocale = async (orgId: string): Promise<Locale> => (await opts.organizationLocale?.(orgId)) ?? "es";
 
   /** ¿La cuenta todavía no tiene contraseña? (alta de un negocio nuevo: el enlace es de bienvenida) */
@@ -107,35 +109,35 @@ export function createAuth(opts: AuthOptions) {
             ? en
               ? {
                   to: user.email,
-                  subject: `You're invited to manage ${BRAND.name}`,
+                  subject: `You're invited to manage ${brandName}`,
                   text: `You've been added as a platform administrator. Create your password here (the link expires in 1 hour):\n${url}`,
                 }
               : {
                   to: user.email,
-                  subject: `Te invitaron a administrar ${BRAND.name}`,
+                  subject: `Te invitaron a administrar ${brandName}`,
                   text: `Te agregaron como administrador de la plataforma. Crea tu contraseña aquí (el enlace vence en 1 hora):\n${url}`,
                 }
             : welcome
             ? en
               ? {
                   to: user.email,
-                  subject: `Welcome to ${BRAND.name}: create your password`,
+                  subject: `Welcome to ${brandName}: create your password`,
                   text: `Your business is ready to set up. Create your password here (the link expires in 1 hour):\n${url}`,
                 }
               : {
                   to: user.email,
-                  subject: `Bienvenido a ${BRAND.name}: crea tu contraseña`,
+                  subject: `Bienvenido a ${brandName}: crea tu contraseña`,
                   text: `Tu negocio está listo para configurarse. Crea tu contraseña aquí (el enlace vence en 1 hora):\n${url}`,
                 }
             : en
               ? {
                   to: user.email,
-                  subject: `Reset your ${BRAND.name} password`,
+                  subject: `Reset your ${brandName} password`,
                   text: `To choose a new password, open this link (it expires in 1 hour):\n${url}\n\nIf you didn't ask for it, ignore this email.`,
                 }
               : {
                   to: user.email,
-                  subject: `Recupera tu contraseña de ${BRAND.name}`,
+                  subject: `Recupera tu contraseña de ${brandName}`,
                   text: `Para elegir una contraseña nueva, abre este enlace (vence en 1 hora):\n${url}\n\nSi no lo pediste, ignora este correo.`,
                 },
         );
@@ -154,12 +156,12 @@ export function createAuth(opts: AuthOptions) {
             en
               ? {
                   to: data.email,
-                  subject: `You're invited to ${data.organization.name} on ${BRAND.name}`,
+                  subject: `You're invited to ${data.organization.name} on ${brandName}`,
                   text: `${data.inviter.user.name} invited you to ${data.organization.name}.\nTo accept, open:\n${link}`,
                 }
               : {
                   to: data.email,
-                  subject: `Te invitaron a ${data.organization.name} en ${BRAND.name}`,
+                  subject: `Te invitaron a ${data.organization.name} en ${brandName}`,
                   text: `${data.inviter.user.name} te invitó a ${data.organization.name}.\nPara aceptar, abre:\n${link}`,
                 },
           );

@@ -1,6 +1,7 @@
 import fastifyStatic from "@fastify/static";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { applyBrandToHtml, type Brand, DEFAULT_BRAND } from "./brand.js";
 import { join } from "node:path";
 
 /** Una app web compilada que la API sirve en su propio dominio. */
@@ -60,10 +61,19 @@ export function securityHeaders(app: FastifyInstance, sites: StaticSite[], opts:
  * del lado del cliente (/agenda, /salon-aurora) devuelven index.html; /api y
  * /health siguen siendo de la API.
  */
-export function staticSites(app: FastifyInstance, sites: StaticSite[]): void {
+export function staticSites(app: FastifyInstance, sites: StaticSite[], brand: Brand = DEFAULT_BRAND): void {
+  // el index.html de cada app, ya con la marca de la instalación (se arma una vez al arrancar)
+  const pages = new Map<string, string>();
   sites.forEach((site, i) => {
     if (!existsSync(join(site.root, "index.html"))) {
       throw new Error(`No está compilada la app de ${site.host}: falta ${join(site.root, "index.html")} (npm run build)`);
+    }
+    pages.set(site.host, applyBrandToHtml(readFileSync(join(site.root, "index.html"), "utf8"), brand));
+    // "/" y "/index.html" los sirve la marca, no el archivo tal cual
+    for (const url of ["/", "/index.html"]) {
+      app.get(url, { constraints: { host: site.host } }, (_req, reply) =>
+        reply.header("cache-control", "no-cache").type("text/html; charset=utf-8").send(pages.get(site.host)),
+      );
     }
     app.register(fastifyStatic, {
       root: site.root,
@@ -71,7 +81,7 @@ export function staticSites(app: FastifyInstance, sites: StaticSite[]): void {
       constraints: { host: site.host },
       // sendFile queda disponible desde la primera; las demás no vuelven a decorar
       decorateReply: i === 0,
-      index: ["index.html"],
+      index: false,
       wildcard: true,
       setHeaders(res, path) {
         // los archivos de /assets llevan hash en el nombre: se guardan para siempre
@@ -88,7 +98,7 @@ export function staticSites(app: FastifyInstance, sites: StaticSite[]): void {
     const path = req.url.split("?")[0];
     const isPage = (req.method === "GET" || req.method === "HEAD") && !path.startsWith("/api/") && !/\.[a-z0-9]+$/i.test(path);
     if (site && isPage) {
-      return reply.header("cache-control", "no-cache").type("text/html; charset=utf-8").sendFile("index.html", site.root);
+      return reply.header("cache-control", "no-cache").type("text/html; charset=utf-8").send(pages.get(site.host));
     }
     return reply.code(404).send({ error: "not_found", message: "No encontrado" });
   });

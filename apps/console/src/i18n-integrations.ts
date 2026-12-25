@@ -1,8 +1,12 @@
 // Textos de la página Integraciones (Google Calendar), en español e inglés.
+import { brandName } from "@hablahora/ui";
+
+/** nombre de la marca de la instalación (en pruebas y desarrollo, HablaHora) */
+const B = brandName();
 
 export const integrationsEs = {
   title: "Integraciones",
-  subtitle: "Conecta tus herramientas con HablaHora.",
+  subtitle: "Conecta tus herramientas con " + B + ".",
   notConfigured: "Esta función no está configurada en este servidor. Pídele a quien administra la plataforma que la active.",
   google: "Google Calendar",
   googleHint: "Copia tus reservas a un calendario de Google y respeta lo que ya tienes ocupado en él.",
@@ -48,7 +52,7 @@ export const integrationsEs = {
     ok: "Cuenta de Google conectada. Ahora vincula cada profesional, mesa o habitación con su calendario.",
     denied: "No se conectó: cancelaste el permiso en Google. Puedes intentarlo de nuevo cuando quieras.",
     missing_scopes: "No se conectó: faltó aceptar uno de los permisos. En la pantalla de Google deja marcados los dos (ver tus calendarios y crear o modificar eventos) y vuelve a intentarlo.",
-    no_refresh_token: "Google no entregó un acceso duradero. Quita el acceso de HablaHora en tu cuenta de Google (Seguridad, Conexiones de terceros) y vuelve a conectar.",
+    no_refresh_token: "Google no entregó un acceso duradero. Quita el acceso de " + B + " en tu cuenta de Google (Seguridad, Conexiones de terceros) y vuelve a conectar.",
     invalid_state: "El enlace de conexión no es válido. Vuelve a empezar desde aquí.",
     expired_state: "El enlace de conexión venció. Vuelve a empezar desde aquí.",
     no_session: "Tu sesión se cerró durante la conexión. Entra de nuevo e inténtalo otra vez.",
@@ -75,7 +79,7 @@ export const integrationsEs = {
   calendarMissing: "Calendario no disponible",
   readOnlyCalendar: "Este calendario es de solo lectura: no se pueden copiar reservas, solo bloquear horas.",
   mirror: "Copiar las reservas a este calendario",
-  import: "Bloquear en HablaHora las horas ocupadas de este calendario",
+  import: "Bloquear en " + B + " las horas ocupadas de este calendario",
   linkStatus: { ok: "Al día", error: "Con error" },
   lastSync: (d: string) => `Última sincronización: ${d}`,
   neverSynced: "Aún sin sincronizar",
@@ -295,8 +299,8 @@ export const integrationsEs = {
     } as Record<string, string>,
     notesTitle: "Lo que hay que saber",
     notes: [
-      "Crea cada plantilla en Meta con categoría Utilidad y espera su aprobación; HablaHora no las crea.",
-      "Meta cobra cada mensaje por plantilla al medio de pago de tu cuenta de WhatsApp Business, no HablaHora; revisa sus tarifas vigentes.",
+      "Crea cada plantilla en Meta con categoría Utilidad y espera su aprobación; " + B + " no las crea.",
+      "Meta cobra cada mensaje por plantilla al medio de pago de tu cuenta de WhatsApp Business, no " + B + "; revisa sus tarifas vigentes.",
       "Solo se escribe a clientes que aceptaron recibir mensajes o que ya escribieron por WhatsApp.",
       "Si el cliente responde BAJA, no se le vuelve a escribir.",
       "Los avisos se envían solo entre las 08:00 y las 21:00, hora local del sitio.",
@@ -334,7 +338,7 @@ export const integrationsEs = {
 
 export const integrationsEn: typeof integrationsEs = {
   title: "Integrations",
-  subtitle: "Connect your tools with HablaHora.",
+  subtitle: "Connect your tools with " + B + ".",
   notConfigured: "This feature isn't set up on this server. Ask whoever runs the platform to turn it on.",
   google: "Google Calendar",
   googleHint: "Copy your bookings to a Google calendar and respect what you already have booked in it.",
@@ -375,7 +379,7 @@ export const integrationsEn: typeof integrationsEs = {
     ok: "Google account connected. Now link each team member, table or room to its calendar.",
     denied: "Not connected: you cancelled the permission in Google. You can try again whenever you like.",
     missing_scopes: "Not connected: one of the permissions wasn't accepted. On Google's screen leave both ticked (see your calendars, and create or edit events) and try again.",
-    no_refresh_token: "Google didn't give a lasting access. Remove HablaHora's access in your Google account (Security, Third-party connections) and connect again.",
+    no_refresh_token: "Google didn't give a lasting access. Remove " + B + "'s access in your Google account (Security, Third-party connections) and connect again.",
     invalid_state: "The connection link isn't valid. Start again from here.",
     expired_state: "The connection link expired. Start again from here.",
     no_session: "Your session ended during the connection. Sign in again and retry.",
@@ -401,7 +405,7 @@ export const integrationsEn: typeof integrationsEs = {
   calendarMissing: "Calendar unavailable",
   readOnlyCalendar: "This calendar is read-only: bookings can't be copied to it, only times blocked from it.",
   mirror: "Copy bookings to this calendar",
-  import: "Block in HablaHora the busy times of this calendar",
+  import: "Block in " + B + " the busy times of this calendar",
   linkStatus: { ok: "Up to date", error: "Error" },
   lastSync: (d) => `Last sync: ${d}`,
   neverSynced: "Not synced yet",
@@ -615,8 +619,8 @@ export const integrationsEn: typeof integrationsEs = {
     },
     notesTitle: "Good to know",
     notes: [
-      "Create each template in Meta with the Utility category and wait for approval; HablaHora doesn't create them.",
-      "Meta bills each template message to the payment method of your WhatsApp Business account, not HablaHora; check its current rates.",
+      "Create each template in Meta with the Utility category and wait for approval; " + B + " doesn't create them.",
+      "Meta bills each template message to the payment method of your WhatsApp Business account, not " + B + "; check its current rates.",
       "We only write to customers who agreed to receive messages or who already wrote on WhatsApp.",
       "If the customer replies BAJA (or STOP), they are never written to again.",
       "Notices are only sent between 08:00 and 21:00, the site's local time.",

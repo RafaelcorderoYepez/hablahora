@@ -1,5 +1,6 @@
 import { META_FACEBOOK_WWW_BASE, META_GRAPH_FACEBOOK_BASE, META_OFFICIAL_WHATSAPP_BASES } from "@hablahora/core";
 import { z } from "zod";
+import { type Brand, loadBrand } from "./brand.js";
 
 // Configuración de la API desde variables de entorno. Se valida todo al arrancar y,
 // si algo falta o no sirve, la API no arranca y dice qué corregir (todo junto).
@@ -44,6 +45,11 @@ const Env = z.object({
   GEMINI_API_KEY: z.string().optional(),
   GEMINI_MODEL: z.string().min(1).regex(/^gemini-/, "GEMINI_MODEL debe empezar con gemini-").default("gemini-3.5-flash"),
   GEMINI_API_BASE: url("GEMINI_API_BASE").optional(),
+  // marca de la instalación (ver brand.ts); sin ninguna queda la de HablaHora
+  BRAND_NAME: z.string().optional(),
+  BRAND_COLOR: z.string().optional(),
+  BRAND_HIGHLIGHT: z.string().optional(),
+  BRAND_DIR: z.string().optional(),
   CLAUDE_EFFORT: z
     .string()
     .optional()
@@ -122,6 +128,8 @@ export interface Config {
   chatPublicURL: string;
   /** `suscripcion`: solo en desarrollo local, sin clave (el agente usa la sesión de Claude Code) */
   anthropic: { provider: LlmProvider; apiKey?: string; model: string; effort?: (typeof EFFORTS)[number] };
+  /** marca de esta instalación (nombre, colores, logos) */
+  brand: Brand;
   /** Gemini para los países sin Claude; `null` sin clave */
   gemini: { apiKey: string; model: string; apiBase?: string } | null;
   /** avisos para mostrar al arrancar (no impiden arrancar) */
@@ -391,6 +399,8 @@ export function loadConfig(source: Record<string, string | undefined> = process.
   if (serveStatic && hostOf(e.CONSOLE_URL) === hostOf(e.CHAT_PUBLIC_URL)) {
     problems.push("CONSOLE_URL y CHAT_PUBLIC_URL deben tener dominios distintos (la API sirve una app en cada uno)");
   }
+  const { brand, problems: brandProblems } = loadBrand(cleaned);
+  problems.push(...brandProblems);
   if (problems.length) throw new ConfigError(problems);
 
   const trustedOrigins = [
@@ -420,6 +430,7 @@ export function loadConfig(source: Record<string, string | undefined> = process.
       model: e.CLAUDE_MODEL,
       effort: e.CLAUDE_EFFORT,
     },
+    brand,
     gemini: e.GEMINI_API_KEY ? { apiKey: e.GEMINI_API_KEY, model: e.GEMINI_MODEL, apiBase: e.GEMINI_API_BASE?.replace(/\/+$/, "") } : null,
     warnings,
     chat: { maxMessagesPerSession: e.CHAT_MAX_MESSAGES_PER_SESSION, sessionsPerIpPerHour: e.CHAT_SESSIONS_PER_IP_PER_HOUR },

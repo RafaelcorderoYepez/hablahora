@@ -12,6 +12,8 @@ asumir que comparten algo, salvo que se indique explícitamente.
 **Marca:** HablaHora es el producto del autor. Una instalación para un tercero con otra marca
 se hace por configuración (colores, logo, nombre), nunca con una copia del código; no se
 agregan marcas de terceros al repositorio mientras no exista ese acuerdo.
+El mecanismo ya existe (`apps/api/src/brand.ts`, variables `BRAND_*` y una carpeta `BRAND_DIR` **fuera del repositorio**; README "Instalaciones con otra marca"):
+lo que lleva el nombre de la marca (correos, título, logo, textos de la consola) sale de ahí, no de un literal "HablaHora"; los tests usan una marca ficticia ("Marca de Prueba").
 
 **Versión en construcción: v1.** Reserva de horas con profesionales, de mesas o de
 habitaciones por noche (según el rubro del negocio), canal de chat web (más Instagram, ver abajo), consola del owner y consola del merchant. El plan, los hitos y lo que

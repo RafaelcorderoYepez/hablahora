@@ -20,6 +20,7 @@ export function createGoogle(o: {
   db: Db;
   config: Extract<GoogleConfig, { enabled: true }>;
   consoleURL: string;
+  brandName?: string;
   logger?: CalendarLogger;
   fetchImpl?: typeof fetch;
   clock?: () => Date;
@@ -40,6 +41,7 @@ export function createGoogle(o: {
     clock: o.clock,
     logger: o.logger,
     consoleUrl: o.consoleURL,
+    brandName: o.brandName,
   });
   const integration = new GoogleIntegrationService({ db: o.db, key: c.key, client, clientFor, sync, clock: o.clock });
   return {

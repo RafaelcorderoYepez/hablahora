@@ -30,6 +30,7 @@ import { platformRoutes } from "./routes/platform.js";
 import { webChatRoutes } from "./routes/web-chat.js";
 import { whatsappRoutes } from "./routes/whatsapp.js";
 import { whatsappConnectionWebhookRoutes } from "./routes/whatsapp-connection-webhook.js";
+import { brandFile, brandPublic, type Brand, DEFAULT_BRAND } from "./brand.js";
 import { securityHeaders, staticSites, type SecurityOptions, type StaticSite } from "./static.js";
 
 export interface ServerOptions {
@@ -109,6 +110,8 @@ export interface ServerOptions {
   trustProxy?: number;
   /** cabeceras de seguridad; con `sites`, la API sirve además esas apps compiladas */
   web?: SecurityOptions & { sites: StaticSite[] };
+  /** marca de la instalación (nombre, colores, logos); sin ella, HablaHora */
+  brand?: Brand;
   /** lo que las apps necesitan en el navegador (GET /api/public-config): datos públicos */
   publicConfig?: { sentryDsn: string | null; environment: string };
 }
@@ -122,8 +125,22 @@ export function buildServer(opts: ServerOptions): { app: FastifyInstance; backgr
   app.get("/health", async () => ({ ok: true }));
   if (opts.web) {
     securityHeaders(app, opts.web.sites, opts.web);
-    if (opts.web.sites.length) staticSites(app, opts.web.sites);
+    if (opts.web.sites.length) staticSites(app, opts.web.sites, opts.brand);
   }
+  const brand = opts.brand ?? DEFAULT_BRAND;
+  app.get("/api/brand", async (_req, reply) => {
+    reply.header("cache-control", "public, max-age=300");
+    return brandPublic(brand);
+  });
+  app.get<{ Params: { slot: string } }>("/api/brand/:slot", async (req, reply) => {
+    const slot = req.params.slot;
+    const file = slot === "logo" || slot === "mark" || slot === "favicon" ? brandFile(brand, slot) : undefined;
+    if (!file) return reply.code(404).send({ error: "not_found", message: "No encontrado" });
+    // se carga como imagen; aun así, si alguien abre el SVG directo no ejecuta nada
+    reply.header("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+    reply.header("cache-control", "public, max-age=86400");
+    return reply.type(file.type).send(file.bytes);
+  });
   const publicConfig = opts.publicConfig ?? { sentryDsn: null, environment: "development" };
   app.get("/api/public-config", async (_req, reply) => {
     // la consola y el chat lo piden al cargar: datos públicos, sin cookies

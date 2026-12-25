@@ -64,6 +64,8 @@ export interface CalendarSyncOptions {
   logger?: CalendarLogger;
   /** si viene, los eventos copiados incluyen "Ver en HablaHora: <url>" */
   consoleUrl?: string;
+  /** nombre de la marca de la instalación en esos textos; por defecto, HablaHora */
+  brandName?: string;
   /** máximo de operaciones contra Google por pasada del espejo */
   mirrorBatch?: number;
 }
@@ -147,6 +149,7 @@ export class CalendarSyncService {
   private readonly clock: () => Date;
   private readonly logger?: CalendarLogger;
   private readonly consoleUrl?: string;
+  private readonly brandName: string;
   private readonly mirrorBatch: number;
   /** vínculos en curso en este proceso: evita que dos pasadas se pisen (un solo proceso, como KeyedQueue) */
   private readonly running = new Set<string>();
@@ -157,6 +160,7 @@ export class CalendarSyncService {
     this.clock = o.clock ?? (() => new Date());
     this.logger = o.logger;
     this.consoleUrl = o.consoleUrl;
+    this.brandName = o.brandName ?? "HablaHora";
     this.mirrorBatch = o.mirrorBatch ?? 25;
   }
 
@@ -552,8 +556,8 @@ export class CalendarSyncService {
     } else if (b.party_size > 1) {
       lines.push(en ? `Party of ${b.party_size}` : `Personas: ${b.party_size}`);
     }
-    lines.push(en ? "Booked with HablaHora" : "Reservada con HablaHora");
-    if (this.consoleUrl) lines.push(`${en ? "View in HablaHora" : "Ver en HablaHora"}: ${this.consoleUrl}`);
+    lines.push(en ? `Booked with ${this.brandName}` : `Reservada con ${this.brandName}`);
+    if (this.consoleUrl) lines.push(`${en ? "View in" : "Ver en"} ${this.brandName}: ${this.consoleUrl}`);
     const tz = b.timezone as string;
     const local = (d: Date) => DateTime.fromJSDate(d, { zone: tz });
     const times: Pick<GoogleEventInput, "start" | "end"> =

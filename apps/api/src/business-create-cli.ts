@@ -1,5 +1,5 @@
 // Alta de un negocio nuevo desde la terminal (lo mismo que hace la consola de la plataforma).
-//   npm run business:create -w @hablahora/api -- "Barbería Norte" duena@barberia.com "Marta" [--pais CL|US] [--en] [--tz America/Santiago] [--slug barberia-norte] [--plantilla barberia]
+//   npm run business:create -w @hablahora/api -- "Barbería Norte" duena@barberia.com "Marta" [--pais CL|US|VE] [--en] [--tz America/Santiago] [--slug barberia-norte] [--plantilla barberia]
 import { Country } from "@hablahora/contracts";
 import { LogEmailSender, organizationLocale, platform } from "@hablahora/core";
 import pg from "pg";
@@ -34,7 +34,7 @@ const activeTypes = await platform.listBusinessTypes(db, { activeOnly: true });
 const businessType = templateArg ? activeTypes.find((t) => t.key === templateArg) : undefined;
 if (!name || !email || !ownerName || (templateArg && !businessType) || (country && !country.success)) {
   console.error(
-    `Uso: npm run business:create -w @hablahora/api -- "<negocio>" <email del dueño> "<nombre del dueño>" [--pais CL|US] [--en] [--tz <zona>] [--slug <enlace>] [--plantilla ${activeTypes.map((t) => t.key).join("|")}]`,
+    `Uso: npm run business:create -w @hablahora/api -- "<negocio>" <email del dueño> "<nombre del dueño>" [--pais CL|US|VE] [--en] [--tz <zona>] [--slug <enlace>] [--plantilla ${activeTypes.map((t) => t.key).join("|")}]`,
   );
   await db.end();
   process.exit(1);

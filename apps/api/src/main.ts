@@ -74,7 +74,7 @@ db.on("error", (err) => console.error("[db] conexión perdida:", err.message));
 // en desarrollo los correos (códigos, invitaciones) van al log; en producción, Postmark
 const email: EmailSender =
   config.email.provider === "postmark" ? new PostmarkEmailSender({ token: config.email.token, from: config.email.from }) : new LogEmailSender();
-const { consoleURL, chatPublicURL } = config;
+const { consoleURL, chatPublicURL, brand } = config;
 
 const { auth, pool: authDb } = createAuth({
   databaseUrl: config.authDatabaseUrl, // rol auth_user: solo el esquema auth
@@ -82,6 +82,7 @@ const { auth, pool: authDb } = createAuth({
   secret: config.auth.secret,
   trustedOrigins: config.auth.trustedOrigins,
   consoleURL,
+  brandName: brand.name,
   email,
   organizationLocale: (orgId) => organizationLocale(db, orgId),
 });
@@ -106,6 +107,7 @@ const google = config.google.enabled
       db,
       config: config.google,
       consoleURL,
+      brandName: brand.name,
       logger: { warn: (obj, msg) => console.warn(msg, obj), error: (obj, msg) => log.error(msg, JSON.stringify(obj)) },
     })
   : null;
@@ -320,6 +322,7 @@ const { app, background } = buildServer({
   },
   logger: { level: "info", hooks: monitoring.loggerHooks, serializers: { req: requestSerializer } },
   trustProxy: config.trustProxy,
+  brand,
   web: {
     sites,
     hsts: config.production,
